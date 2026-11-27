@@ -2006,6 +2006,44 @@ impl BrightRoomApp {
                     .weak()
                     .size(11.0),
                 );
+                ui.add_space(4.0);
+                let cur_idx = self.history.current_index();
+                let labels = self.history.labels().to_vec();
+                let mut jump_idx: Option<usize> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("br_history_list")
+                    .max_height(150.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (idx, lbl) in labels.iter().enumerate().rev() {
+                            let is_cur = idx == cur_idx;
+                            let is_future = idx > cur_idx;
+                            let text = if is_cur {
+                                RichText::new(format!("• {lbl}"))
+                                    .strong()
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(96, 165, 250))
+                            } else if is_future {
+                                RichText::new(format!("  {lbl}"))
+                                    .size(11.5)
+                                    .color(Color32::from_gray(115))
+                            } else {
+                                RichText::new(format!("  {lbl}")).size(11.5)
+                            };
+                            if ui.selectable_label(is_cur, text).clicked() {
+                                jump_idx = Some(idx);
+                            }
+                        }
+                    });
+                if let Some(idx) = jump_idx {
+                    self.end_drag_if_any();
+                    if self.history.jump_to(idx) {
+                        self.doc = self.history.current_state().clone();
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                }
             });
         });
     }

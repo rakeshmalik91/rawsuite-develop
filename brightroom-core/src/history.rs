@@ -10,6 +10,8 @@ use crate::document::EditDocument;
 pub struct HistoryStack {
     /// All recorded states.  `states[current]` is the live state.
     states: Vec<EditDocument>,
+    /// Human-readable operation labels matching `states`.
+    labels: Vec<String>,
     /// Index of the currently active state inside `states`.
     current: usize,
     /// When `Some(group_name)`, we are inside a coalescing drag and pushes
@@ -17,11 +19,83 @@ pub struct HistoryStack {
     coalescing_group: Option<String>,
 }
 
+fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
+    let mut changes: Vec<String> = Vec::new();
+    let d0 = &prev.develop;
+    let d1 = &next.develop;
+    if (d0.white_balance.temperature - d1.white_balance.temperature).abs() > 1e-3 {
+        changes.push(format!("Temp: {:.0} K", d1.white_balance.temperature));
+    }
+    if (d0.white_balance.tint - d1.white_balance.tint).abs() > 1e-3 {
+        changes.push(format!("Tint: {:+.0}", d1.white_balance.tint));
+    }
+    if (d0.exposure - d1.exposure).abs() > 1e-4 {
+        changes.push(format!("Exposure: {:+.2} EV", d1.exposure));
+    }
+    if (d0.contrast - d1.contrast).abs() > 1e-3 {
+        changes.push(format!("Contrast: {:+.0}", d1.contrast));
+    }
+    if (d0.highlights - d1.highlights).abs() > 1e-3 {
+        changes.push(format!("Highlights: {:+.0}", d1.highlights));
+    }
+    if (d0.shadows - d1.shadows).abs() > 1e-3 {
+        changes.push(format!("Shadows: {:+.0}", d1.shadows));
+    }
+    if (d0.whites - d1.whites).abs() > 1e-3 {
+        changes.push(format!("Whites: {:+.0}", d1.whites));
+    }
+    if (d0.blacks - d1.blacks).abs() > 1e-3 {
+        changes.push(format!("Blacks: {:+.0}", d1.blacks));
+    }
+    if (d0.saturation - d1.saturation).abs() > 1e-3 {
+        changes.push(format!("Saturation: {:+.0}", d1.saturation));
+    }
+    if (d0.vibrance - d1.vibrance).abs() > 1e-3 {
+        changes.push(format!("Vibrance: {:+.0}", d1.vibrance));
+    }
+    if (d0.clarity - d1.clarity).abs() > 1e-3 {
+        changes.push(format!("Clarity: {:+.0}", d1.clarity));
+    }
+    if (d0.dehaze - d1.dehaze).abs() > 1e-3 {
+        changes.push(format!("Dehaze: {:+.0}", d1.dehaze));
+    }
+    if (d0.sharpen - d1.sharpen).abs() > 1e-3 {
+        changes.push(format!("Sharpen: {:.0}", d1.sharpen));
+    }
+    if (d0.denoise - d1.denoise).abs() > 1e-3 {
+        changes.push(format!("Denoise: {:.0}", d1.denoise));
+    }
+    if d0.tone_curve != d1.tone_curve {
+        changes.push("Tone Curve".to_string());
+    }
+    if prev.tone_mapper != next.tone_mapper {
+        changes.push(format!("Tone Mapper: {:?}", next.tone_mapper));
+    }
+    if (prev.crop.rotation_degrees - next.crop.rotation_degrees).abs() > 1e-3 {
+        changes.push(format!("Rotate: {:.1}°", next.crop.rotation_degrees));
+    } else if prev.crop != next.crop {
+        changes.push("Crop".to_string());
+    }
+
+    if changes.is_empty() {
+        "Edit".to_string()
+    } else if changes.len() == 1 {
+        changes.into_iter().next().unwrap()
+    } else if *d1 == crate::params::DevelopParams::default()
+        && next.crop == crate::params::CropParams::default()
+    {
+        "Reset All Develop".to_string()
+    } else {
+        format!("{} (+{})", changes[0], changes.len() - 1)
+    }
+}
+
 impl HistoryStack {
     /// Create a new history seeded with the initial document state.
     pub fn new(initial: EditDocument) -> Self {
         Self {
             states: vec![initial],
+            labels: vec!["Initial State".to_string()],
             current: 0,
             coalescing_group: None,
         }
@@ -56,6 +130,21 @@ impl HistoryStack {
         self.current
     }
 
+    /// Operation labels corresponding to each state in the history stack.
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    /// Jump directly to a specific state index. Returns `true` if `index` was valid and changed.
+    pub fn jump_to(&mut self, index: usize) -> bool {
+        if index < self.states.len() && index != self.current {
+            self.current = index;
+            true
+        } else {
+            false
+        }
+    }
+
     // ── Mutations ────────────────────────────────────────────────────
 
     /// Push a new document state.
@@ -66,11 +155,20 @@ impl HistoryStack {
     pub fn push_state(&mut self, state: EditDocument) {
         if self.coalescing_group.is_some() {
             // Replace the current (head) state — the entire drag is one step.
+            let label = if self.current > 0 {
+                describe_edit_delta(&self.states[self.current - 1], &state)
+            } else {
+                "Edit".to_string()
+            };
             self.states[self.current] = state;
+            self.labels[self.current] = label;
         } else {
             // Truncate any redo-future.
             self.states.truncate(self.current + 1);
+            self.labels.truncate(self.current + 1);
+            let label = describe_edit_delta(&self.states[self.current], &state);
             self.states.push(state);
+            self.labels.push(label);
             self.current += 1;
         }
     }
@@ -105,11 +203,13 @@ impl HistoryStack {
     pub fn begin_coalesce(&mut self, group: impl Into<String>) {
         // Truncate redo future so the coalesced entry sits at the tip.
         self.states.truncate(self.current + 1);
+        self.labels.truncate(self.current + 1);
         // Clone the current state as the initial coalescing entry.
         let snap = self.states[self.current].clone();
         self.states.push(snap);
+        self.labels.push(group.into());
         self.current += 1;
-        self.coalescing_group = Some(group.into());
+        self.coalescing_group = Some(self.labels[self.current].clone());
     }
 
     /// End the coalescing group.  The accumulated changes are now a single undo step.
