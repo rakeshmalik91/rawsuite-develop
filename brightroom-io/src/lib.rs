@@ -11,7 +11,8 @@ pub use raw::{
     StubDecoder, compute_source_id, is_raw_extension, is_supported_image, read_exif_metadata,
 };
 pub use settings::{
-    AppPaths, load_recent_folders, load_settings, save_recent_folders, save_settings,
+    AppPaths, load_recent_folders, load_settings, load_ui_state, save_recent_folders,
+    save_settings, save_ui_state,
 };
 pub use sidecar::{
     XmpSidecar, edit_document_path_for, find_xmp_for_image, load_edit_document, parse_xmp_str,

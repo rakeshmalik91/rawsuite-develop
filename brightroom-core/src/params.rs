@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 /// White-balance parameters: correlated color temperature + green/magenta tint.
@@ -219,6 +221,142 @@ impl Default for AppSettings {
             export_tile_size: 1024,
             backdrop: BackdropMode::Dark,
             auto_write_xmp: true,
+        }
+    }
+}
+
+/// Persisted viewport comparison mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiViewMode {
+    #[default]
+    Develop,
+    SplitCompare,
+}
+
+/// Persisted filmstrip filter mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiFilmstripFilter {
+    #[default]
+    All,
+    Picked,
+    Rated1Plus,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_window_size() -> [f32; 2] {
+    [1440.0, 900.0]
+}
+
+fn default_left_drawer_width() -> f32 {
+    210.0
+}
+
+fn default_right_inspector_width() -> f32 {
+    290.0
+}
+
+fn default_filmstrip_height() -> f32 {
+    84.0
+}
+
+fn default_split_pos() -> f32 {
+    0.5
+}
+
+fn default_zoom() -> f32 {
+    1.0
+}
+
+/// Persisted window geometry, panel layout, component states, and open files/folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiState {
+    // Window state
+    #[serde(default = "default_window_size")]
+    pub window_size: [f32; 2],
+    pub window_pos: Option<[f32; 2]>,
+    #[serde(default = "default_true")]
+    pub maximized: bool,
+
+    // Panel visibility & dimensions
+    #[serde(default = "default_true")]
+    pub show_left_drawer: bool,
+    #[serde(default = "default_left_drawer_width")]
+    pub left_drawer_width: f32,
+    #[serde(default = "default_true")]
+    pub show_right_inspector: bool,
+    #[serde(default = "default_right_inspector_width")]
+    pub right_inspector_width: f32,
+    #[serde(default = "default_true")]
+    pub show_filmstrip: bool,
+    #[serde(default = "default_filmstrip_height")]
+    pub filmstrip_height: f32,
+
+    // Collapsible sections
+    #[serde(default = "default_true")]
+    pub presets_open: bool,
+    #[serde(default = "default_true")]
+    pub snapshots_open: bool,
+    #[serde(default = "default_true")]
+    pub history_open: bool,
+    #[serde(default = "default_true")]
+    pub wb_open: bool,
+    #[serde(default = "default_true")]
+    pub light_open: bool,
+    #[serde(default = "default_true")]
+    pub color_open: bool,
+    pub crop_open: bool,
+
+    // Component & viewport states
+    pub view_mode: UiViewMode,
+    #[serde(default = "default_split_pos")]
+    pub split_pos: f32,
+    pub clipping_overlay: bool,
+    pub filmstrip_filter: UiFilmstripFilter,
+    #[serde(default = "default_true")]
+    pub fit_to_screen: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom: f32,
+
+    // Open files & session
+    pub open_folder: Option<PathBuf>,
+    pub open_files: Vec<PathBuf>,
+    pub active_file: Option<PathBuf>,
+    pub was_synthetic_demo: bool,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            window_size: default_window_size(),
+            window_pos: None,
+            maximized: true,
+            show_left_drawer: true,
+            left_drawer_width: default_left_drawer_width(),
+            show_right_inspector: true,
+            right_inspector_width: default_right_inspector_width(),
+            show_filmstrip: true,
+            filmstrip_height: default_filmstrip_height(),
+            presets_open: true,
+            snapshots_open: true,
+            history_open: true,
+            wb_open: true,
+            light_open: true,
+            color_open: true,
+            crop_open: false,
+            view_mode: UiViewMode::Develop,
+            split_pos: default_split_pos(),
+            clipping_overlay: false,
+            filmstrip_filter: UiFilmstripFilter::All,
+            fit_to_screen: true,
+            zoom: default_zoom(),
+            open_folder: None,
+            open_files: Vec::new(),
+            active_file: None,
+            was_synthetic_demo: false,
         }
     }
 }

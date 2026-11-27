@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use app::BrightRoomApp;
+use brightroom_io::{AppPaths, load_ui_state};
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu;
@@ -24,6 +25,9 @@ fn main() -> eframe::Result {
             initial_path = Some(PathBuf::from(arg));
         }
     }
+
+    let app_paths = AppPaths::resolve();
+    let ui_state = load_ui_state(&app_paths);
 
     let icon_data = eframe::icon_data::from_png_bytes(APP_ICON_256).unwrap_or_default();
 
@@ -46,16 +50,22 @@ fn main() -> eframe::Result {
         }
     });
 
-    let viewport = egui::ViewportBuilder::default()
+    let mut viewport = egui::ViewportBuilder::default()
         .with_title("BrightRoom — Scene-Referred RAW Editor")
-        .with_inner_size([1440.0, 900.0])
+        .with_inner_size(ui_state.window_size)
         .with_min_inner_size([960.0, 600.0])
+        .with_maximized(ui_state.maximized)
         .with_icon(Arc::new(icon_data));
+    if !ui_state.maximized {
+        if let Some([x, y]) = ui_state.window_pos {
+            viewport = viewport.with_position(egui::pos2(x, y));
+        }
+    }
 
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
-        centered: true,
+        centered: !ui_state.maximized && ui_state.window_pos.is_none(),
         wgpu_options: WgpuConfiguration {
             wgpu_setup: WgpuSetup::CreateNew(wgpu_setup),
             ..Default::default()
@@ -66,6 +76,14 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "BrightRoom",
         options,
-        Box::new(move |cc| Ok(Box::new(BrightRoomApp::new(cc, initial_path, skip_splash)))),
+        Box::new(move |cc| {
+            Ok(Box::new(BrightRoomApp::new(
+                cc,
+                initial_path,
+                skip_splash,
+                app_paths,
+                ui_state,
+            )))
+        }),
     )
 }

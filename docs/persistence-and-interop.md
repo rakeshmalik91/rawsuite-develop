@@ -41,12 +41,12 @@ Implemented in [brightroom-io/src/sidecar.rs](../brightroom-io/src/sidecar.rs):
   - `read_xmp_sidecar` parses `xmp:Rating` (`xap:Rating`), `xmp:Label` (`xap:Label`), and `lr:pick` (`lr:Pick`) via `quick-xml`.
   - `write_xmp_sidecar` writes SmartCull-compatible RDF XML (`xmp:Rating`, `xmp:Label`, `lr:pick` where `1` = Picked, `-1` = Rejected, `0` = Unmarked). When `color_label` is unset, `Picked` maps to `"Green"` and `Rejected` maps to `"Red"` to match SmartCull conventions.
 
-## 4. Application Settings & Local Paths
+## 4. User-Home Settings & UI/Session State
 
-Implemented in [brightroom-io/src/settings.rs](../brightroom-io/src/settings.rs):
+Implemented in [brightroom-io/src/settings.rs](../brightroom-io/src/settings.rs) and `UiState` ([brightroom-core/src/params.rs](../brightroom-core/src/params.rs)):
 
-- `AppPaths::resolve()` uses `directories::ProjectDirs::from("io", "brightroom", "BrightRoom")`:
-  - **Windows:** `%LOCALAPPDATA%\brightroom\BrightRoom\data` and `cache`
-  - **macOS:** `~/Library/Application Support/io.brightroom.BrightRoom`
-  - **Linux:** `~/.local/share/brightroom` and `~/.cache/brightroom`
-- Persists `AppSettings` in `settings.json` (`working_space`, `default_tone_mapper`, `demosaic_quality`, `proxy_max_edge`, `export_tile_size`, `backdrop`, `auto_write_xmp`) and recent folder lists in `recent.json`.
+- `AppPaths::resolve()` stores user settings and UI session state in the user's home directory (`~/.bright-room/` via `directories::BaseDirs::home_dir()`, e.g., `C:\Users\<user>\.bright-room` on Windows):
+  - **`~/.bright-room/settings.json` (`AppSettings`):** `working_space`, `default_tone_mapper`, `demosaic_quality`, `proxy_max_edge`, `export_tile_size`, `backdrop`, `auto_write_xmp`.
+  - **`~/.bright-room/ui-state.json` (`UiState`):** window geometry (`window_size`, `window_pos`, `maximized` defaulting to `true`), panel visibility and dimensions (`show_left_drawer`, `left_drawer_width`, `show_right_inspector`, `right_inspector_width`, `show_filmstrip`, `filmstrip_height`), collapsible module states (`presets_open`, `snapshots_open`, `history_open`, `wb_open`, `light_open`, `color_open`, `crop_open`), viewport component state (`view_mode`, `split_pos`, `clipping_overlay`, `filmstrip_filter`, `fit_to_screen`, `zoom`), and open files (`open_folder`, `open_files`, `active_file`, `was_synthetic_demo`).
+  - **`~/.bright-room/recent.json`:** Recent folder list.
+- Caches live in the OS local cache directory (`ProjectDirs::cache_dir()`).

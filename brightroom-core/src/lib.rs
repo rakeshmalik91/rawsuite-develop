@@ -17,6 +17,7 @@ pub use error::CoreError;
 pub use history::HistoryStack;
 pub use params::{
     AppSettings, BackdropMode, ColorLabel, CropParams, CropRegion, DemosaicQuality, DevelopParams,
-    MaskKind, MaskLayer, PickFlag, ToneMapperChoice, WhiteBalance, WorkingColorSpace,
+    MaskKind, MaskLayer, PickFlag, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode,
+    WhiteBalance, WorkingColorSpace,
 };
 pub use tile::{TileLayout, TileRect, compute_apron_px};
