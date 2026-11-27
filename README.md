@@ -26,7 +26,10 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 ```powershell
 cargo test --workspace
 cargo check --workspace --all-targets
+cargo build --release --workspace
 ```
+
+Release binaries are written to `target/release/brightroom-app.exe` (Windows GUI subsystem, no terminal window) and `target/release/brightroom-cli.exe`.
 
 ## Quick Start
 

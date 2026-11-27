@@ -22,11 +22,15 @@ use brightroom_io::{
 use chrono::Utc;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{
-    self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, TextureId, Vec2,
+    self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, TextureId,
+    Vec2,
 };
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
+
+const APP_ICON_512: &[u8] = include_bytes!("../resources/icons/bright-room-512.png");
+const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FilmstripFilter {
@@ -146,22 +150,34 @@ pub struct BrightRoomApp {
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
 
+    show_splash: bool,
+    splash_started_at: Instant,
+    splash_logo: Option<TextureHandle>,
+    gpu_summary: String,
+
     toast: Option<Toast>,
 }
 
 impl BrightRoomApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_path: Option<PathBuf>,
+        skip_splash: bool,
+    ) -> Self {
         let app_paths = AppPaths::resolve();
         let settings = load_settings(&app_paths);
         apply_darkroom_theme(&cc.egui_ctx, settings.backdrop);
 
-        let (gpu_ctx, proxy_pipeline, hist_compute, wgpu_renderer) =
+        let splash_logo = load_splash_logo(&cc.egui_ctx);
+
+        let (gpu_ctx, proxy_pipeline, hist_compute, wgpu_renderer, gpu_summary) =
             if let Some(rs) = &cc.wgpu_render_state {
                 let ctx = GpuContext::from_parts(
                     rs.device.clone(),
                     rs.queue.clone(),
                     rs.adapter.get_info(),
                 );
+                let summary = ctx.summary();
                 let pipe = ProxyPipeline::new(&ctx);
                 let hist = HistogramCompute::new(&ctx);
                 (
@@ -169,9 +185,10 @@ impl BrightRoomApp {
                     Some(pipe),
                     Some(hist),
                     Some(Arc::clone(&rs.renderer)),
+                    summary,
                 )
             } else {
-                (None, None, None, None)
+                (None, None, None, None, "Software / Default GPU".to_string())
             };
 
         let (decode_tx, worker_rx) = unbounded::<DecodeRequest>();
@@ -270,6 +287,10 @@ impl BrightRoomApp {
             is_loading: false,
             last_decode_ms: None,
             last_gpu_ms: None,
+            show_splash: !skip_splash,
+            splash_started_at: Instant::now(),
+            splash_logo,
+            gpu_summary,
             toast: None,
         };
 
@@ -1520,12 +1541,127 @@ impl BrightRoomApp {
             self.select_index(idx);
         }
     }
+
+    fn render_splash_overlay(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let elapsed = self.splash_started_at.elapsed();
+        ctx.request_repaint_after(Duration::from_millis(16));
+
+        let progress = (elapsed.as_secs_f32() / SPLASH_MIN_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        let stage = if progress < 0.35 {
+            "Initializing wgpu compute pipeline..."
+        } else if progress < 0.72 {
+            "Preparing scene-referred color & tile engine..."
+        } else if self.is_loading {
+            "Decoding initial RAW proxy..."
+        } else {
+            "Ready — launching darkroom workspace"
+        };
+
+        let dismiss_key = ctx.input(|i| {
+            i.key_pressed(egui::Key::Space)
+                || i.key_pressed(egui::Key::Enter)
+                || i.key_pressed(egui::Key::Escape)
+                || i.pointer.any_pressed()
+        });
+        if dismiss_key {
+            self.show_splash = false;
+            return;
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::from_rgb(0x12, 0x14, 0x1B)))
+            .show(ui, |ui| {
+                let avail = ui.available_rect_before_wrap();
+                let center = avail.center();
+
+                // Subtle warm-amber ambient glow behind splash card
+                ui.painter().circle_filled(
+                    center - Vec2::new(0.0, 42.0),
+                    155.0,
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 20),
+                );
+
+                let card_rect = Rect::from_center_size(center, Vec2::new(470.0, 345.0));
+                ui.painter().rect_filled(
+                    card_rect,
+                    CornerRadius::same(18),
+                    Color32::from_rgb(0x1B, 0x1E, 0x28),
+                );
+                ui.painter().rect_stroke(
+                    card_rect,
+                    CornerRadius::same(18),
+                    Stroke::new(1.2, Color32::from_rgb(0x33, 0x3A, 0x4C)),
+                    egui::StrokeKind::Inside,
+                );
+
+                ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect.shrink(26.0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(4.0);
+                        if let Some(tex) = &self.splash_logo {
+                            ui.image((tex.id(), Vec2::splat(104.0)));
+                        }
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("BrightRoom")
+                                .size(30.0)
+                                .strong()
+                                .color(Color32::from_rgb(244, 244, 248)),
+                        );
+                        ui.label(
+                            RichText::new("Scene-Referred GPU RAW Photo Editor")
+                                .size(13.5)
+                                .color(Color32::from_rgb(160, 168, 184)),
+                        );
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new(format!("GPU: {}", self.gpu_summary))
+                                .size(11.5)
+                                .color(Color32::from_rgb(251, 191, 36)),
+                        );
+                        ui.add_space(18.0);
+                        let bar = egui::ProgressBar::new(if self.is_loading {
+                            progress.min(0.88)
+                        } else {
+                            progress
+                        })
+                        .desired_width(360.0)
+                        .fill(Color32::from_rgb(245, 158, 11));
+                        ui.add(bar);
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(stage)
+                                .size(12.0)
+                                .color(Color32::from_rgb(156, 163, 175)),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Click or press Space to continue immediately")
+                                .size(11.0)
+                                .color(Color32::from_rgb(107, 114, 128)),
+                        );
+                    });
+                });
+            });
+    }
 }
 
 impl eframe::App for BrightRoomApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_decode_responses();
+
+        if self.show_splash {
+            if self.splash_started_at.elapsed() < SPLASH_MIN_DURATION || self.is_loading {
+                self.render_splash_overlay(ui);
+                if self.show_splash {
+                    return;
+                }
+            } else {
+                self.show_splash = false;
+            }
+        }
+
         self.handle_shortcuts(&ctx);
         self.run_gpu_if_dirty();
 
@@ -1622,6 +1758,15 @@ impl Drop for BrightRoomApp {
         let _ = self.decode_tx.send(DecodeRequest::Shutdown);
         self.free_loaded_egui_textures();
     }
+}
+
+fn load_splash_logo(ctx: &egui::Context) -> Option<TextureHandle> {
+    let icon = eframe::icon_data::from_png_bytes(APP_ICON_512).ok()?;
+    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
+    Some(ctx.load_texture("brightroom_splash_logo", color_img, egui::TextureOptions::LINEAR))
 }
 
 fn empty_doc(path: PathBuf) -> EditDocument {
@@ -1776,5 +1921,12 @@ mod tests {
     fn fit_zoom_scales_proportionally() {
         let z = compute_fit_zoom(Vec2::new(1024.0, 524.0), 2000, 1000);
         assert!((z - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn embedded_splash_icon_decodes() {
+        let icon = eframe::icon_data::from_png_bytes(APP_ICON_512).expect("valid 512px PNG");
+        assert_eq!(icon.width, 512);
+        assert_eq!(icon.height, 512);
     }
 }

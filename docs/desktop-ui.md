@@ -2,7 +2,13 @@
 
 `brightroom-app` is the `eframe 0.37` / `egui_wgpu` darkroom workspace. It shares the window's `wgpu::Device` and `wgpu::Queue` directly with `brightroom-gpu` so proxy texture edits update on screen with zero CPU pixel readback.
 
-Source: [brightroom-app/src/main.rs](../brightroom-app/src/main.rs), [brightroom-app/src/app.rs](../brightroom-app/src/app.rs).
+Source: [brightroom-app/src/main.rs](../brightroom-app/src/main.rs), [brightroom-app/src/app.rs](../brightroom-app/src/app.rs), [brightroom-app/build.rs](../brightroom-app/build.rs).
+
+## Startup, App Icon & Splash Screen
+
+- **No Console Window on Windows:** `brightroom-app` sets `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]`, so launching the GUI executable never spawns a terminal window in either debug or release builds.
+- **Application Icons:** Multi-resolution assets live under [brightroom-app/resources/icons](../brightroom-app/resources/icons) (`bright-room.svg`, `bright-room-{64,128,256,512,1024}.png`, and `bright-room.ico`). [brightroom-app/build.rs](../brightroom-app/build.rs) embeds `bright-room.ico` into the Windows executable via `windres`, and `main.rs` sets the runtime window/taskbar icon from `bright-room-256.png`.
+- **Splash Screen:** On launch, `BrightRoomApp` displays a 1.25-second darkroom splash card (`SPLASH_MIN_DURATION`) featuring `bright-room-512.png`, the active `wgpu` adapter summary, a progress bar, and startup stage text. Click anywhere or press `Space` / `Enter` / `Esc` to dismiss early, or pass `--no-splash` on the CLI to skip it.
 
 ## Workspace Layout
 
