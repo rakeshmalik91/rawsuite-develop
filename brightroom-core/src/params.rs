@@ -382,6 +382,8 @@ pub struct UiState {
 
     // Collapsible sections
     #[serde(default = "default_true")]
+    pub folders_open: bool,
+    #[serde(default = "default_true")]
     pub presets_open: bool,
     #[serde(default = "default_true")]
     pub snapshots_open: bool,
@@ -393,7 +395,13 @@ pub struct UiState {
     pub light_open: bool,
     #[serde(default = "default_true")]
     pub color_open: bool,
+    #[serde(default = "default_true")]
+    pub detail_open: bool,
+    #[serde(default = "default_true")]
+    pub curve_open: bool,
     pub crop_open: bool,
+    #[serde(default)]
+    pub export_open: bool,
 
     // Component & viewport states
     pub view_mode: UiViewMode,
@@ -431,13 +439,17 @@ impl Default for UiState {
             right_inspector_width: default_right_inspector_width(),
             show_filmstrip: true,
             filmstrip_height: default_filmstrip_height(),
+            folders_open: true,
             presets_open: true,
             snapshots_open: true,
             history_open: true,
             wb_open: true,
             light_open: true,
             color_open: true,
+            detail_open: true,
+            curve_open: true,
             crop_open: false,
+            export_open: false,
             view_mode: UiViewMode::Develop,
             split_pos: default_split_pos(),
             clipping_overlay: false,

@@ -134,6 +134,7 @@ enum FolderMsg {
 }
 
 struct FolderTab {
+    #[allow(dead_code)]
     id: u64,
     title: String,
     folder: Option<PathBuf>,
@@ -276,6 +277,8 @@ pub struct BrightRoomApp {
 
     show_splash: bool,
     show_about_modal: bool,
+    show_settings_modal: bool,
+    dir_tree_cache: HashMap<PathBuf, Vec<PathBuf>>,
     splash_started_at: Instant,
     splash_logo: Option<TextureHandle>,
     gpu_summary: String,
@@ -457,6 +460,8 @@ impl BrightRoomApp {
             splash_painted_once: false,
             show_splash: !skip_splash,
             show_about_modal: false,
+            show_settings_modal: false,
+            dir_tree_cache: HashMap::new(),
             splash_started_at: Instant::now(),
             splash_logo,
             gpu_summary,
@@ -1449,7 +1454,7 @@ impl BrightRoomApp {
         }
     }
 
-    fn render_top_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn render_top_bar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("BrightRoom").strong().size(15.0));
             ui.separator();
@@ -1522,7 +1527,7 @@ impl BrightRoomApp {
             ui.selectable_value(
                 &mut self.ui_state.filmstrip_filter,
                 FilmstripFilter::Rated1Plus,
-                "★ 1+",
+                "* 1+",
             );
             ui.selectable_value(
                 &mut self.ui_state.filmstrip_filter,
@@ -1574,28 +1579,6 @@ impl BrightRoomApp {
                 }
             }
 
-            ui.separator();
-            let prev_backdrop = self.settings.backdrop;
-            egui::ComboBox::from_id_salt("backdrop_combo")
-                .selected_text(match self.settings.backdrop {
-                    BackdropMode::Dark => "Backdrop: Dark",
-                    BackdropMode::Neutral18Gray => "Backdrop: 18% Gray",
-                    BackdropMode::Light => "Backdrop: Light",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.settings.backdrop, BackdropMode::Dark, "Dark");
-                    ui.selectable_value(
-                        &mut self.settings.backdrop,
-                        BackdropMode::Neutral18Gray,
-                        "Neutral 18% Gray",
-                    );
-                    ui.selectable_value(&mut self.settings.backdrop, BackdropMode::Light, "Light");
-                });
-            if self.settings.backdrop != prev_backdrop {
-                apply_darkroom_theme(ctx, self.settings.backdrop);
-                let _ = save_settings(&self.app_paths, &self.settings);
-            }
-
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .selectable_label(self.show_about_modal, "ℹ About")
@@ -1604,6 +1587,13 @@ impl BrightRoomApp {
                 {
                     self.show_about_modal = !self.show_about_modal;
                 }
+                if ui
+                    .selectable_label(self.show_settings_modal, "⚙ Settings")
+                    .on_hover_text("BrightRoom Settings")
+                    .clicked()
+                {
+                    self.show_settings_modal = !self.show_settings_modal;
+                }
                 if ui.button("Save Sidecar").clicked() {
                     self.save_current_sidecars();
                 }
@@ -1611,8 +1601,164 @@ impl BrightRoomApp {
         });
     }
 
+    fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
+        let mut open_in_active: Option<PathBuf> = None;
+        let mut open_in_new_tab: Option<PathBuf> = None;
+
+        // Roots: current folder's drive/root + common Windows drives or "/"
+        let mut roots: Vec<PathBuf> = Vec::new();
+        #[cfg(target_os = "windows")]
+        {
+            for letter in b'C'..=b'Z' {
+                let p = PathBuf::from(format!("{}:\\", letter as char));
+                if p.exists() {
+                    roots.push(p);
+                }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            roots.push(PathBuf::from("/"));
+        }
+
+        let cur_canon = self
+            .current_folder
+            .as_ref()
+            .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
+
+        for root in roots {
+            self.render_dir_node(
+                ui,
+                &root,
+                cur_canon.as_deref(),
+                &mut open_in_active,
+                &mut open_in_new_tab,
+                0,
+            );
+        }
+
+        if let Some(folder) = open_in_active {
+            self.open_folder(&folder, None);
+        }
+        if let Some(folder) = open_in_new_tab {
+            self.open_folder_tab(&folder, None, true);
+        }
+    }
+
+    fn render_dir_node(
+        &mut self,
+        ui: &mut egui::Ui,
+        dir: &Path,
+        cur_canon: Option<&Path>,
+        open_in_active: &mut Option<PathBuf>,
+        open_in_new_tab: &mut Option<PathBuf>,
+        depth: usize,
+    ) {
+        if depth > 6 {
+            return;
+        }
+        let dir_canon = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let is_current = cur_canon == Some(dir_canon.as_path());
+        let is_ancestor = cur_canon.is_some_and(|c| c.starts_with(&dir_canon) && c != dir_canon);
+
+        let label = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| dir.to_string_lossy().to_string());
+
+        let id = ui.make_persistent_id(("br_dir_tree", dir));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            id,
+            is_ancestor,
+        );
+        if is_ancestor && !state.is_open() {
+            state.set_open(true);
+        }
+
+        let header_res = state.show_header(ui, |ui| {
+            let txt = if is_current {
+                RichText::new(&label)
+                    .strong()
+                    .color(Color32::from_rgb(96, 165, 250))
+            } else {
+                RichText::new(&label)
+            };
+            let btn = ui.selectable_label(is_current, txt);
+            if btn.clicked() {
+                *open_in_active = Some(dir.to_path_buf());
+            }
+            if btn.middle_clicked() {
+                *open_in_new_tab = Some(dir.to_path_buf());
+            }
+            btn.context_menu(|ui| {
+                if ui.button("Open in Active Tab").clicked() {
+                    *open_in_active = Some(dir.to_path_buf());
+                    ui.close();
+                }
+                if ui.button("Open in New Tab").clicked() {
+                    *open_in_new_tab = Some(dir.to_path_buf());
+                    ui.close();
+                }
+            });
+        });
+
+        header_res.body(|ui| {
+            let children = self
+                .dir_tree_cache
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| {
+                    let mut sub = Vec::new();
+                    if let Ok(rd) = std::fs::read_dir(dir) {
+                        for entry in rd.flatten().take(200) {
+                            let p = entry.path();
+                            if p.is_dir() {
+                                let hidden = p
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .is_some_and(|n| n.starts_with('.'));
+                                if !hidden {
+                                    sub.push(p);
+                                }
+                            }
+                        }
+                    }
+                    sub.sort();
+                    sub
+                })
+                .clone();
+
+            for child in children {
+                self.render_dir_node(
+                    ui,
+                    &child,
+                    cur_canon,
+                    open_in_active,
+                    open_in_new_tab,
+                    depth + 1,
+                );
+            }
+        });
+    }
+
     fn render_left_drawer(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
+            let hdr_folders = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_folders"),
+                self.ui_state.folders_open,
+            )
+            .show_header(ui, |ui| ui.strong("Folders"));
+            if hdr_folders.is_open() != self.ui_state.folders_open {
+                self.ui_state.folders_open = hdr_folders.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_folders.body(|ui| {
+                self.render_folder_hierarchy_tree(ui);
+            });
+
             let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_presets"),
@@ -1910,9 +2056,13 @@ impl BrightRoomApp {
             let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_detail"),
-                true,
+                self.ui_state.detail_open,
             )
             .show_header(ui, |ui| ui.strong("Presence & Detail"));
+            if hdr_detail.is_open() != self.ui_state.detail_open {
+                self.ui_state.detail_open = hdr_detail.is_open();
+                self.ui_state_dirty = true;
+            }
             hdr_detail.body(|ui| {
                 self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
                     &mut d.clarity
@@ -1931,9 +2081,13 @@ impl BrightRoomApp {
             let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_curve"),
-                true,
+                self.ui_state.curve_open,
             )
             .show_header(ui, |ui| ui.strong("Tone Curve"));
+            if hdr_curve.is_open() != self.ui_state.curve_open {
+                self.ui_state.curve_open = hdr_curve.is_open();
+                self.ui_state_dirty = true;
+            }
             hdr_curve.body(|ui| {
                 self.render_tone_curve_editor(ui);
             });
@@ -2063,9 +2217,13 @@ impl BrightRoomApp {
             let hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_export"),
-                false,
+                self.ui_state.export_open,
             )
             .show_header(ui, |ui| ui.strong("Export"));
+            if hdr_export.is_open() != self.ui_state.export_open {
+                self.ui_state.export_open = hdr_export.is_open();
+                self.ui_state_dirty = true;
+            }
             hdr_export.body(|ui| {
                 let has_image = self.loaded.is_some();
                 if ui
@@ -2758,11 +2916,34 @@ impl BrightRoomApp {
         let card_w = (card_h * 1.40).clamp(84.0, 300.0);
         let thumb_gen = self.thumb_generation.load(Ordering::SeqCst);
         let mut clicked_idx: Option<usize> = None;
+        let mut ctx_action: Option<(usize, PathBuf, &'static str)> = None;
+
+        let filmstrip_rect = ui.available_rect_before_wrap();
+        let (wheel_delta, middle_drag_x) = if ui.rect_contains_pointer(filmstrip_rect) {
+            ui.input(|i| {
+                let mid = if i.pointer.button_down(egui::PointerButton::Middle) {
+                    i.pointer.delta().x
+                } else {
+                    0.0
+                };
+                (i.smooth_scroll_delta, mid)
+            })
+        } else {
+            (Vec2::ZERO, 0.0)
+        };
+        if middle_drag_x.abs() > 0.0 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
 
         egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
+                let horiz_delta =
+                    wheel_delta.y * 400.0 + wheel_delta.x * 40.0 + middle_drag_x * 2.0;
+                if horiz_delta.abs() > 0.1 {
+                    ui.scroll_with_delta(Vec2::new(horiz_delta, 0.0));
+                }
             ui.horizontal(|ui| {
                 for idx in vis {
                     let item = &self.filmstrip[idx];
@@ -2827,7 +3008,7 @@ impl BrightRoomApp {
                             PickFlag::Unmarked => "○",
                         };
                         let stars = if item.rating > 0 {
-                            format!(" {}★", item.rating)
+                            format!(" {}*", item.rating)
                         } else {
                             String::new()
                         };
@@ -2851,6 +3032,38 @@ impl BrightRoomApp {
                         );
                     }
 
+                    let item_name = item.filename.clone();
+                    let item_path = item.path.clone();
+                    let has_clip = self.clipboard_develop.is_some();
+                    resp.context_menu(|ui| {
+                        ui.label(RichText::new(&item_name).strong().size(12.0));
+                        ui.separator();
+                        if ui.button("Copy Develop Settings").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "copy"));
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(has_clip, egui::Button::new("Paste Develop Settings"))
+                            .clicked()
+                        {
+                            ctx_action = Some((idx, item_path.clone(), "paste"));
+                            ui.close();
+                        }
+                        if ui.button("Reset Develop Edits").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "reset"));
+                            ui.close();
+                        }
+                        if ui.button("Save Sidecar").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "save"));
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("📂 Open Containing Folder").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "reveal"));
+                            ui.close();
+                        }
+                    });
+
                     if resp.on_hover_text(&item.filename).clicked() {
                         clicked_idx = Some(idx);
                     }
@@ -2860,6 +3073,63 @@ impl BrightRoomApp {
 
         if let Some(idx) = clicked_idx {
             self.select_index(idx);
+        }
+        if let Some((idx, path, op)) = ctx_action {
+            match op {
+                "copy" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.clipboard_develop = Some(self.doc.develop.clone());
+                    self.show_toast("Copied develop settings", false);
+                }
+                "paste" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    if let Some(clip) = self.clipboard_develop.clone() {
+                        self.doc.develop = clip;
+                        self.mark_dirty_and_push_history(None);
+                        self.show_toast("Pasted develop settings", false);
+                    }
+                }
+                "reset" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.doc.develop = DevelopParams::default();
+                    self.doc.crop = CropParams::default();
+                    self.doc.tone_mapper = self.settings.default_tone_mapper;
+                    self.mark_dirty_and_push_history(None);
+                }
+                "save" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.save_current_sidecars();
+                }
+                "reveal" => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = std::process::Command::new("explorer")
+                            .arg(format!("/select,{}", path.display()))
+                            .spawn();
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = std::process::Command::new("open")
+                            .args(["-R", &path.to_string_lossy()])
+                            .spawn();
+                    }
+                    #[cfg(all(unix, not(target_os = "macos")))]
+                    {
+                        if let Some(parent) = path.parent() {
+                            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -3143,6 +3413,124 @@ impl eframe::App for BrightRoomApp {
 
         let closing = ctx.input(|i| i.viewport().close_requested());
         self.sync_ui_state(&ctx, closing);
+
+        if self.show_settings_modal {
+            let mut open = self.show_settings_modal;
+            let settings_size = Vec2::new(440.0, 270.0);
+            egui::Window::new("⚙ Settings")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .movable(true)
+                .default_pos(ctx.content_rect().center() - settings_size * 0.5)
+                .default_size(settings_size)
+                .show(&ctx, |ui| {
+                    ui.set_min_size(Vec2::new(410.0, 220.0));
+                    let mut changed = false;
+
+                    ui.horizontal(|ui| {
+                        ui.label("Backdrop Color:");
+                        let prev = self.settings.backdrop;
+                        egui::ComboBox::from_id_salt("settings_backdrop_combo")
+                            .selected_text(match self.settings.backdrop {
+                                BackdropMode::Dark => "Dark",
+                                BackdropMode::Neutral18Gray => "Neutral 18% Gray",
+                                BackdropMode::Light => "Light",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.backdrop,
+                                    BackdropMode::Dark,
+                                    "Dark",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.backdrop,
+                                    BackdropMode::Neutral18Gray,
+                                    "Neutral 18% Gray",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.backdrop,
+                                    BackdropMode::Light,
+                                    "Light",
+                                );
+                            });
+                        if self.settings.backdrop != prev {
+                            apply_darkroom_theme(&ctx, self.settings.backdrop);
+                            changed = true;
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Working Color Space:");
+                        let prev_ws = self.settings.working_space;
+                        egui::ComboBox::from_id_salt("settings_ws_combo")
+                            .selected_text(format!("{:?}", self.settings.working_space))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.working_space,
+                                    WorkingColorSpace::LinearRec2020,
+                                    "Linear Rec.2020",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.working_space,
+                                    WorkingColorSpace::ACEScg,
+                                    "ACEScg",
+                                );
+                            });
+                        if self.settings.working_space != prev_ws {
+                            if let Some(loaded) = &mut self.loaded {
+                                loaded.dirty_gpu = true;
+                            }
+                            changed = true;
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Default Tone Mapper:");
+                        let prev_tm = self.settings.default_tone_mapper;
+                        egui::ComboBox::from_id_salt("settings_tm_combo")
+                            .selected_text(format!("{:?}", self.settings.default_tone_mapper))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.default_tone_mapper,
+                                    ToneMapperChoice::AgX,
+                                    "AgX",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.default_tone_mapper,
+                                    ToneMapperChoice::Sigmoid,
+                                    "Sigmoid",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.default_tone_mapper,
+                                    ToneMapperChoice::Neutral,
+                                    "Neutral",
+                                );
+                            });
+                        if self.settings.default_tone_mapper != prev_tm {
+                            changed = true;
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    if ui
+                        .checkbox(
+                            &mut self.settings.auto_write_xmp,
+                            "Auto-write .xmp sidecar alongside .brightroom.json",
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    if changed {
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                    }
+                });
+            self.show_settings_modal = open;
+        }
 
         if self.show_about_modal {
             let mut open = self.show_about_modal;
