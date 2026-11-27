@@ -2071,25 +2071,6 @@ impl BrightRoomApp {
                 self.render_folder_hierarchy_tree(ui);
             });
 
-            let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_presets"),
-                self.ui_state.presets_open,
-            )
-            .show_header(ui, |ui| ui.strong("Presets"));
-            if hdr_presets.is_open() != self.ui_state.presets_open {
-                self.ui_state.presets_open = hdr_presets.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_presets.body(|ui| {
-                for (name, preset) in builtin_presets() {
-                    if ui.button(name).clicked() {
-                        self.doc.develop = preset;
-                        self.mark_dirty_and_push_history(None);
-                    }
-                }
-            });
-
             ui.add_space(8.0);
             ui.strong("Copy / Paste");
             ui.horizontal(|ui| {
@@ -2287,6 +2268,27 @@ impl BrightRoomApp {
                 self.doc.tone_mapper = self.settings.default_tone_mapper;
                 self.mark_dirty_and_push_history(None);
             }
+
+            let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_presets"),
+                self.ui_state.presets_open,
+            )
+            .show_header(ui, |ui| ui.strong("Presets"));
+            if hdr_presets.is_open() != self.ui_state.presets_open {
+                self.ui_state.presets_open = hdr_presets.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_presets.body(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, preset) in builtin_presets() {
+                        if ui.button(name).clicked() {
+                            self.doc.develop = preset;
+                            self.mark_dirty_and_push_history(None);
+                        }
+                    }
+                });
+            });
 
             let hdr_wb = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
