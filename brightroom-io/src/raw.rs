@@ -1,0 +1,595 @@
+use std::fs::File;
+use std::io::{Cursor, Read};
+use std::path::Path;
+
+use brightroom_core::{
+    LINEAR_SRGB_TO_XYZ, Mat3, SourceId, mat3_transform, srgb_to_linear,
+};
+use chrono::{DateTime, NaiveDateTime, Utc};
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
+use rawler::decoders::RawDecodeParams;
+use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
+use rawler::rawsource::RawSource;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::error::DecodeError;
+
+const HEADER_PROBE_BYTES: usize = 256 * 1024;
+
+/// Known camera RAW file extensions supported via `rawler`.
+pub const RAW_EXTENSIONS: &[&str] = &[
+    "arw", "cr2", "cr3", "crw", "dng", "erf", "iiq", "kdc", "mrw", "nef", "nrw", "orf", "pef",
+    "raf", "raw", "rw2", "sr2", "srf", "srw", "x3f", "3fr",
+];
+
+/// Standard raster image extensions supported via `image`.
+pub const RASTER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
+
+/// Returns `true` if `path` has a supported RAW or raster extension.
+pub fn is_supported_image(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    RAW_EXTENSIONS.contains(&ext.as_str()) || RASTER_EXTENSIONS.contains(&ext.as_str())
+}
+
+/// Returns `true` if `path` is a camera RAW file extension.
+pub fn is_raw_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| RAW_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Extracted EXIF metadata summary for an image.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImageMetadata {
+    pub camera_make: String,
+    pub camera_model: String,
+    pub lens: Option<String>,
+    pub iso: Option<u32>,
+    pub shutter_speed: Option<String>,
+    pub aperture: Option<f32>,
+    pub focal_length: Option<f32>,
+    pub date_taken: Option<DateTime<Utc>>,
+}
+
+/// Decoded linear scene-referred image data ready for the GPU pipeline.
+#[derive(Debug, Clone)]
+pub struct RawImage {
+    pub width: u32,
+    pub height: u32,
+    /// Linear f32 RGB pixel data (3 channels per pixel, row-major).
+    pub data: Vec<f32>,
+    /// 3x3 matrix transforming `data` RGB into CIE XYZ (D65).
+    pub color_matrix: Mat3,
+    /// Camera white balance multipliers `[R, G, B]`.
+    pub wb_coeffs: [f32; 3],
+    /// Embedded JPEG preview bytes if available.
+    pub preview_jpeg: Option<Vec<u8>>,
+    /// Extracted EXIF metadata.
+    pub metadata: ImageMetadata,
+}
+
+impl RawImage {
+    /// Converts the full-resolution linear RGB image into interleaved CIE XYZ `Rgba32Float`
+    /// (`width * height * 4` floats) for tiled GPU upload or full-resolution processing.
+    pub fn to_xyz_rgba_f32(&self) -> Vec<f32> {
+        let pixel_count = (self.width as usize) * (self.height as usize);
+        let mut out = vec![0.0_f32; pixel_count * 4];
+        let m = self.color_matrix;
+        out.par_chunks_exact_mut(4)
+            .zip(self.data.par_chunks_exact(3))
+            .for_each(|(dst, src)| {
+                let xyz = mat3_transform(&m, &[src[0], src[1], src[2]]);
+                dst[0] = xyz[0];
+                dst[1] = xyz[1];
+                dst[2] = xyz[2];
+                dst[3] = 1.0;
+            });
+        out
+    }
+
+    /// Builds a bilinearly downscaled linear CIE XYZ `Rgba32Float` proxy capped at `max_edge`
+    /// on the longest side.
+    pub fn build_linear_proxy_xyz(&self, max_edge: u32) -> (u32, u32, Vec<f32>) {
+        let max_edge = max_edge.max(1);
+        let long_edge = self.width.max(self.height).max(1);
+        if long_edge <= max_edge {
+            return (self.width, self.height, self.to_xyz_rgba_f32());
+        }
+
+        let scale = max_edge as f64 / long_edge as f64;
+        let dst_w = ((self.width as f64 * scale).round() as u32).max(1);
+        let dst_h = ((self.height as f64 * scale).round() as u32).max(1);
+
+        let src_w = self.width as usize;
+        let src_h = self.height as usize;
+        let m = self.color_matrix;
+        let mut out = vec![0.0_f32; (dst_w as usize) * (dst_h as usize) * 4];
+
+        out.par_chunks_exact_mut((dst_w as usize) * 4)
+            .enumerate()
+            .for_each(|(dy, row)| {
+                let fy = ((dy as f64 + 0.5) * src_h as f64 / dst_h as f64) - 0.5;
+                let fy = fy.clamp(0.0, (src_h.saturating_sub(1)) as f64);
+                let y0 = fy.floor() as usize;
+                let y1 = (y0 + 1).min(src_h - 1);
+                let ty = (fy - y0 as f64) as f32;
+
+                for dx in 0..(dst_w as usize) {
+                    let fx = ((dx as f64 + 0.5) * src_w as f64 / dst_w as f64) - 0.5;
+                    let fx = fx.clamp(0.0, (src_w.saturating_sub(1)) as f64);
+                    let x0 = fx.floor() as usize;
+                    let x1 = (x0 + 1).min(src_w - 1);
+                    let tx = (fx - x0 as f64) as f32;
+
+                    let i00 = (y0 * src_w + x0) * 3;
+                    let i10 = (y0 * src_w + x1) * 3;
+                    let i01 = (y1 * src_w + x0) * 3;
+                    let i11 = (y1 * src_w + x1) * 3;
+
+                    let mut rgb = [0.0_f32; 3];
+                    for c in 0..3 {
+                        let top = self.data[i00 + c] * (1.0 - tx) + self.data[i10 + c] * tx;
+                        let bot = self.data[i01 + c] * (1.0 - tx) + self.data[i11 + c] * tx;
+                        rgb[c] = top * (1.0 - ty) + bot * ty;
+                    }
+                    let xyz = mat3_transform(&m, &rgb);
+                    let o = dx * 4;
+                    row[o] = xyz[0];
+                    row[o + 1] = xyz[1];
+                    row[o + 2] = xyz[2];
+                    row[o + 3] = 1.0;
+                }
+            });
+
+        (dst_w, dst_h, out)
+    }
+}
+
+/// Abstraction for RAW (and fallback image) decoding backends.
+pub trait RawDecoder: Send + Sync {
+    fn decode(&self, path: &Path) -> Result<RawImage, DecodeError>;
+    fn decode_preview(&self, path: &Path) -> Result<Vec<u8>, DecodeError>;
+    fn supported_extensions(&self) -> &[&str];
+}
+
+/// Default decoder using `rawler` for camera RAWs and `image` for standard raster files.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RawlerDecoder;
+
+impl RawlerDecoder {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn decode_raster(path: &Path) -> Result<RawImage, DecodeError> {
+        let img = ImageReader::open(path)?
+            .with_guessed_format()?
+            .decode()
+            .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?;
+        let metadata = read_exif_metadata(path);
+        let (w, h) = img.dimensions();
+        let rgb8 = img.to_rgb8();
+        let mut data = vec![0.0_f32; (w as usize) * (h as usize) * 3];
+        data.par_chunks_exact_mut(3)
+            .zip(rgb8.as_raw().par_chunks_exact(3))
+            .for_each(|(dst, src)| {
+                dst[0] = srgb_to_linear(src[0] as f32 / 255.0);
+                dst[1] = srgb_to_linear(src[1] as f32 / 255.0);
+                dst[2] = srgb_to_linear(src[2] as f32 / 255.0);
+            });
+
+        Ok(RawImage {
+            width: w,
+            height: h,
+            data,
+            color_matrix: LINEAR_SRGB_TO_XYZ,
+            wb_coeffs: [1.0, 1.0, 1.0],
+            preview_jpeg: None,
+            metadata,
+        })
+    }
+}
+
+impl RawDecoder for RawlerDecoder {
+    fn decode(&self, path: &Path) -> Result<RawImage, DecodeError> {
+        if !is_raw_extension(path) {
+            return Self::decode_raster(path);
+        }
+
+        let raw_source = RawSource::new(path)
+            .map_err(|e| DecodeError::DecodeFailed(format!("RawSource open error: {e}")))?;
+        let decoder = rawler::get_decoder(&raw_source)
+            .map_err(|e| DecodeError::Unsupported(format!("No RAW decoder for {}: {e}", path.display())))?;
+        let params = RawDecodeParams::default();
+
+        let raw_img = decoder
+            .raw_image(&raw_source, &params, false)
+            .map_err(|e| DecodeError::DecodeFailed(format!("RAW decode failed: {e}")))?;
+
+        let mut metadata = read_exif_metadata(path);
+        if metadata.camera_make.is_empty() {
+            metadata.camera_make = raw_img.clean_make.clone();
+        }
+        if metadata.camera_model.is_empty() {
+            metadata.camera_model = raw_img.clean_model.clone();
+        }
+
+        let wb_coeffs = if raw_img.wb_coeffs[0].is_nan() {
+            [1.0, 1.0, 1.0]
+        } else {
+            [
+                raw_img.wb_coeffs[0],
+                raw_img.wb_coeffs[1],
+                raw_img.wb_coeffs[2],
+            ]
+        };
+
+        // Run rawler up to calibrated linear sRGB (omitting sRGB gamma OETF so pixels stay linear).
+        let develop = RawDevelop::new_with(&[
+            ProcessingStep::Rescale,
+            ProcessingStep::Demosaic,
+            ProcessingStep::FujiRotate,
+            ProcessingStep::CropActiveArea,
+            ProcessingStep::WhiteBalance,
+            ProcessingStep::Calibrate,
+            ProcessingStep::CropDefault,
+        ]);
+        let intermediate = develop
+            .develop_intermediate(&raw_img)
+            .map_err(|e| DecodeError::DecodeFailed(format!("RAW develop failed: {e}")))?;
+
+        let (width, height, mut data) = match intermediate {
+            Intermediate::ThreeColor(pixels) => {
+                let dim = pixels.dim();
+                (dim.w as u32, dim.h as u32, pixels.flatten())
+            }
+            Intermediate::FourColor(pixels) => {
+                let dim = pixels.dim();
+                let mut rgb = Vec::with_capacity(dim.w * dim.h * 3);
+                for px in pixels.data.iter() {
+                    rgb.push(px[0]);
+                    rgb.push(px[1]);
+                    rgb.push(px[2]);
+                }
+                (dim.w as u32, dim.h as u32, rgb)
+            }
+            Intermediate::Monochrome(pixels) => {
+                let dim = pixels.dim();
+                let mut rgb = Vec::with_capacity(dim.w * dim.h * 3);
+                for &v in pixels.data.iter() {
+                    rgb.push(v);
+                    rgb.push(v);
+                    rgb.push(v);
+                }
+                (dim.w as u32, dim.h as u32, rgb)
+            }
+        };
+
+        // Apply EXIF orientation if needed.
+        let orient = raw_img.orientation.to_u16();
+        let (width, height) = apply_orientation_f32(&mut data, width, height, orient);
+
+        let preview_jpeg = extract_preview_jpeg_bytes(&decoder, &raw_source, &params);
+
+        Ok(RawImage {
+            width,
+            height,
+            data,
+            color_matrix: LINEAR_SRGB_TO_XYZ,
+            wb_coeffs,
+            preview_jpeg,
+            metadata,
+        })
+    }
+
+    fn decode_preview(&self, path: &Path) -> Result<Vec<u8>, DecodeError> {
+        if !is_raw_extension(path) {
+            return Ok(std::fs::read(path)?);
+        }
+        let raw_source = RawSource::new(path)
+            .map_err(|e| DecodeError::DecodeFailed(format!("RawSource open error: {e}")))?;
+        let decoder = rawler::get_decoder(&raw_source)
+            .map_err(|e| DecodeError::Unsupported(format!("No RAW decoder: {e}")))?;
+        let params = RawDecodeParams::default();
+        extract_preview_jpeg_bytes(&decoder, &raw_source, &params)
+            .ok_or_else(|| DecodeError::DecodeFailed("No embedded JPEG preview found".into()))
+    }
+
+    fn supported_extensions(&self) -> &[&str] {
+        RAW_EXTENSIONS
+    }
+}
+
+fn extract_preview_jpeg_bytes(
+    decoder: &Box<dyn rawler::decoders::Decoder>,
+    raw_source: &RawSource,
+    params: &RawDecodeParams,
+) -> Option<Vec<u8>> {
+    let img: DynamicImage = decoder
+        .full_image(raw_source, params)
+        .ok()
+        .flatten()
+        .or_else(|| decoder.preview_image(raw_source, params).ok().flatten())
+        .or_else(|| decoder.thumbnail_image(raw_source, params).ok().flatten())?;
+    let mut buf = Cursor::new(Vec::new());
+    img.write_to(&mut buf, ImageFormat::Jpeg).ok()?;
+    Some(buf.into_inner())
+}
+
+fn apply_orientation_f32(data: &mut Vec<f32>, w: u32, h: u32, orient: u16) -> (u32, u32) {
+    let w = w as usize;
+    let h = h as usize;
+    match orient {
+        3 => {
+            // 180 deg
+            let mut out = vec![0.0_f32; data.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let s = (y * w + x) * 3;
+                    let d = ((h - 1 - y) * w + (w - 1 - x)) * 3;
+                    out[d..d + 3].copy_from_slice(&data[s..s + 3]);
+                }
+            }
+            *data = out;
+            (w as u32, h as u32)
+        }
+        6 => {
+            // 90 deg CW: new_w = h, new_h = w
+            let mut out = vec![0.0_f32; data.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let s = (y * w + x) * 3;
+                    let nx = h - 1 - y;
+                    let ny = x;
+                    let d = (ny * h + nx) * 3;
+                    out[d..d + 3].copy_from_slice(&data[s..s + 3]);
+                }
+            }
+            *data = out;
+            (h as u32, w as u32)
+        }
+        8 => {
+            // 270 deg CW (90 deg CCW): new_w = h, new_h = w
+            let mut out = vec![0.0_f32; data.len()];
+            for y in 0..h {
+                for x in 0..w {
+                    let s = (y * w + x) * 3;
+                    let nx = y;
+                    let ny = w - 1 - x;
+                    let d = (ny * h + nx) * 3;
+                    out[d..d + 3].copy_from_slice(&data[s..s + 3]);
+                }
+            }
+            *data = out;
+            (h as u32, w as u32)
+        }
+        _ => (w as u32, h as u32),
+    }
+}
+
+/// Deterministic synthetic test RAW decoder for headless verification, benchmarks, and CI.
+#[derive(Debug, Clone, Copy)]
+pub struct StubDecoder {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Default for StubDecoder {
+    fn default() -> Self {
+        Self {
+            width: 512,
+            height: 342,
+        }
+    }
+}
+
+impl StubDecoder {
+    pub fn generate_synthetic(&self) -> RawImage {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let mut data = vec![0.0_f32; w * h * 3];
+
+        for y in 0..h {
+            let v = y as f32 / (h.max(1) - 1).max(1) as f32;
+            for x in 0..w {
+                let u = x as f32 / (w.max(1) - 1).max(1) as f32;
+                let idx = (y * w + x) * 3;
+
+                // Scene-referred HDR ramp in [0.01 .. 2.5] + color band strips in lower third
+                if y > (h * 2) / 3 {
+                    let band = (x * 6) / w.max(1);
+                    let (r, g, b) = match band {
+                        0 => (0.9, 0.15, 0.15),
+                        1 => (0.15, 0.85, 0.2),
+                        2 => (0.15, 0.3, 0.95),
+                        3 => (0.9, 0.8, 0.15),
+                        4 => (0.18, 0.18, 0.18),
+                        _ => (2.2, 2.1, 2.0), // HDR specular highlight > 1.0
+                    };
+                    data[idx] = r;
+                    data[idx + 1] = g;
+                    data[idx + 2] = b;
+                } else {
+                    let luma = (u * 1.8).powf(2.0) + 0.01;
+                    data[idx] = luma * (0.6 + 0.6 * (1.0 - v));
+                    data[idx + 1] = luma * (0.7 + 0.3 * v);
+                    data[idx + 2] = luma * (0.5 + 0.8 * v);
+                }
+            }
+        }
+
+        RawImage {
+            width: self.width,
+            height: self.height,
+            data,
+            color_matrix: LINEAR_SRGB_TO_XYZ,
+            wb_coeffs: [1.0, 1.0, 1.0],
+            preview_jpeg: None,
+            metadata: ImageMetadata {
+                camera_make: "BrightRoom".into(),
+                camera_model: "SyntheticTestSensor".into(),
+                lens: Some("50mm F1.4 Reference".into()),
+                iso: Some(100),
+                shutter_speed: Some("1/125s".into()),
+                aperture: Some(2.8),
+                focal_length: Some(50.0),
+                date_taken: None,
+            },
+        }
+    }
+}
+
+impl RawDecoder for StubDecoder {
+    fn decode(&self, _path: &Path) -> Result<RawImage, DecodeError> {
+        Ok(self.generate_synthetic())
+    }
+
+    fn decode_preview(&self, _path: &Path) -> Result<Vec<u8>, DecodeError> {
+        let raw = self.generate_synthetic();
+        let mut rgb = vec![0_u8; (raw.width as usize) * (raw.height as usize) * 3];
+        for (i, c) in raw.data.iter().enumerate() {
+            rgb[i] = (brightroom_core::linear_to_srgb(*c) * 255.0).round() as u8;
+        }
+        let img = image::RgbImage::from_raw(raw.width, raw.height, rgb)
+            .ok_or_else(|| DecodeError::DecodeFailed("failed to build stub preview".into()))?;
+        let mut cursor = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(img)
+            .write_to(&mut cursor, ImageFormat::Jpeg)
+            .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?;
+        Ok(cursor.into_inner())
+    }
+
+    fn supported_extensions(&self) -> &[&str] {
+        RAW_EXTENSIONS
+    }
+}
+
+/// Computes a fast `SourceId` fingerprint using file size + BLAKE3 hash of the first 64 KB.
+pub fn compute_source_id(path: &Path) -> Result<SourceId, std::io::Error> {
+    let mut file = File::open(path)?;
+    let file_size = file.metadata()?.len();
+    let mut buf = vec![0_u8; 65536.min(file_size as usize)];
+    if !buf.is_empty() {
+        file.read_exact(&mut buf)?;
+    }
+    let hash = blake3::hash(&buf);
+    let mut partial_hash = [0_u8; 16];
+    partial_hash.copy_from_slice(&hash.as_bytes()[..16]);
+
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("unknown")
+        .to_string();
+
+    Ok(SourceId {
+        filename,
+        file_size,
+        partial_hash,
+    })
+}
+
+/// Reads EXIF metadata using a bounded 256 KB header read.
+pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
+    let mut meta = ImageMetadata::default();
+    let Ok(file) = File::open(path) else {
+        return meta;
+    };
+    let mut bounded = std::io::BufReader::new(file.take(HEADER_PROBE_BYTES as u64));
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut bounded) else {
+        return meta;
+    };
+
+    if let Some(f) = exif.get_field(exif::Tag::Make, exif::In::PRIMARY) {
+        meta.camera_make = f.display_value().to_string().trim_matches('"').trim().into();
+    }
+    if let Some(f) = exif.get_field(exif::Tag::Model, exif::In::PRIMARY) {
+        meta.camera_model = f.display_value().to_string().trim_matches('"').trim().into();
+    }
+    if let Some(f) = exif.get_field(exif::Tag::LensModel, exif::In::PRIMARY) {
+        let s = f.display_value().to_string().trim_matches('"').trim().to_string();
+        if !s.is_empty() {
+            meta.lens = Some(s);
+        }
+    }
+    if let Some(f) = exif.get_field(exif::Tag::PhotographicSensitivity, exif::In::PRIMARY) {
+        if let Some(v) = f.value.get_uint(0) {
+            meta.iso = Some(v);
+        }
+    }
+    if let Some(f) = exif.get_field(exif::Tag::ExposureTime, exif::In::PRIMARY) {
+        if let exif::Value::Rational(ref r) = f.value {
+            if let Some(rat) = r.first() {
+                if rat.num > 0 && rat.denom > 0 {
+                    meta.shutter_speed = Some(if rat.num >= rat.denom {
+                        format!("{:.1}s", rat.num as f32 / rat.denom as f32)
+                    } else {
+                        let inv = (rat.denom as f32 / rat.num as f32).round().max(1.0) as u32;
+                        format!("1/{inv}s")
+                    });
+                }
+            }
+        }
+    }
+    if let Some(f) = exif.get_field(exif::Tag::FNumber, exif::In::PRIMARY) {
+        if let exif::Value::Rational(ref r) = f.value {
+            if let Some(rat) = r.first() {
+                if rat.denom > 0 {
+                    meta.aperture = Some(rat.num as f32 / rat.denom as f32);
+                }
+            }
+        }
+    }
+    if let Some(f) = exif.get_field(exif::Tag::FocalLength, exif::In::PRIMARY) {
+        if let exif::Value::Rational(ref r) = f.value {
+            if let Some(rat) = r.first() {
+                if rat.denom > 0 {
+                    meta.focal_length = Some(rat.num as f32 / rat.denom as f32);
+                }
+            }
+        }
+    }
+    if let Some(f) = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY) {
+        let raw_dt = f.display_value().to_string();
+        let trimmed = raw_dt.trim_matches('"').trim();
+        if let Ok(naive) = NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
+            .or_else(|_| NaiveDateTime::parse_from_str(trimmed, "%Y:%m:%d %H:%M:%S"))
+        {
+            meta.date_taken = Some(naive.and_utc());
+        }
+    }
+
+    meta
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stub_decoder_produces_valid_raw_image() {
+        let stub = StubDecoder::default();
+        let raw = stub.decode(Path::new("dummy.arw")).expect("decode");
+        assert_eq!(raw.width, 512);
+        assert_eq!(raw.height, 342);
+        assert_eq!(raw.data.len(), 512 * 342 * 3);
+
+        let (pw, ph, proxy) = raw.build_linear_proxy_xyz(256);
+        assert_eq!(pw, 256);
+        assert_eq!(ph, 171);
+        assert_eq!(proxy.len(), 256 * 171 * 4);
+    }
+
+    #[test]
+    fn supported_extensions_check() {
+        assert!(is_supported_image(Path::new("photo.ARW")));
+        assert!(is_supported_image(Path::new("photo.raf")));
+        assert!(is_supported_image(Path::new("photo.jpg")));
+        assert!(!is_supported_image(Path::new("notes.txt")));
+    }
+}

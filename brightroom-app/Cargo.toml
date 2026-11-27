@@ -1,0 +1,28 @@
+[package]
+name = "brightroom-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "brightroom-app"
+path = "src/main.rs"
+
+[dependencies]
+brightroom-core = { path = "../brightroom-core" }
+brightroom-io = { path = "../brightroom-io" }
+brightroom-gpu = { path = "../brightroom-gpu" }
+chrono = "0.4"
+crossbeam-channel = "0.5"
+eframe = { version = "0.37.0", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "system_fonts",
+    "wgpu",
+] }
+env_logger = "0.11"
+log = "0.4"
+lru = "0.16"
+rayon = "1.12"
+rfd = "0.18.0"

@@ -1,0 +1,95 @@
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::params::{
+    ColorLabel, CropParams, DevelopParams, MaskLayer, PickFlag, ToneMapperChoice,
+};
+
+/// Fingerprint of the source image file (name + size + partial content hash).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceId {
+    pub filename: String,
+    pub file_size: u64,
+    pub partial_hash: [u8; 16],
+}
+
+/// A named snapshot (virtual preset) capturing develop + crop + tone-mapper state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub develop: DevelopParams,
+    pub crop: CropParams,
+    pub tone_mapper: ToneMapperChoice,
+}
+
+/// The top-level non-destructive edit document for a single source image.
+///
+/// This is the sidecar state that is serialized to disk (JSON / MessagePack).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditDocument {
+    pub schema_version: u32,
+    pub source_fingerprint: SourceId,
+    pub source_path: PathBuf,
+    pub created_at: DateTime<Utc>,
+    pub modified_at: DateTime<Utc>,
+    /// Star rating 0..=5.
+    pub rating: u8,
+    pub pick_flag: PickFlag,
+    pub color_label: Option<ColorLabel>,
+    pub develop: DevelopParams,
+    pub crop: CropParams,
+    pub tone_mapper: ToneMapperChoice,
+    pub masks: Vec<MaskLayer>,
+    pub snapshots: Vec<Snapshot>,
+    pub virtual_copy_id: Option<u32>,
+}
+
+impl EditDocument {
+    /// Create a minimal default document for a given source.
+    pub fn new(source_path: PathBuf, source_fingerprint: SourceId) -> Self {
+        let now = Utc::now();
+        Self {
+            schema_version: 1,
+            source_fingerprint,
+            source_path,
+            created_at: now,
+            modified_at: now,
+            rating: 0,
+            pick_flag: PickFlag::default(),
+            color_label: None,
+            develop: DevelopParams::default(),
+            crop: CropParams::default(),
+            tone_mapper: ToneMapperChoice::default(),
+            masks: Vec::new(),
+            snapshots: Vec::new(),
+            virtual_copy_id: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_document() -> EditDocument {
+        EditDocument::new(
+            PathBuf::from("/photos/DSC_0001.NEF"),
+            SourceId {
+                filename: "DSC_0001.NEF".into(),
+                file_size: 25_000_000,
+                partial_hash: [0xAA; 16],
+            },
+        )
+    }
+
+    #[test]
+    fn serde_roundtrip() {
+        let doc = sample_document();
+        let json = serde_json::to_string_pretty(&doc).expect("serialize");
+        let restored: EditDocument = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(doc, restored);
+    }
+}

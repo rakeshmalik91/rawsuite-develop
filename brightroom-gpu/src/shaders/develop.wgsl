@@ -1,0 +1,228 @@
+// BrightRoom Scene-Referred Develop Compute Shader (WGSL)
+// Input: Linear CIE XYZ Rgba16Float/Rgba32Float texture
+// Output: Display-referred sRGB Rgba8Unorm storage texture
+
+struct DevelopUniforms {
+    // Rows 0..2 hold the 3x3 fused (CAT16 WB + XYZ -> Working Space) matrix;
+    // Row 3 holds (working_to_srgb row0.. or flags) -> actually we pass working_to_srgb explicitly below.
+    wb_working_mat: mat4x4<f32>,
+    working_to_srgb_mat: mat4x4<f32>,
+    crop_rect: vec4<f32>,      // (x, y, width, height) in normalized 0..1 coords
+    exposure_mul: f32,
+    contrast: f32,             // -1.0 .. 1.0
+    highlights: f32,           // -1.0 .. 1.0
+    shadows: f32,              // -1.0 .. 1.0
+    whites: f32,               // -1.0 .. 1.0
+    blacks: f32,               // -1.0 .. 1.0
+    saturation: f32,           // -1.0 .. 1.0
+    vibrance: f32,             // -1.0 .. 1.0
+    rotation_rad: f32,
+    tone_mapper: u32,          // 0 = AgX, 1 = Sigmoid, 2 = Neutral
+    clipping_overlay: u32,     // 0 = off, 1 = on
+    out_width: u32,
+    out_height: u32,
+    tile_offset_x: u32,
+    tile_offset_y: u32,
+    full_width: u32,
+    full_height: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
+}
+
+@group(0) @binding(0) var<uniform> u: DevelopUniforms;
+@group(0) @binding(1) var input_tex: texture_2d<f32>;
+@group(0) @binding(2) var input_sampler: sampler;
+@group(0) @binding(3) var output_tex: texture_storage_2d<rgba8unorm, write>;
+
+fn srgb_oetf(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    if (x <= 0.0031308) {
+        return x * 12.92;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+fn srgb_oetf_vec3(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(srgb_oetf(v.x), srgb_oetf(v.y), srgb_oetf(v.z));
+}
+
+// Blender / Troy Sobotka AgX default curve approximation (6th order polynomial on log2 EV)
+fn agx_default_contrast_approx(x_in: vec3<f32>) -> vec3<f32> {
+    let x = clamp(x_in, vec3<f32>(0.0), vec3<f32>(1.0));
+    let x2 = x * x;
+    let x4 = x2 * x2;
+    return 15.5 * x4 * x2
+        - 40.14 * x4 * x
+        + 31.96 * x4
+        - 6.868 * x2 * x
+        + 0.4298 * x2
+        + 0.1191 * x
+        - 0.00232;
+}
+
+fn agx_tonemap_srgb(linear_srgb: vec3<f32>) -> vec3<f32> {
+    // AgX inset matrix (linear sRGB -> AgX compressed working primaries)
+    let agx_mat = mat3x3<f32>(
+        vec3<f32>(0.842479062253094,  0.0423282422610123, 0.0423756549057051),
+        vec3<f32>(0.0784335999999992, 0.878468636469772,  0.0784336),
+        vec3<f32>(0.0792237451477643, 0.0791661274605434, 0.879142973793104)
+    );
+    // AgX outset matrix (AgX -> linear sRGB)
+    let agx_mat_inv = mat3x3<f32>(
+        vec3<f32>( 1.19687900512017,  -0.0528968517574562, -0.0529716355144438),
+        vec3<f32>(-0.0980208811401368, 1.15190312990417,   -0.0980434501171241),
+        vec3<f32>(-0.0990297440797205,-0.0989611768448433,  1.15107367264116)
+    );
+
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+
+    var val = max(linear_srgb, vec3<f32>(1e-10));
+    val = agx_mat * val;
+    val = clamp(log2(max(val, vec3<f32>(1e-10))), vec3<f32>(min_ev), vec3<f32>(max_ev));
+    val = (val - min_ev) / (max_ev - min_ev);
+    val = agx_default_contrast_approx(val);
+    val = agx_mat_inv * val;
+    val = clamp(val, vec3<f32>(0.0), vec3<f32>(1.0));
+    // AgX polynomial curve outputs gamma-2.2 encoded values; linearize before Stage 11 sRGB OETF.
+    return pow(val, vec3<f32>(2.2));
+}
+
+fn sigmoid_tonemap(x_in: vec3<f32>) -> vec3<f32> {
+    let x = max(x_in, vec3<f32>(0.0));
+    // Smooth filmic S-curve preserving 0.18 mid-grey nicely
+    let k = 1.15;
+    let num = pow(x, vec3<f32>(k));
+    let den = num + vec3<f32>(pow(0.28, k));
+    return clamp(num / max(den, vec3<f32>(1e-6)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
+    var rgb = max(rgb_in, vec3<f32>(0.0));
+    let luma = dot(rgb, vec3<f32>(0.2627, 0.6780, 0.0593));
+    if (luma <= 1e-6) {
+        return rgb;
+    }
+
+    // Blacks / Whites endpoint scaling
+    let black_lift = u.blacks * 0.03;
+    let white_scale = 1.0 + u.whites * 0.45;
+    rgb = max(rgb * white_scale + vec3<f32>(black_lift), vec3<f32>(0.0));
+
+    // Shadows (targets low luminance) & Highlights (targets high luminance)
+    let luma_norm = clamp(luma / (luma + 0.25), 0.0, 1.0);
+    let shadow_weight = pow(1.0 - luma_norm, 2.0);
+    let highlight_weight = pow(luma_norm, 2.0);
+
+    let shadow_gain = exp2(u.shadows * 1.4 * shadow_weight);
+    let highlight_gain = exp2(u.highlights * 1.4 * highlight_weight);
+    rgb *= shadow_gain * highlight_gain;
+
+    // Scene-linear contrast around 0.18 mid-grey in log domain
+    if (abs(u.contrast) > 1e-4) {
+        let pivot = 0.18;
+        let power = 1.0 + u.contrast * 0.75;
+        let ratio = max(rgb, vec3<f32>(1e-6)) / pivot;
+        rgb = pivot * pow(ratio, vec3<f32>(power));
+    }
+
+    // Saturation & Vibrance
+    let new_luma = dot(rgb, vec3<f32>(0.2627, 0.6780, 0.0593));
+    let chroma = rgb - vec3<f32>(new_luma);
+    let sat_factor = 1.0 + u.saturation;
+
+    let max_c = max(rgb.x, max(rgb.y, rgb.z));
+    let min_c = min(rgb.x, min(rgb.y, rgb.z));
+    let cur_sat = select(0.0, (max_c - min_c) / max_c, max_c > 1e-5);
+    let vib_factor = 1.0 + u.vibrance * (1.0 - clamp(cur_sat, 0.0, 1.0));
+
+    rgb = vec3<f32>(new_luma) + chroma * (sat_factor * vib_factor);
+    return max(rgb, vec3<f32>(0.0));
+}
+
+fn sample_xyz(px: u32, py: u32) -> vec4<f32> {
+    let gx = f32(u.tile_offset_x + px) + 0.5;
+    let gy = f32(u.tile_offset_y + py) + 0.5;
+    let uv_base = vec2<f32>(gx / f32(u.full_width), gy / f32(u.full_height));
+
+    // Apply crop rect
+    var uv = u.crop_rect.xy + uv_base * u.crop_rect.zw;
+
+    // Apply straighten rotation around crop center if non-zero
+    if (abs(u.rotation_rad) > 1e-5) {
+        let aspect = f32(u.full_width) / f32(max(u.full_height, 1u));
+        var p = uv - vec2<f32>(0.5, 0.5);
+        p.x *= aspect;
+        let c = cos(u.rotation_rad);
+        let s = sin(u.rotation_rad);
+        let r = vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
+        uv = vec2<f32>(r.x / aspect, r.y) + vec2<f32>(0.5, 0.5);
+    }
+
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+
+    // When uncropped, unrotated, and 1:1, textureSampleLevel still samples exact texel centers cleanly.
+    return textureSampleLevel(input_tex, input_sampler, uv, 0.0);
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= u.out_width || gid.y >= u.out_height) {
+        return;
+    }
+
+    let xyz = sample_xyz(gid.x, gid.y).xyz;
+
+    // Stage 5: Fused CAT16 White Balance + Working Space (Linear Rec.2020 or ACEScg)
+    let wb_mat = mat3x3<f32>(
+        u.wb_working_mat[0].xyz,
+        u.wb_working_mat[1].xyz,
+        u.wb_working_mat[2].xyz
+    );
+    // Note: WGSL mat3x3 constructor takes columns; our host sends rows in matrix rows or transposes.
+    // We pack rows into columns on host so `wb_mat * xyz` gives row-major multiplication!
+    var working = wb_mat * xyz;
+
+    // Stage 7: Exposure
+    working *= u.exposure_mul;
+
+    // Scene-linear tonal & color grading
+    working = apply_tone_shaping(working);
+
+    // Convert Working Space -> Linear sRGB for display transform
+    let to_srgb_mat = mat3x3<f32>(
+        u.working_to_srgb_mat[0].xyz,
+        u.working_to_srgb_mat[1].xyz,
+        u.working_to_srgb_mat[2].xyz
+    );
+    var lin_srgb = to_srgb_mat * working;
+
+    // Stage 10: Tone Mapping
+    var display_lin: vec3<f32>;
+    if (u.tone_mapper == 0u) {
+        display_lin = agx_tonemap_srgb(lin_srgb);
+    } else if (u.tone_mapper == 1u) {
+        display_lin = sigmoid_tonemap(lin_srgb);
+    } else {
+        display_lin = clamp(lin_srgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    // Optional clipping indicators ('J' shortcut)
+    if (u.clipping_overlay != 0u) {
+        if (display_lin.x >= 0.996 || display_lin.y >= 0.996 || display_lin.z >= 0.996) {
+            textureStore(output_tex, vec2<i32>(gid.xy), vec4<f32>(1.0, 0.12, 0.12, 1.0));
+            return;
+        }
+        if (display_lin.x <= 0.001 && display_lin.y <= 0.001 && display_lin.z <= 0.001) {
+            textureStore(output_tex, vec2<i32>(gid.xy), vec4<f32>(0.15, 0.35, 1.0, 1.0));
+            return;
+        }
+    }
+
+    // Stage 11: sRGB OETF -> Rgba8Unorm
+    let srgb = srgb_oetf_vec3(display_lin);
+    textureStore(output_tex, vec2<i32>(gid.xy), vec4<f32>(srgb, 1.0));
+}
