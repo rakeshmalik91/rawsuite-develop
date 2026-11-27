@@ -13,14 +13,15 @@ Automated runbook to safely verify, stage, and commit changes with a standard co
 
 Before committing, **ALWAYS** perform the following checks in order:
 
-1. **Ensure all tests and build checks pass (when code exists)**:
-   - If `Cargo.toml` is present, run the workspace test suite and build check:
+1. **Ensure all tests, checks, and release build pass (when code exists)**:
+   - If `Cargo.toml` is present, run the workspace test suite, target check, and release build:
      ```powershell
      cargo test --workspace
      cargo check --workspace --all-targets
+     cargo build --release --workspace
      ```
-   - If any test or build check fails, do **not** proceed with commit until resolved.
-   - For documentation-only changes prior to workspace scaffolding, verify markdown structure, relative links, and alignment with project decisions.
+   - If any test, check, or release build fails, do **not** proceed with commit until resolved.
+   - For documentation-only changes (skipping the release build when no Rust/shader/asset code changed), verify markdown structure, relative links, and alignment with project decisions.
 
 2. **Update Existing Documentation if Applicable**:
    - Review the diff to identify any changed subsystems, pipeline stages, color/sidecar schemas, crate boundaries, UI flows, or configuration.
@@ -56,10 +57,12 @@ Every commit message **MUST** be a small, concise, one-liner using the appropria
 
 ## Execution Runbook
 
-### Step 1: Verify Tests & Checks Pass
-If `Cargo.toml` exists, run tests and verify all workspace targets compile with zero failures:
+### Step 1: Verify Tests, Checks & Release Build Pass
+If `Cargo.toml` exists and code/assets changed, run tests, check all targets, and build release binaries with zero failures:
 ```powershell
 cargo test --workspace
+cargo check --workspace --all-targets
+cargo build --release --workspace
 ```
 
 ### Step 2: Ensure Documentation & Hygiene Are Updated

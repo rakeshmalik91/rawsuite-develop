@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::single_instance::{IpcCommand, SingleInstanceGuard};
 use brightroom_core::{
     AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams, EditDocument, HistoryStack,
     PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode,
@@ -143,6 +144,9 @@ pub struct BrightRoomApp {
     splash_logo: Option<TextureHandle>,
     gpu_summary: String,
 
+    _instance_guard: Option<SingleInstanceGuard>,
+    ipc_rx: Option<Receiver<IpcCommand>>,
+
     toast: Option<Toast>,
 }
 
@@ -153,6 +157,8 @@ impl BrightRoomApp {
         skip_splash: bool,
         app_paths: AppPaths,
         ui_state: UiState,
+        ipc_rx: Option<Receiver<IpcCommand>>,
+        instance_guard: Option<SingleInstanceGuard>,
     ) -> Self {
         let settings = load_settings(&app_paths);
         apply_darkroom_theme(&cc.egui_ctx, settings.backdrop);
@@ -277,6 +283,8 @@ impl BrightRoomApp {
             splash_started_at: Instant::now(),
             splash_logo,
             gpu_summary,
+            _instance_guard: instance_guard,
+            ipc_rx,
             toast: None,
         };
 
@@ -1816,9 +1824,50 @@ impl BrightRoomApp {
     }
 }
 
+impl BrightRoomApp {
+    fn poll_ipc_commands(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.ipc_rx else {
+            return;
+        };
+        let cmds: Vec<IpcCommand> = rx.try_iter().collect();
+        for cmd in cmds {
+            match cmd {
+                IpcCommand::Focus => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                IpcCommand::OpenPaths(paths) => {
+                    self.show_splash = false;
+                    if paths.len() == 1 {
+                        let p = &paths[0];
+                        if p.is_dir() {
+                            self.open_folder(p, None);
+                        } else if p.is_file() {
+                            if let Some(parent) = p.parent() {
+                                self.open_folder(parent, Some(p));
+                            }
+                        }
+                    } else if !paths.is_empty() {
+                        let files: Vec<PathBuf> = paths
+                            .into_iter()
+                            .filter(|p| p.is_file() && is_supported_image(p))
+                            .collect();
+                        if !files.is_empty() {
+                            self.open_file_list(files, None);
+                        }
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+        }
+    }
+}
+
 impl eframe::App for BrightRoomApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll_ipc_commands(&ctx);
         self.poll_decode_responses();
 
         if self.show_splash {

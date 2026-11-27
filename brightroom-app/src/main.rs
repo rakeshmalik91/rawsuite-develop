@@ -1,33 +1,45 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod app;
+mod single_instance;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use app::BrightRoomApp;
 use brightroom_io::{AppPaths, load_ui_state};
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu;
+use single_instance::{InstanceStart, acquire_or_forward};
 
 const APP_ICON_256: &[u8] = include_bytes!("../resources/icons/bright-room-256.png");
 
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
-    let mut initial_path: Option<PathBuf> = None;
+    let mut initial_paths: Vec<PathBuf> = Vec::new();
     let mut skip_splash = false;
     for arg in std::env::args_os().skip(1) {
         if arg == "--no-splash" {
             skip_splash = true;
-        } else if initial_path.is_none() {
-            initial_path = Some(PathBuf::from(arg));
+        } else {
+            initial_paths.push(PathBuf::from(arg));
         }
     }
 
     let app_paths = AppPaths::resolve();
+    let wakeup_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+    let instance_guard =
+        match acquire_or_forward(&app_paths.data_dir, &initial_paths, Some(Arc::clone(&wakeup_ctx)))
+        {
+            InstanceStart::Primary(guard) => guard,
+            InstanceStart::ForwardedToExisting => return Ok(()),
+        };
+    let ipc_rx = instance_guard.receiver();
+
     let ui_state = load_ui_state(&app_paths);
+    let initial_path = initial_paths.into_iter().next();
 
     let icon_data = eframe::icon_data::from_png_bytes(APP_ICON_256).unwrap_or_default();
 
@@ -77,12 +89,17 @@ fn main() -> eframe::Result {
         "BrightRoom",
         options,
         Box::new(move |cc| {
+            if let Ok(mut slot) = wakeup_ctx.lock() {
+                *slot = Some(cc.egui_ctx.clone());
+            }
             Ok(Box::new(BrightRoomApp::new(
                 cc,
                 initial_path,
                 skip_splash,
                 app_paths,
                 ui_state,
+                Some(ipc_rx),
+                Some(instance_guard),
             )))
         }),
     )

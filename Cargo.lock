@@ -590,6 +590,8 @@ dependencies = [
  "lru",
  "rayon",
  "rfd",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
