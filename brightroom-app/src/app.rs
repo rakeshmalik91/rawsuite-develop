@@ -463,6 +463,27 @@ impl BrightRoomApp {
     }
 
     fn open_folder(&mut self, folder: &Path, preferred_file: Option<&Path>) {
+        if !self.is_folder_scanning {
+            let same_folder = self.current_folder.as_ref().is_some_and(|cur| {
+                cur == folder
+                    || cur.canonicalize().ok() == folder.canonicalize().ok()
+            });
+            if same_folder {
+                if let Some(pref) = preferred_file {
+                    let pref_canon = pref.canonicalize().ok();
+                    if let Some(idx) = self.filmstrip.iter().position(|it| {
+                        it.path == pref
+                            || (pref_canon.is_some() && it.path.canonicalize().ok() == pref_canon)
+                    }) {
+                        self.select_index(idx);
+                        return;
+                    }
+                } else if !self.filmstrip.is_empty() {
+                    return;
+                }
+            }
+        }
+
         self.folder_scan_gen = self.folder_scan_gen.wrapping_add(1);
         self.is_folder_scanning = true;
         self.scanning_folder_name = folder
