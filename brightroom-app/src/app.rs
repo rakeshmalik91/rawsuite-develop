@@ -1714,10 +1714,12 @@ impl BrightRoomApp {
             .as_ref()
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
 
+        let tree_h = self.ui_state.folder_tree_height.clamp(100.0, 600.0);
         egui::ScrollArea::both()
             .id_salt("br_folder_tree_scroll")
-            .max_height(280.0)
-            .auto_shrink([false, true])
+            .min_scrolled_height(tree_h)
+            .max_height(tree_h)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 for root in roots {
                     self.render_dir_node(
@@ -1730,6 +1732,31 @@ impl BrightRoomApp {
                     );
                 }
             });
+
+        let (sep_rect, sep_resp) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), 8.0),
+            Sense::click_and_drag(),
+        );
+        if sep_resp.hovered() || sep_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        let line_color = if sep_resp.hovered() || sep_resp.dragged() {
+            Color32::from_rgb(96, 165, 250)
+        } else {
+            Color32::from_rgb(60, 64, 72)
+        };
+        ui.painter().line_segment(
+            [
+                Pos2::new(sep_rect.left() + 6.0, sep_rect.center().y),
+                Pos2::new(sep_rect.right() - 6.0, sep_rect.center().y),
+            ],
+            Stroke::new(2.0, line_color),
+        );
+        if sep_resp.dragged() {
+            self.ui_state.folder_tree_height =
+                (self.ui_state.folder_tree_height + sep_resp.drag_delta().y).clamp(100.0, 600.0);
+            self.ui_state_dirty = true;
+        }
 
         if let Some(folder) = open_in_active {
             self.open_folder(&folder, None);

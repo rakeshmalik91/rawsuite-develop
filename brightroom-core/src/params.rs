@@ -339,6 +339,10 @@ fn default_left_drawer_width() -> f32 {
     210.0
 }
 
+fn default_folder_tree_height() -> f32 {
+    260.0
+}
+
 fn default_right_inspector_width() -> f32 {
     290.0
 }
@@ -392,6 +396,8 @@ pub struct UiState {
     // Collapsible sections
     #[serde(default = "default_true")]
     pub folders_open: bool,
+    #[serde(default = "default_folder_tree_height")]
+    pub folder_tree_height: f32,
     #[serde(default = "default_true")]
     pub presets_open: bool,
     #[serde(default = "default_true")]
@@ -453,6 +459,7 @@ impl Default for UiState {
             show_filmstrip: true,
             filmstrip_height: default_filmstrip_height(),
             folders_open: true,
+            folder_tree_height: default_folder_tree_height(),
             presets_open: true,
             snapshots_open: true,
             history_open: true,
