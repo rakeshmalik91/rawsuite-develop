@@ -101,6 +101,34 @@ impl HistoryStack {
         }
     }
 
+    /// Reconstruct a history stack from persisted states and labels.
+    pub fn from_parts(states: Vec<EditDocument>, labels: Vec<String>, current: usize) -> Self {
+        if states.is_empty() || states.len() != labels.len() {
+            return Self::new(
+                states
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| EditDocument::new(std::path::PathBuf::new(), crate::document::SourceId {
+                        filename: String::new(),
+                        file_size: 0,
+                        partial_hash: [0; 16],
+                    })),
+            );
+        }
+        let current = current.min(states.len() - 1);
+        Self {
+            states,
+            labels,
+            current,
+            coalescing_group: None,
+        }
+    }
+
+    /// Recorded document states.
+    pub fn states(&self) -> &[EditDocument] {
+        &self.states
+    }
+
     // ── Queries ──────────────────────────────────────────────────────
 
     pub fn can_undo(&self) -> bool {

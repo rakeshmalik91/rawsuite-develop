@@ -25,6 +25,15 @@ pub struct Snapshot {
     pub tone_mapper: ToneMapperChoice,
 }
 
+/// A persisted undo/redo history entry for an `EditDocument`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub label: String,
+    pub develop: DevelopParams,
+    pub crop: CropParams,
+    pub tone_mapper: ToneMapperChoice,
+}
+
 /// Export state of an `EditDocument` relative to its latest edit timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportStatus {
@@ -55,6 +64,10 @@ pub struct EditDocument {
     pub masks: Vec<MaskLayer>,
     pub snapshots: Vec<Snapshot>,
     pub virtual_copy_id: Option<u32>,
+    #[serde(default)]
+    pub edit_history: Vec<HistoryEntry>,
+    #[serde(default)]
+    pub edit_history_index: usize,
 }
 
 impl EditDocument {
@@ -77,6 +90,8 @@ impl EditDocument {
             masks: Vec::new(),
             snapshots: Vec::new(),
             virtual_copy_id: None,
+            edit_history: Vec::new(),
+            edit_history_index: 0,
         }
     }
 

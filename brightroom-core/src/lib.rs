@@ -12,7 +12,7 @@ pub use color::{
     linear_to_srgb, mat3_invert, mat3_multiply, mat3_transform, srgb_to_linear, xy_to_xyz,
     xyz_to_working_matrix,
 };
-pub use document::{EditDocument, Snapshot, SourceId};
+pub use document::{EditDocument, ExportStatus, HistoryEntry, Snapshot, SourceId};
 pub use error::CoreError;
 pub use history::HistoryStack;
 pub use params::{

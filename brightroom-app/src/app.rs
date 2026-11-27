@@ -307,6 +307,7 @@ pub struct BrightRoomApp {
     doc: EditDocument,
     doc_dirty: bool,
     history: HistoryStack,
+    history_cache: HashMap<PathBuf, HistoryStack>,
     clipboard_develop: Option<DevelopParams>,
     active_drag_group: Option<String>,
     snapshot_name_buf: String,
@@ -514,6 +515,7 @@ impl BrightRoomApp {
             history: HistoryStack::new(dummy_doc.clone()),
             doc: dummy_doc,
             doc_dirty: false,
+            history_cache: HashMap::new(),
             clipboard_develop: None,
             active_drag_group: None,
             snapshot_name_buf: String::new(),
@@ -1036,8 +1038,14 @@ impl BrightRoomApp {
         let Some(item) = self.filmstrip.get(idx).cloned() else {
             return;
         };
-        if self.selected_idx != Some(idx) && self.doc_dirty {
-            self.flush_current_doc_to_sidecar(false);
+        if self.selected_idx != Some(idx) {
+            if !self.doc.source_path.as_os_str().is_empty() {
+                self.history_cache
+                    .insert(self.doc.source_path.clone(), self.history.clone());
+            }
+            if self.doc_dirty {
+                self.flush_current_doc_to_sidecar(false);
+            }
         }
         self.selected_idx = Some(idx);
         self.scroll_filmstrip_to_selected = true;
@@ -1062,7 +1070,34 @@ impl BrightRoomApp {
         doc.tone_mapper = self.settings.default_tone_mapper;
         self.doc = doc.clone();
         self.doc_dirty = false;
-        self.history = HistoryStack::new(doc);
+        self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned() {
+            cached_hist
+        } else if !doc.edit_history.is_empty() {
+            let mut states = Vec::with_capacity(doc.edit_history.len());
+            let mut labels = Vec::with_capacity(doc.edit_history.len());
+            for entry in &doc.edit_history {
+                let mut st = doc.clone();
+                st.develop = entry.develop.clone();
+                st.crop = entry.crop.clone();
+                st.tone_mapper = entry.tone_mapper;
+                st.edit_history.clear();
+                states.push(st);
+                labels.push(entry.label.clone());
+            }
+            HistoryStack::from_parts(states, labels, doc.edit_history_index)
+        } else if doc.develop != DevelopParams::default() || doc.crop != CropParams::default() {
+            let mut orig = doc.clone();
+            orig.develop = DevelopParams::default();
+            orig.crop = CropParams::default();
+            orig.tone_mapper = self.settings.default_tone_mapper;
+            HistoryStack::from_parts(
+                vec![orig, doc],
+                vec!["Original (Unedited)".to_string(), "Saved Sidecar".to_string()],
+                1,
+            )
+        } else {
+            HistoryStack::new(doc)
+        };
         self.request_decode(demo_path, true);
     }
 
@@ -1101,7 +1136,34 @@ impl BrightRoomApp {
 
         self.doc = doc.clone();
         self.doc_dirty = false;
-        self.history = HistoryStack::new(doc);
+        self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned() {
+            cached_hist
+        } else if !doc.edit_history.is_empty() {
+            let mut states = Vec::with_capacity(doc.edit_history.len());
+            let mut labels = Vec::with_capacity(doc.edit_history.len());
+            for entry in &doc.edit_history {
+                let mut st = doc.clone();
+                st.develop = entry.develop.clone();
+                st.crop = entry.crop.clone();
+                st.tone_mapper = entry.tone_mapper;
+                st.edit_history.clear();
+                states.push(st);
+                labels.push(entry.label.clone());
+            }
+            HistoryStack::from_parts(states, labels, doc.edit_history_index)
+        } else if doc.develop != DevelopParams::default() || doc.crop != CropParams::default() {
+            let mut orig = doc.clone();
+            orig.develop = DevelopParams::default();
+            orig.crop = CropParams::default();
+            orig.tone_mapper = self.settings.default_tone_mapper;
+            HistoryStack::from_parts(
+                vec![orig, doc],
+                vec!["Original (Unedited)".to_string(), "Saved Sidecar".to_string()],
+                1,
+            )
+        } else {
+            HistoryStack::new(doc)
+        };
         self.active_drag_group = None;
         self.pan = Vec2::ZERO;
     }
@@ -1408,6 +1470,21 @@ impl BrightRoomApp {
             }
             return;
         }
+        let states = self.history.states();
+        let labels = self.history.labels();
+        let keep_start = states.len().saturating_sub(50);
+        self.doc.edit_history = states[keep_start..]
+            .iter()
+            .zip(labels[keep_start..].iter())
+            .map(|(st, lbl)| brightroom_core::HistoryEntry {
+                label: lbl.clone(),
+                develop: st.develop.clone(),
+                crop: st.crop.clone(),
+                tone_mapper: st.tone_mapper,
+            })
+            .collect();
+        self.doc.edit_history_index = self.history.current_index().saturating_sub(keep_start);
+        self.history_cache.insert(path.clone(), self.history.clone());
         if let Err(err) = save_edit_document(&path, &self.doc) {
             self.show_toast(format!("Failed saving sidecar: {err}"), true);
             return;
