@@ -218,6 +218,8 @@ pub struct BrightRoomApp {
     folder_tx: Sender<FolderMsg>,
     folder_rx: Receiver<FolderMsg>,
     folder_scan_gen: u64,
+    is_folder_scanning: bool,
+    scanning_folder_name: Option<String>,
     folder_watch_in_flight: bool,
     last_folder_watch: Instant,
     pending_startup: Option<Option<PathBuf>>,
@@ -392,6 +394,8 @@ impl BrightRoomApp {
             folder_tx,
             folder_rx,
             folder_scan_gen: 0,
+            is_folder_scanning: false,
+            scanning_folder_name: None,
             folder_watch_in_flight: false,
             last_folder_watch: Instant::now(),
             pending_startup: Some(initial_path),
@@ -458,6 +462,11 @@ impl BrightRoomApp {
 
     fn open_folder(&mut self, folder: &Path, preferred_file: Option<&Path>) {
         self.folder_scan_gen = self.folder_scan_gen.wrapping_add(1);
+        self.is_folder_scanning = true;
+        self.scanning_folder_name = folder
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(ToString::to_string);
         let gen_id = self.folder_scan_gen;
         let folder_buf = folder.to_path_buf();
         let pref = preferred_file.map(Path::to_path_buf);
@@ -526,6 +535,8 @@ impl BrightRoomApp {
                     if gen_id != self.folder_scan_gen {
                         continue;
                     }
+                    self.is_folder_scanning = false;
+                    self.scanning_folder_name = None;
                     self.current_folder = Some(folder.clone());
                     self.ui_state.open_folder = Some(folder);
                     self.ui_state.was_synthetic_demo = false;
@@ -544,6 +555,8 @@ impl BrightRoomApp {
                     if gen_id != self.folder_scan_gen {
                         continue;
                     }
+                    self.is_folder_scanning = false;
+                    self.scanning_folder_name = None;
                     self.show_toast(format!("{error}: {}", folder.display()), true);
                 }
                 FolderMsg::Refreshed { folder, items } => {
@@ -2052,14 +2065,48 @@ impl BrightRoomApp {
         let avail = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(avail, Sense::click_and_drag());
 
-        if self.is_loading {
-            ui.painter().text(
-                avail.center(),
-                egui::Align2::CENTER_CENTER,
-                "Decoding & demosaicing RAW...",
-                egui::FontId::proportional(16.0),
-                Color32::LIGHT_GRAY,
+        if self.is_folder_scanning || self.is_loading {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+            let card_rect = Rect::from_center_size(avail.center(), Vec2::new(340.0, 92.0));
+            ui.painter().rect(
+                card_rect,
+                CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(24, 27, 34, 235),
+                Stroke::new(1.0, Color32::from_rgb(56, 62, 74)),
+                egui::StrokeKind::Inside,
             );
+
+            let (title, subtitle) = if self.is_folder_scanning {
+                (
+                    "Scanning folder & reading sidecars...".to_string(),
+                    self.scanning_folder_name
+                        .clone()
+                        .unwrap_or_else(|| "Loading image list".to_string()),
+                )
+            } else {
+                let active_name = self
+                    .selected_idx
+                    .and_then(|i| self.filmstrip.get(i))
+                    .map(|it| it.filename.clone())
+                    .unwrap_or_else(|| "RAW image".to_string());
+                ("Decoding & demosaicing RAW...".to_string(), active_name)
+            };
+
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card_rect.shrink(14.0)));
+            child.centered_and_justified(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(22.0));
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).size(13.5).strong().color(Color32::WHITE));
+                        ui.label(
+                            RichText::new(subtitle)
+                                .size(11.5)
+                                .color(Color32::from_rgb(160, 170, 185)),
+                        );
+                    });
+                });
+            });
             return;
         }
 
@@ -2397,11 +2444,18 @@ impl BrightRoomApp {
         let vis = self.visible_filmstrip_indices();
         if vis.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.label(
-                    RichText::new("Filmstrip empty — open a folder or adjust filter")
-                        .weak()
-                        .size(12.0),
-                );
+                if self.is_folder_scanning {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(15.0));
+                        ui.label(RichText::new("Scanning folder...").weak().size(12.0));
+                    });
+                } else {
+                    ui.label(
+                        RichText::new("Filmstrip empty — open a folder or adjust filter")
+                            .weak()
+                            .size(12.0),
+                    );
+                }
             });
             return;
         }
