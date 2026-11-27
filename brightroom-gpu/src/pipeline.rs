@@ -766,6 +766,106 @@ mod tests {
     }
 
     #[test]
+    fn uniforms_crop_rotation_center_and_curve_flags() {
+        let mut dev = DevelopParams::default();
+        dev.clarity = 40.0;
+        dev.dehaze = -20.0;
+        dev.sharpen = 50.0;
+        dev.denoise = 30.0;
+
+        let uncropped = DevelopUniforms::from_params(
+            &dev,
+            &CropParams::default(),
+            ToneMapperChoice::AgX,
+            WorkingColorSpace::LinearRec2020,
+            100,
+            100,
+        );
+        assert!((uncropped.rot_center_x - 0.5).abs() < 1e-5);
+        assert!((uncropped.rot_center_y - 0.5).abs() < 1e-5);
+        assert_eq!(uncropped.has_tone_curve, 0);
+        assert!((uncropped.clarity - 0.4).abs() < 1e-5);
+        assert!((uncropped.dehaze - (-0.2)).abs() < 1e-5);
+        assert!((uncropped.sharpen - 0.5).abs() < 1e-5);
+        assert!((uncropped.denoise - 0.3).abs() < 1e-5);
+
+        dev.tone_curve = vec![[0.0, 0.05], [0.5, 0.6], [1.0, 1.0]];
+        let crop = CropParams {
+            aspect_ratio: Some((3, 2)),
+            rotation_degrees: 12.0,
+            region: Some(brightroom_core::CropRegion {
+                x: 0.2,
+                y: 0.1,
+                width: 0.6,
+                height: 0.4,
+            }),
+        };
+        let cropped = DevelopUniforms::from_params(
+            &dev,
+            &crop,
+            ToneMapperChoice::AgX,
+            WorkingColorSpace::LinearRec2020,
+            100,
+            100,
+        );
+        assert!((cropped.rot_center_x - 0.5).abs() < 1e-5);
+        assert!((cropped.rot_center_y - 0.3).abs() < 1e-5);
+        assert_eq!(cropped.has_tone_curve, 1);
+    }
+
+    #[test]
+    fn gpu_pipeline_executes_with_detail_crop_and_tone_curve() {
+        let Ok(ctx) = GpuContext::new_blocking() else {
+            return;
+        };
+
+        let w = 64_u32;
+        let h = 64_u32;
+        let mut xyz = vec![0.0_f32; (w * h * 4) as usize];
+        for px in xyz.chunks_exact_mut(4) {
+            px[0] = 0.18 * 0.95047;
+            px[1] = 0.18;
+            px[2] = 0.18 * 1.08883;
+            px[3] = 1.0;
+        }
+
+        let in_tex = upload_xyz_rgba16f(&ctx, &xyz, w, h).expect("upload");
+        let out_tex = create_output_texture(&ctx, w, h);
+        let pipe = ProxyPipeline::new(&ctx);
+
+        let dev = DevelopParams {
+            clarity: 35.0,
+            dehaze: 25.0,
+            sharpen: 40.0,
+            denoise: 25.0,
+            tone_curve: vec![[0.0, 0.05], [0.5, 0.58], [1.0, 0.98]],
+            ..Default::default()
+        };
+        let crop = CropParams {
+            aspect_ratio: None,
+            rotation_degrees: 5.0,
+            region: Some(brightroom_core::CropRegion {
+                x: 0.1,
+                y: 0.1,
+                width: 0.8,
+                height: 0.8,
+            }),
+        };
+        let uniforms = DevelopUniforms::from_params(
+            &dev,
+            &crop,
+            ToneMapperChoice::AgX,
+            WorkingColorSpace::LinearRec2020,
+            w,
+            h,
+        );
+        pipe.execute(&ctx, &in_tex, &out_tex, &uniforms);
+        let out = readback_rgba8(&ctx, &out_tex, w, h).expect("readback");
+        assert_eq!(out.len(), (w * h * 4) as usize);
+        assert!(out[0] > 0 && out[3] == 255);
+    }
+
+    #[test]
     fn gpu_pipeline_executes_if_adapter_available() {
         let Ok(ctx) = GpuContext::new_blocking() else {
             // Headless environment without GPU or software Vulkan/GL adapter: skip gracefully.

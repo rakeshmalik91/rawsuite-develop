@@ -444,3 +444,46 @@ impl Default for UiState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tone_curve_identity_and_custom_lut_stay_bounded() {
+        let id = default_tone_curve();
+        assert_eq!(id, vec![[0.0, 0.0], [1.0, 1.0]]);
+        let lut = bake_tone_curve_lut(&id);
+        assert!((lut[0] - 0.0).abs() < 1e-4);
+        assert!((lut[128] - (128.0 / 255.0)).abs() < 1e-3);
+        assert!((lut[255] - 1.0).abs() < 1e-4);
+
+        let s_curve = vec![[0.0, 0.08], [0.25, 0.20], [0.75, 0.85], [1.0, 0.96]];
+        let s_lut = bake_tone_curve_lut(&s_curve);
+        assert!(s_lut.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
+        assert!((s_lut[0] - 0.08).abs() < 1e-3);
+        assert!((s_lut[255] - 0.96).abs() < 1e-3);
+        assert!(s_lut[200] > s_lut[50]);
+    }
+
+    #[test]
+    fn develop_params_backward_compat_deserialization() {
+        let legacy = r#"{
+            "white_balance": {"temperature": 6000.0, "tint": 4.0},
+            "exposure": 0.5,
+            "contrast": 10.0,
+            "highlights": -15.0,
+            "shadows": 20.0,
+            "whites": 0.0,
+            "blacks": 0.0,
+            "saturation": 5.0,
+            "vibrance": 12.0
+        }"#;
+        let parsed: DevelopParams = serde_json::from_str(legacy).expect("legacy develop params");
+        assert_eq!(parsed.clarity, 0.0);
+        assert_eq!(parsed.dehaze, 0.0);
+        assert_eq!(parsed.sharpen, 0.0);
+        assert_eq!(parsed.denoise, 0.0);
+        assert_eq!(parsed.tone_curve, default_tone_curve());
+    }
+}
