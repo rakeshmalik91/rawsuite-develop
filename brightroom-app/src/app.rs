@@ -94,6 +94,16 @@ impl Default for ExportDialogState {
     }
 }
 
+struct ExportResult {
+    source_path: PathBuf,
+    out_path: PathBuf,
+    width: u32,
+    height: u32,
+    elapsed_ms: f32,
+    error: Option<String>,
+    exported_at: chrono::DateTime<Utc>,
+}
+
 #[derive(Debug, Clone)]
 struct FilmstripItem {
     path: PathBuf,
@@ -320,6 +330,12 @@ pub struct BrightRoomApp {
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
 
+    // Export worker
+    export_tx: Sender<ExportResult>,
+    export_rx: Receiver<ExportResult>,
+    is_exporting: bool,
+    export_started_at: Instant,
+
     // Filmstrip thumbnails
     thumb_tx: Sender<(u64, PathBuf)>,
     thumb_rx: Receiver<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>,
@@ -388,6 +404,7 @@ impl BrightRoomApp {
 
         let (decode_tx, worker_rx) = unbounded::<DecodeRequest>();
         let (worker_tx, decode_rx) = unbounded::<DecodeResponse>();
+        let (export_tx, export_rx) = unbounded::<ExportResult>();
         let egui_ctx = cc.egui_ctx.clone();
 
         std::thread::Builder::new()
@@ -515,6 +532,10 @@ impl BrightRoomApp {
             decode_started_at: Instant::now(),
             last_decode_ms: None,
             last_gpu_ms: None,
+            export_tx,
+            export_rx,
+            is_exporting: false,
+            export_started_at: Instant::now(),
             thumb_tx,
             thumb_rx,
             thumb_generation,
@@ -1425,62 +1446,109 @@ impl BrightRoomApp {
     }
 
     fn export_current_to_path(&mut self, format: ExportFormat, out_path: &Path) -> bool {
-        let (Some(ctx), Some(pipe), Some(loaded)) =
-            (&self.gpu_ctx, &self.proxy_pipeline, &self.loaded)
-        else {
+        if self.is_exporting {
+            self.show_toast("An export is already in progress...", false);
+            return false;
+        }
+        let (Some(ctx), Some(loaded)) = (&self.gpu_ctx, &self.loaded) else {
             self.show_toast("No image loaded to export", true);
             return false;
         };
 
-        let t0 = Instant::now();
-        let xyz = loaded.raw.to_xyz_rgba_f32();
-        let tiled = TiledPipeline::new(pipe);
+        let gpu_ctx = ctx.clone();
+        let raw = Arc::clone(&loaded.raw);
+        let source_path = loaded.path.clone();
+        let out_path_buf = out_path.to_path_buf();
+        let tile_size = self.settings.export_tile_size;
         let uniforms = DevelopUniforms::from_params(
             &self.doc.develop,
             &self.doc.crop,
             self.doc.tone_mapper,
             self.settings.working_space,
-            loaded.raw.width,
-            loaded.raw.height,
+            raw.width,
+            raw.height,
+        );
+        let tx = self.export_tx.clone();
+        let egui_ctx = self.egui_ctx.clone();
+
+        self.is_exporting = true;
+        self.export_started_at = Instant::now();
+        self.show_toast(
+            format!("Exporting {} in background...", out_path_buf.file_name().and_then(|n| n.to_str()).unwrap_or("image")),
+            false,
         );
 
-        match tiled.render_full_res_rgba8(
-            ctx,
-            &xyz,
-            loaded.raw.width,
-            loaded.raw.height,
-            self.settings.export_tile_size,
-            &uniforms,
-        ) {
-            Ok(rgba8) => {
-                if let Err(err) =
-                    export_image(&rgba8, loaded.raw.width, loaded.raw.height, format, out_path)
-                {
-                    self.show_toast(format!("Export failed: {err}"), true);
-                    false
+        std::thread::Builder::new()
+            .name("brightroom-export".into())
+            .spawn(move || {
+                let t0 = Instant::now();
+                let pipe = ProxyPipeline::new(&gpu_ctx);
+                let xyz = raw.to_xyz_rgba_f32();
+                let tiled = TiledPipeline::new(&pipe);
+                let error = match tiled.render_full_res_rgba8(
+                    &gpu_ctx,
+                    &xyz,
+                    raw.width,
+                    raw.height,
+                    tile_size,
+                    &uniforms,
+                ) {
+                    Ok(rgba8) => export_image(&rgba8, raw.width, raw.height, format, &out_path_buf)
+                        .err()
+                        .map(|e| format!("Export failed: {e}")),
+                    Err(err) => Some(format!("GPU tiled render failed: {err}")),
+                };
+                let _ = tx.send(ExportResult {
+                    source_path,
+                    out_path: out_path_buf,
+                    width: raw.width,
+                    height: raw.height,
+                    elapsed_ms: t0.elapsed().as_secs_f32() * 1000.0,
+                    error,
+                    exported_at: Utc::now(),
+                });
+                egui_ctx.request_repaint();
+            })
+            .ok();
+        true
+    }
+
+    fn poll_export_responses(&mut self) {
+        while let Ok(res) = self.export_rx.try_recv() {
+            self.is_exporting = false;
+            if let Some(err) = res.error {
+                self.show_toast(err, true);
+                continue;
+            }
+            if res.source_path == self.doc.source_path {
+                self.doc.last_exported_at = Some(if res.exported_at >= self.doc.modified_at {
+                    res.exported_at
                 } else {
-                    let ms = t0.elapsed().as_secs_f32() * 1000.0;
-                    let w = loaded.raw.width;
-                    let h = loaded.raw.height;
-                    let now = Utc::now();
-                    self.doc.last_exported_at = Some(if now >= self.doc.modified_at {
-                        now
-                    } else {
-                        self.doc.modified_at
-                    });
-                    self.doc_dirty = true;
-                    self.flush_current_doc_to_sidecar(false);
-                    self.show_toast(
-                        format!("Exported {} ({}x{}) in {:.0} ms", out_path.display(), w, h, ms),
-                        false,
-                    );
-                    true
+                    self.doc.modified_at
+                });
+                self.doc_dirty = true;
+                self.flush_current_doc_to_sidecar(false);
+            } else if let Ok(Some(mut doc)) = load_edit_document(&res.source_path) {
+                doc.last_exported_at = Some(if res.exported_at >= doc.modified_at {
+                    res.exported_at
+                } else {
+                    doc.modified_at
+                });
+                let _ = save_edit_document(&res.source_path, &doc);
+                if let Some(item) = self.filmstrip.iter_mut().find(|it| it.path == res.source_path) {
+                    item.export_status = ExportStatus::Exported;
                 }
             }
-            Err(err) => {
-                self.show_toast(format!("GPU tiled render failed: {err}"), true);
-                false
-            }
+            self.show_toast(
+                format!(
+                    "Exported {} ({}x{}) in {:.0} ms",
+                    res.out_path.display(),
+                    res.width,
+                    res.height,
+                    res.elapsed_ms
+                ),
+                false,
+            );
         }
     }
 
@@ -2666,6 +2734,17 @@ impl BrightRoomApp {
                     .animate(self.is_loading)
                     .text(decode_txt),
             );
+
+            if self.is_exporting {
+                let elapsed = self.export_started_at.elapsed().as_secs_f32();
+                let pulse = (0.2 + (elapsed * 0.9).fract() * 0.7).clamp(0.15, 0.95);
+                ui.add(
+                    egui::ProgressBar::new(pulse)
+                        .desired_height(14.0)
+                        .animate(true)
+                        .text(format!("Exporting full-res... {elapsed:.1}s")),
+                );
+            }
 
             let cache_ram_bytes: usize = self
                 .proxy_cache
@@ -3999,6 +4078,7 @@ impl eframe::App for BrightRoomApp {
         self.poll_ipc_commands(&ctx);
         self.poll_folder_updates();
         self.poll_decode_responses();
+        self.poll_export_responses();
         self.poll_thumb_responses(&ctx);
 
         if (!self.show_splash || self.splash_painted_once) && self.pending_startup.is_some() {
