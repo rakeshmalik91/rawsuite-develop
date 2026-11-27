@@ -2,7 +2,14 @@
 
 A fast, non-destructive, scene-referred RAW photo editor written in Rust using `wgpu` compute shaders and `eframe`/`egui`.
 
-See [docs/design.md](docs/design.md) for the full technical architecture, color pipeline, tiling model, and roadmap.
+## Documentation
+
+- **Architecture & Crate Map:** [docs/architecture.md](docs/architecture.md)
+- **Color & GPU Pipeline (WGSL, AgX, Tiling, Histogram):** [docs/color-and-gpu-pipeline.md](docs/color-and-gpu-pipeline.md)
+- **Persistence, History & SmartCull XMP Interop:** [docs/persistence-and-interop.md](docs/persistence-and-interop.md)
+- **CLI & Export Reference:** [docs/cli-and-export.md](docs/cli-and-export.md)
+- **Desktop UI & Keyboard Shortcuts:** [docs/desktop-ui.md](docs/desktop-ui.md)
+- **Design Plan (2026-11-27):** [docs/plans/2026-11-27-design.md](docs/plans/2026-11-27-design.md)
 
 ## Workspace Crates
 
