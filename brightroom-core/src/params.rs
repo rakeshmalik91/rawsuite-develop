@@ -355,6 +355,15 @@ fn default_zoom() -> f32 {
     1.0
 }
 
+/// Camera autofocus point extracted from EXIF / MakerNotes (normalized 0..1).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FocusPoint {
+    pub norm_x: f32,
+    pub norm_y: f32,
+    pub box_w: Option<f32>,
+    pub box_h: Option<f32>,
+}
+
 /// Persisted window geometry, panel layout, component states, and open files/folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -408,6 +417,10 @@ pub struct UiState {
     #[serde(default = "default_split_pos")]
     pub split_pos: f32,
     pub clipping_overlay: bool,
+    #[serde(default)]
+    pub focus_peaking: bool,
+    #[serde(default = "default_true")]
+    pub show_focus_point: bool,
     pub filmstrip_filter: UiFilmstripFilter,
     #[serde(default = "default_true")]
     pub fit_to_screen: bool,
@@ -453,6 +466,8 @@ impl Default for UiState {
             view_mode: UiViewMode::Develop,
             split_pos: default_split_pos(),
             clipping_overlay: false,
+            focus_peaking: false,
+            show_focus_point: true,
             filmstrip_filter: UiFilmstripFilter::All,
             fit_to_screen: true,
             zoom: default_zoom(),

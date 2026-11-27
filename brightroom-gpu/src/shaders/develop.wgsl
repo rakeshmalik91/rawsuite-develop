@@ -32,6 +32,10 @@ struct DevelopUniforms {
     has_tone_curve: u32,
     rot_center_x: f32,
     rot_center_y: f32,
+    focus_peaking: u32,
+    _pad_u0: u32,
+    _pad_u1: u32,
+    _pad_u2: u32,
     tone_curve_lut: array<vec4<f32>, 64>,
 }
 
@@ -300,6 +304,21 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             eval_curve_lut(srgb.y),
             eval_curve_lut(srgb.z)
         );
+    }
+
+    // Optional focus peaking ('K' shortcut): highlight high-frequency edges in bright green
+    if (u.focus_peaking != 0u) {
+        let c_y = xyz.y * u.exposure_mul;
+        let n0_y = sample_xyz_offset(gid.x, gid.y, -1.0,  0.0).y * u.exposure_mul;
+        let n1_y = sample_xyz_offset(gid.x, gid.y,  1.0,  0.0).y * u.exposure_mul;
+        let n2_y = sample_xyz_offset(gid.x, gid.y,  0.0, -1.0).y * u.exposure_mul;
+        let n3_y = sample_xyz_offset(gid.x, gid.y,  0.0,  1.0).y * u.exposure_mul;
+        let lap = abs(4.0 * c_y - (n0_y + n1_y + n2_y + n3_y));
+        let rel_edge = lap / max(c_y, 0.04);
+        if (rel_edge > 0.30) {
+            let strength = clamp((rel_edge - 0.30) * 2.5, 0.35, 0.95);
+            srgb = mix(srgb, vec3<f32>(0.15, 1.0, 0.35), strength);
+        }
     }
 
     // Optional clipping indicators ('J' shortcut)

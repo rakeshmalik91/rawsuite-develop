@@ -1,5 +1,6 @@
 pub mod error;
 pub mod export;
+pub mod focus_point;
 pub mod raw;
 pub mod settings;
 pub mod sidecar;

@@ -241,8 +241,10 @@ pub struct BrightRoomApp {
 
     // Viewport interaction state (non-persisted transient pan)
     pan: Vec2,
+    dragging_split: bool,
     crop_mode: bool,
     crop_drag: Option<CropDragKind>,
+    crop_drag_aspect: Option<f32>,
     active_curve_point: Option<usize>,
 
     // Background worker & cache
@@ -276,9 +278,11 @@ pub struct BrightRoomApp {
     splash_painted_once: bool,
 
     show_splash: bool,
+    show_help_modal: bool,
     show_about_modal: bool,
     show_settings_modal: bool,
     dir_tree_cache: HashMap<PathBuf, Vec<PathBuf>>,
+    scroll_folder_tree_to_active: bool,
     splash_started_at: Instant,
     splash_logo: Option<TextureHandle>,
     gpu_summary: String,
@@ -431,8 +435,10 @@ impl BrightRoomApp {
             active_drag_group: None,
             snapshot_name_buf: String::new(),
             pan: Vec2::ZERO,
+            dragging_split: false,
             crop_mode: false,
             crop_drag: None,
+            crop_drag_aspect: None,
             active_curve_point: None,
             decode_tx,
             decode_rx,
@@ -459,9 +465,11 @@ impl BrightRoomApp {
             pending_startup: Some(initial_path),
             splash_painted_once: false,
             show_splash: !skip_splash,
+            show_help_modal: false,
             show_about_modal: false,
             show_settings_modal: false,
             dir_tree_cache: HashMap::new(),
+            scroll_folder_tree_to_active: true,
             splash_started_at: Instant::now(),
             splash_logo,
             gpu_summary,
@@ -560,6 +568,7 @@ impl BrightRoomApp {
 
     fn load_tab_into_active(&mut self, idx: usize) {
         self.active_tab_idx = idx;
+        self.scroll_folder_tree_to_active = true;
         if let Some(tab) = self.tabs.get_mut(idx) {
             self.current_folder = tab.folder.clone();
             self.filmstrip = std::mem::take(&mut tab.filmstrip);
@@ -667,6 +676,7 @@ impl BrightRoomApp {
     }
 
     fn open_folder(&mut self, folder: &Path, preferred_file: Option<&Path>) {
+        self.scroll_folder_tree_to_active = true;
         if !self.is_folder_scanning {
             let same_folder = self.current_folder.as_ref().is_some_and(|cur| {
                 cur == folder
@@ -1208,6 +1218,7 @@ impl BrightRoomApp {
             }
         }
         uniforms.clipping_overlay = u32::from(self.ui_state.clipping_overlay);
+        uniforms.focus_peaking = u32::from(self.ui_state.focus_peaking);
 
         pipe.execute(ctx, &loaded.input_tex, &loaded.output_tex, &uniforms);
 
@@ -1422,12 +1433,59 @@ impl BrightRoomApp {
             if i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
                 redo_req = true;
             }
+            if i.key_pressed(egui::Key::F1) || (i.modifiers.shift && i.key_pressed(egui::Key::Slash)) {
+                self.show_help_modal = !self.show_help_modal;
+            }
+            if i.key_pressed(egui::Key::Escape) {
+                if self.crop_mode {
+                    self.crop_mode = false;
+                    self.crop_drag = None;
+                    self.crop_drag_aspect = None;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                } else {
+                    self.show_help_modal = false;
+                    self.show_settings_modal = false;
+                    self.show_about_modal = false;
+                }
+            }
+            if self.crop_mode && i.key_pressed(egui::Key::Enter) {
+                self.crop_mode = false;
+                self.crop_drag = None;
+                self.crop_drag_aspect = None;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if i.key_pressed(egui::Key::C) && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift {
+                self.crop_mode = !self.crop_mode;
+                self.crop_drag = None;
+                self.crop_drag_aspect = None;
+                if self.crop_mode && self.doc.crop.region.is_none() {
+                    self.doc.crop.region = Some(brightroom_core::CropRegion::default());
+                }
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
             if i.key_pressed(egui::Key::J) {
                 self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
                 self.ui_state_dirty = true;
                 if let Some(loaded) = &mut self.loaded {
                     loaded.dirty_gpu = true;
                 }
+            }
+            if i.key_pressed(egui::Key::K) && !i.modifiers.ctrl {
+                self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
+                self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if i.key_pressed(egui::Key::F) && !i.modifiers.ctrl {
+                self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
+                self.ui_state_dirty = true;
             }
             if i.key_pressed(egui::Key::Backslash) {
                 self.ui_state.view_mode = match self.ui_state.view_mode {
@@ -1493,10 +1551,6 @@ impl BrightRoomApp {
                 if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     self.open_folder(&folder, None);
                 }
-            }
-
-            if ui.button("Demo HDR").clicked() {
-                self.load_synthetic_demo();
             }
 
             ui.separator();
@@ -1586,6 +1640,25 @@ impl BrightRoomApp {
                     loaded.dirty_gpu = true;
                 }
             }
+            if ui
+                .selectable_label(self.ui_state.focus_peaking, "Peak [K]")
+                .on_hover_text("Toggle GPU focus peaking overlay [K]")
+                .clicked()
+            {
+                self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
+                self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if ui
+                .selectable_label(self.ui_state.show_focus_point, "Focus [F]")
+                .on_hover_text("Toggle camera AF focus point box [F]")
+                .clicked()
+            {
+                self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
+                self.ui_state_dirty = true;
+            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -1594,6 +1667,13 @@ impl BrightRoomApp {
                     .clicked()
                 {
                     self.show_about_modal = !self.show_about_modal;
+                }
+                if ui
+                    .selectable_label(self.show_help_modal, "?")
+                    .on_hover_text("Keyboard Shortcuts [F1 / ?]")
+                    .clicked()
+                {
+                    self.show_help_modal = !self.show_help_modal;
                 }
                 if ui
                     .selectable_label(self.show_settings_modal, "⚙ Settings")
@@ -1651,6 +1731,7 @@ impl BrightRoomApp {
         if let Some(folder) = open_in_new_tab {
             self.open_folder_tab(&folder, None, true);
         }
+        self.scroll_folder_tree_to_active = false;
     }
 
     fn render_dir_node(
@@ -1695,6 +1776,9 @@ impl BrightRoomApp {
                 RichText::new(&label)
             };
             let btn = ui.selectable_label(is_current, txt);
+            if is_current && self.scroll_folder_tree_to_active {
+                btn.scroll_to_me(Some(egui::Align::Center));
+            }
             if btn.clicked() {
                 *open_in_active = Some(dir.to_path_buf());
             }
@@ -2120,6 +2204,10 @@ impl BrightRoomApp {
                     if ui.selectable_label(self.crop_mode, label).clicked() {
                         self.crop_mode = !self.crop_mode;
                         self.crop_drag = None;
+                        self.crop_drag_aspect = None;
+                        if self.crop_mode && self.doc.crop.region.is_none() {
+                            self.doc.crop.region = Some(brightroom_core::CropRegion::default());
+                        }
                         if let Some(loaded) = &mut self.loaded {
                             loaded.dirty_gpu = true;
                         }
@@ -2183,14 +2271,59 @@ impl BrightRoomApp {
                                 let mut r = self.doc.crop.region.clone().unwrap_or_default();
                                 let cx = r.x + r.width * 0.5;
                                 let cy = r.y + r.height * 0.5;
-                                r.height = (r.width / target_norm_ratio).min(1.0);
-                                r.width = (r.height * target_norm_ratio).min(1.0);
+                                let mut w = r.width;
+                                let mut h = w / target_norm_ratio;
+                                if h > 1.0 {
+                                    h = 1.0;
+                                    w = h * target_norm_ratio;
+                                }
+                                if w > 1.0 {
+                                    w = 1.0;
+                                    h = w / target_norm_ratio;
+                                }
+                                r.width = w.clamp(0.05, 1.0);
+                                r.height = h.clamp(0.05, 1.0);
                                 r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
                                 r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
                                 self.doc.crop.region = Some(r);
                                 self.mark_dirty_and_push_history(None);
                             }
                         }
+                    }
+                    if ui
+                        .small_button("⇄")
+                        .on_hover_text("Swap crop orientation (Landscape / Portrait)")
+                        .clicked()
+                    {
+                        if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                            self.doc.crop.aspect_ratio = Some((rh, rw));
+                        }
+                        let img_aspect = self
+                            .loaded
+                            .as_ref()
+                            .map(|l| l.proxy_w as f32 / l.proxy_h.max(1) as f32)
+                            .unwrap_or(1.5);
+                        let mut r = self.doc.crop.region.clone().unwrap_or_default();
+                        let cx = r.x + r.width * 0.5;
+                        let cy = r.y + r.height * 0.5;
+                        let cur_px_aspect = (r.width * img_aspect) / r.height.max(1e-4);
+                        let new_norm_ratio = (1.0 / cur_px_aspect) / img_aspect;
+                        let mut w = r.height;
+                        let mut h = w / new_norm_ratio;
+                        if h > 1.0 {
+                            h = 1.0;
+                            w = h * new_norm_ratio;
+                        }
+                        if w > 1.0 {
+                            w = 1.0;
+                            h = w / new_norm_ratio;
+                        }
+                        r.width = w.clamp(0.05, 1.0);
+                        r.height = h.clamp(0.05, 1.0);
+                        r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                        r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                        self.doc.crop.region = Some(r);
+                        self.mark_dirty_and_push_history(None);
                     }
                 });
 
@@ -2363,6 +2496,78 @@ impl BrightRoomApp {
             [rect.left_bottom(), rect.right_top()],
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
         );
+
+        // Background luminance histogram + under/overexposure clipping highlight
+        if let Some(loaded) = &self.loaded {
+            let luma = &loaded.histogram.luma;
+            let total: u64 = luma.iter().map(|&v| v as u64).sum();
+            let peak = luma[4..252].iter().copied().max().unwrap_or(1).max(1) as f32;
+            let bin_w = rect.width() / 256.0;
+            for (b, &cnt) in luma.iter().enumerate() {
+                if cnt == 0 {
+                    continue;
+                }
+                let h = ((cnt as f32 / peak).min(1.0)) * rect.height() * 0.88;
+                let x0 = rect.left() + b as f32 * bin_w;
+                let color = if b <= 2 {
+                    Color32::from_rgba_unmultiplied(64, 140, 255, 130)
+                } else if b >= 253 {
+                    Color32::from_rgba_unmultiplied(255, 72, 72, 130)
+                } else {
+                    Color32::from_rgba_unmultiplied(170, 180, 195, 48)
+                };
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(x0, rect.bottom() - h),
+                        Pos2::new((x0 + bin_w).max(x0 + 1.0), rect.bottom()),
+                    ),
+                    0.0,
+                    color,
+                );
+            }
+            if total > 0 {
+                let under_pct = (luma[0..=2].iter().map(|&v| v as u64).sum::<u64>() as f32
+                    / total as f32)
+                    * 100.0;
+                let over_pct = (luma[253..=255].iter().map(|&v| v as u64).sum::<u64>() as f32
+                    / total as f32)
+                    * 100.0;
+                if under_pct > 0.05 {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            rect.left_top(),
+                            Pos2::new(rect.left() + 4.0, rect.bottom()),
+                        ),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(64, 140, 255, 160),
+                    );
+                    painter.text(
+                        Pos2::new(rect.left() + 7.0, rect.bottom() - 4.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        format!("▼ {under_pct:.1}%"),
+                        egui::FontId::proportional(10.0),
+                        Color32::from_rgb(110, 175, 255),
+                    );
+                }
+                if over_pct > 0.05 {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(rect.right() - 4.0, rect.top()),
+                            rect.right_bottom(),
+                        ),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(255, 72, 72, 160),
+                    );
+                    painter.text(
+                        Pos2::new(rect.right() - 7.0, rect.top() + 4.0),
+                        egui::Align2::RIGHT_TOP,
+                        format!("▲ {over_pct:.1}%"),
+                        egui::FontId::proportional(10.0),
+                        Color32::from_rgb(255, 110, 110),
+                    );
+                }
+            }
+        }
 
         if self.doc.develop.tone_curve.len() < 2 {
             self.doc.develop.tone_curve = default_tone_curve();
@@ -2574,7 +2779,7 @@ impl BrightRoomApp {
             ui.painter().text(
                 avail.center() - Vec2::new(0.0, 14.0),
                 egui::Align2::CENTER_CENTER,
-                "Open a RAW / image file, folder, or click 'Demo HDR' to start",
+                "Open a RAW / image file or folder to start",
                 egui::FontId::proportional(16.0),
                 Color32::from_gray(180),
             );
@@ -2616,34 +2821,61 @@ impl BrightRoomApp {
             }
         }
 
-        if !self.crop_mode && response.dragged_by(egui::PointerButton::Primary) {
-            // In split mode, check if user is dragging near the divider line
+        if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
-            let pointer_near_split = self.ui_state.view_mode == ViewMode::SplitCompare
+            let near_split = self.ui_state.view_mode == ViewMode::SplitCompare
                 && response
-                    .interact_pointer_pos()
-                    .is_some_and(|p| (p.x - split_x).abs() < 18.0);
-
-            if pointer_near_split {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    self.ui_state.split_pos =
-                        ((pos.x - avail.left()) / avail.width().max(1.0)).clamp(0.05, 0.95);
-                    self.ui_state_dirty = true;
-                }
-            } else {
-                self.pan += response.drag_delta();
+                    .hover_pos()
+                    .or_else(|| response.interact_pointer_pos())
+                    .is_some_and(|p| (p.x - split_x).abs() < 24.0);
+            if near_split || self.dragging_split {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                self.dragging_split = near_split;
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if self.dragging_split && self.ui_state.view_mode == ViewMode::SplitCompare {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        self.ui_state.split_pos =
+                            ((pos.x - avail.left()) / avail.width().max(1.0)).clamp(0.02, 0.98);
+                        self.ui_state_dirty = true;
+                    }
+                } else {
+                    self.pan += response.drag_delta();
+                }
+            }
+            if response.drag_stopped() {
+                self.dragging_split = false;
+            }
+        } else {
+            self.dragging_split = false;
         }
 
+        // Compute display dimensions: when not in crop_mode, respect the cropped aspect ratio
+        // so cropped images are never stretched to the uncropped frame.
+        let (disp_w, disp_h) = if !self.crop_mode {
+            if let Some(r) = &self.doc.crop.region {
+                (
+                    ((loaded.proxy_w as f32) * r.width.max(0.01)).round().max(1.0) as u32,
+                    ((loaded.proxy_h as f32) * r.height.max(0.01)).round().max(1.0) as u32,
+                )
+            } else {
+                (loaded.proxy_w, loaded.proxy_h)
+            }
+        } else {
+            (loaded.proxy_w, loaded.proxy_h)
+        };
+
         let effective_zoom = if self.ui_state.fit_to_screen {
-            compute_fit_zoom(avail.size(), loaded.proxy_w, loaded.proxy_h)
+            compute_fit_zoom(avail.size(), disp_w, disp_h)
         } else {
             self.ui_state.zoom
         };
 
         let img_size = Vec2::new(
-            loaded.proxy_w as f32 * effective_zoom,
-            loaded.proxy_h as f32 * effective_zoom,
+            disp_w as f32 * effective_zoom,
+            disp_h as f32 * effective_zoom,
         );
         let center = avail.center() + self.pan;
         let img_rect = Rect::from_center_size(center, img_size);
@@ -2680,7 +2912,17 @@ impl BrightRoomApp {
 
                 painter.line_segment(
                     [Pos2::new(split_x, avail.top()), Pos2::new(split_x, avail.bottom())],
-                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(240, 240, 240, 200)),
+                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(240, 240, 240, 220)),
+                );
+                let handle_center = Pos2::new(split_x, avail.center().y);
+                painter.circle_filled(handle_center, 11.0, Color32::from_rgba_unmultiplied(25, 32, 46, 220));
+                painter.circle_stroke(handle_center, 11.0, Stroke::new(1.5, Color32::from_rgb(220, 230, 245)));
+                painter.text(
+                    handle_center,
+                    egui::Align2::CENTER_CENTER,
+                    "⇔",
+                    egui::FontId::proportional(11.0),
+                    Color32::WHITE,
                 );
                 painter.text(
                     Pos2::new(avail.left() + 12.0, avail.top() + 12.0),
@@ -2699,13 +2941,47 @@ impl BrightRoomApp {
             }
         }
 
+        if self.ui_state.show_focus_point && !self.crop_mode {
+            if let Some(fp) = &loaded.raw.metadata.focus_point {
+                let (u, v, bw, bh) = if let Some(cr) = &self.doc.crop.region {
+                    (
+                        (fp.norm_x - cr.x) / cr.width.max(1e-4),
+                        (fp.norm_y - cr.y) / cr.height.max(1e-4),
+                        fp.box_w.unwrap_or(0.035) / cr.width.max(1e-4),
+                        fp.box_h.unwrap_or(0.035) / cr.height.max(1e-4),
+                    )
+                } else {
+                    (
+                        fp.norm_x,
+                        fp.norm_y,
+                        fp.box_w.unwrap_or(0.035),
+                        fp.box_h.unwrap_or(0.035),
+                    )
+                };
+                if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+                    let fx = img_rect.left() + u * img_rect.width();
+                    let fy = img_rect.top() + v * img_rect.height();
+                    let fw = (bw * img_rect.width()).max(18.0);
+                    let fh = (bh * img_rect.height()).max(18.0);
+                    let fp_rect = Rect::from_center_size(Pos2::new(fx, fy), Vec2::new(fw, fh));
+                    painter.rect_stroke(
+                        fp_rect,
+                        2.0,
+                        Stroke::new(1.8, Color32::from_rgb(56, 232, 140)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+        }
+
         if self.crop_mode {
-            self.render_crop_overlay(&painter, img_rect, &response);
+            self.render_crop_overlay(ui, &painter, img_rect, &response);
         }
     }
 
     fn render_crop_overlay(
         &mut self,
+        ui: &egui::Ui,
         painter: &egui::Painter,
         img_rect: Rect,
         response: &egui::Response,
@@ -2719,34 +2995,58 @@ impl BrightRoomApp {
             Vec2::new(r.width * img_rect.width(), r.height * img_rect.height()),
         );
 
+        let hit_kind = |pos: Pos2, cr: Rect| -> Option<CropDragKind> {
+            let tol = 14.0;
+            let near_l = (pos.x - cr.left()).abs() < tol;
+            let near_r = (pos.x - cr.right()).abs() < tol;
+            let near_t = (pos.y - cr.top()).abs() < tol;
+            let near_b = (pos.y - cr.bottom()).abs() < tol;
+            if near_l && near_t {
+                Some(CropDragKind::TopLeft)
+            } else if near_r && near_t {
+                Some(CropDragKind::TopRight)
+            } else if near_l && near_b {
+                Some(CropDragKind::BottomLeft)
+            } else if near_r && near_b {
+                Some(CropDragKind::BottomRight)
+            } else if near_t && pos.x >= cr.left() && pos.x <= cr.right() {
+                Some(CropDragKind::Top)
+            } else if near_b && pos.x >= cr.left() && pos.x <= cr.right() {
+                Some(CropDragKind::Bottom)
+            } else if near_l && pos.y >= cr.top() && pos.y <= cr.bottom() {
+                Some(CropDragKind::Left)
+            } else if near_r && pos.y >= cr.top() && pos.y <= cr.bottom() {
+                Some(CropDragKind::Right)
+            } else if cr.contains(pos) {
+                Some(CropDragKind::Move)
+            } else {
+                None
+            }
+        };
+
+        if let Some(hover_pos) = response.hover_pos() {
+            let icon = match self.crop_drag.or_else(|| hit_kind(hover_pos, crop_rect)) {
+                Some(CropDragKind::TopLeft | CropDragKind::BottomRight) => Some(egui::CursorIcon::ResizeNwSe),
+                Some(CropDragKind::TopRight | CropDragKind::BottomLeft) => Some(egui::CursorIcon::ResizeNeSw),
+                Some(CropDragKind::Left | CropDragKind::Right) => Some(egui::CursorIcon::ResizeHorizontal),
+                Some(CropDragKind::Top | CropDragKind::Bottom) => Some(egui::CursorIcon::ResizeVertical),
+                Some(CropDragKind::Move) => Some(egui::CursorIcon::Grab),
+                None => None,
+            };
+            if let Some(ic) = icon {
+                ui.ctx().set_cursor_icon(ic);
+            }
+        }
+
         // Handle drag start / move / stop
         if response.drag_started_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
-                let tol = 14.0;
-                let near_l = (pos.x - crop_rect.left()).abs() < tol;
-                let near_r = (pos.x - crop_rect.right()).abs() < tol;
-                let near_t = (pos.y - crop_rect.top()).abs() < tol;
-                let near_b = (pos.y - crop_rect.bottom()).abs() < tol;
-                self.crop_drag = if near_l && near_t {
-                    Some(CropDragKind::TopLeft)
-                } else if near_r && near_t {
-                    Some(CropDragKind::TopRight)
-                } else if near_l && near_b {
-                    Some(CropDragKind::BottomLeft)
-                } else if near_r && near_b {
-                    Some(CropDragKind::BottomRight)
-                } else if near_t && pos.x >= crop_rect.left() && pos.x <= crop_rect.right() {
-                    Some(CropDragKind::Top)
-                } else if near_b && pos.x >= crop_rect.left() && pos.x <= crop_rect.right() {
-                    Some(CropDragKind::Bottom)
-                } else if near_l && pos.y >= crop_rect.top() && pos.y <= crop_rect.bottom() {
-                    Some(CropDragKind::Left)
-                } else if near_r && pos.y >= crop_rect.top() && pos.y <= crop_rect.bottom() {
-                    Some(CropDragKind::Right)
-                } else if crop_rect.contains(pos) {
-                    Some(CropDragKind::Move)
+                self.crop_drag = hit_kind(pos, crop_rect);
+                let img_aspect = img_rect.width() / img_rect.height().max(1.0);
+                self.crop_drag_aspect = if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                    Some((rw as f32 / rh as f32) / img_aspect)
                 } else {
-                    None
+                    Some(r.width / r.height.max(1e-4))
                 };
             }
         } else if response.dragged_by(egui::PointerButton::Primary) {
@@ -2755,6 +3055,18 @@ impl BrightRoomApp {
                 let dx = d.x / img_rect.width().max(1.0);
                 let dy = d.y / img_rect.height().max(1.0);
                 let min_sz = 0.05_f32;
+                let mod_constrain = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
+                let locked_ratio = if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                    let img_aspect = img_rect.width() / img_rect.height().max(1.0);
+                    Some((rw as f32 / rh as f32) / img_aspect)
+                } else if mod_constrain {
+                    self.crop_drag_aspect
+                } else {
+                    None
+                };
+
+                let right_edge = r.x + r.width;
+                let bottom_edge = r.y + r.height;
 
                 match kind {
                     CropDragKind::Move => {
@@ -2762,61 +3074,124 @@ impl BrightRoomApp {
                         r.y = (r.y + dy).clamp(0.0, 1.0 - r.height);
                     }
                     CropDragKind::Left => {
-                        let new_x = (r.x + dx).clamp(0.0, r.x + r.width - min_sz);
-                        r.width += r.x - new_x;
+                        let new_x = (r.x + dx).clamp(0.0, right_edge - min_sz);
+                        r.width = right_edge - new_x;
                         r.x = new_x;
+                        if let Some(ratio) = locked_ratio {
+                            let cy = r.y + r.height * 0.5;
+                            let mut h = (r.width / ratio).clamp(min_sz, 1.0);
+                            if h * ratio > right_edge {
+                                h = right_edge / ratio;
+                            }
+                            r.height = h;
+                            r.width = h * ratio;
+                            r.x = right_edge - r.width;
+                            r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                        }
                     }
                     CropDragKind::Right => {
                         r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                        if let Some(ratio) = locked_ratio {
+                            let cy = r.y + r.height * 0.5;
+                            let h = (r.width / ratio).clamp(min_sz, 1.0);
+                            r.height = h;
+                            r.width = (h * ratio).min(1.0 - r.x);
+                            r.height = r.width / ratio;
+                            r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                        }
                     }
                     CropDragKind::Top => {
-                        let new_y = (r.y + dy).clamp(0.0, r.y + r.height - min_sz);
-                        r.height += r.y - new_y;
+                        let new_y = (r.y + dy).clamp(0.0, bottom_edge - min_sz);
+                        r.height = bottom_edge - new_y;
                         r.y = new_y;
+                        if let Some(ratio) = locked_ratio {
+                            let cx = r.x + r.width * 0.5;
+                            let w = (r.height * ratio).clamp(min_sz, 1.0);
+                            r.width = w;
+                            r.height = (w / ratio).min(bottom_edge);
+                            r.width = r.height * ratio;
+                            r.y = bottom_edge - r.height;
+                            r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                        }
                     }
                     CropDragKind::Bottom => {
                         r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                        if let Some(ratio) = locked_ratio {
+                            let cx = r.x + r.width * 0.5;
+                            let w = (r.height * ratio).clamp(min_sz, 1.0);
+                            r.width = w;
+                            r.height = (w / ratio).min(1.0 - r.y);
+                            r.width = r.height * ratio;
+                            r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                        }
                     }
                     CropDragKind::TopLeft => {
-                        let new_x = (r.x + dx).clamp(0.0, r.x + r.width - min_sz);
-                        let new_y = (r.y + dy).clamp(0.0, r.y + r.height - min_sz);
-                        r.width += r.x - new_x;
-                        r.height += r.y - new_y;
-                        r.x = new_x;
-                        r.y = new_y;
+                        let new_x = (r.x + dx).clamp(0.0, right_edge - min_sz);
+                        let new_y = (r.y + dy).clamp(0.0, bottom_edge - min_sz);
+                        r.width = right_edge - new_x;
+                        r.height = bottom_edge - new_y;
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = right_edge.min(bottom_edge * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, bottom_edge);
+                            r.width = r.height * ratio;
+                        }
+                        r.x = right_edge - r.width;
+                        r.y = bottom_edge - r.height;
                     }
                     CropDragKind::TopRight => {
-                        let new_y = (r.y + dy).clamp(0.0, r.y + r.height - min_sz);
+                        let new_y = (r.y + dy).clamp(0.0, bottom_edge - min_sz);
                         r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
-                        r.height += r.y - new_y;
-                        r.y = new_y;
+                        r.height = bottom_edge - new_y;
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = (1.0 - r.x).min(bottom_edge * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, bottom_edge);
+                            r.width = r.height * ratio;
+                        }
+                        r.y = bottom_edge - r.height;
                     }
                     CropDragKind::BottomLeft => {
-                        let new_x = (r.x + dx).clamp(0.0, r.x + r.width - min_sz);
-                        r.width += r.x - new_x;
-                        r.x = new_x;
+                        let new_x = (r.x + dx).clamp(0.0, right_edge - min_sz);
+                        r.width = right_edge - new_x;
                         r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = right_edge.min((1.0 - r.y) * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, 1.0 - r.y);
+                            r.width = r.height * ratio;
+                        }
+                        r.x = right_edge - r.width;
                     }
                     CropDragKind::BottomRight => {
                         r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
                         r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
-                    }
-                }
-
-                if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
-                    if kind != CropDragKind::Move {
-                        let img_aspect = img_rect.width() / img_rect.height().max(1.0);
-                        let target_norm = (rw as f32 / rh as f32) / img_aspect;
-                        r.height = (r.width / target_norm).clamp(min_sz, 1.0 - r.y);
-                        r.width = (r.height * target_norm).clamp(min_sz, 1.0 - r.x);
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = (1.0 - r.x).min((1.0 - r.y) * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, 1.0 - r.y);
+                            r.width = r.height * ratio;
+                        }
                     }
                 }
 
                 self.doc.crop.region = Some(r.clone());
                 self.mark_dirty_and_push_history(Some("crop"));
+            } else {
+                // Dragging outside the crop box pans the view cleanly
+                self.pan += response.drag_delta();
             }
         } else if response.drag_stopped() {
             if self.crop_drag.take().is_some() {
+                self.crop_drag_aspect = None;
                 self.end_drag_if_any();
             }
         }
@@ -3421,6 +3796,39 @@ impl eframe::App for BrightRoomApp {
 
         let closing = ctx.input(|i| i.viewport().close_requested());
         self.sync_ui_state(&ctx, closing);
+
+        if self.show_help_modal {
+            let mut open = self.show_help_modal;
+            egui::Window::new("BrightRoom Keyboard Shortcuts")
+                .open(&mut open)
+                .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("br_help_keys_grid")
+                        .num_columns(2)
+                        .spacing([18.0, 6.0])
+                        .show(ui, |ui| {
+                            for (k, d) in [
+                                ("← / →", "Previous / Next image"),
+                                ("C", "Toggle interactive Crop & Rotate mode"),
+                                ("Shift / Ctrl + Drag", "Constrain crop aspect ratio"),
+                                ("Enter / Esc", "Confirm / Exit Crop mode or close dialog"),
+                                ("\\", "Toggle Before / After split compare"),
+                                ("Z / Double-click", "Toggle Fit / 1:1 (100%) zoom"),
+                                ("J", "Toggle Highlight / Shadow clipping overlay"),
+                                ("K", "Toggle GPU Focus Peaking overlay"),
+                                ("F", "Toggle Camera AF Focus Point box"),
+                                ("Ctrl + Z / Ctrl + Y", "Undo / Redo develop edit"),
+                                ("F1 / ?", "Toggle Keyboard Shortcuts"),
+                            ] {
+                                ui.label(RichText::new(k).monospace().strong());
+                                ui.label(d);
+                                ui.end_row();
+                            }
+                        });
+                });
+            self.show_help_modal = open;
+        }
 
         if self.show_settings_modal {
             let mut open = self.show_settings_modal;

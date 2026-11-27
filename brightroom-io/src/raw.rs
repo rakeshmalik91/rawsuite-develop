@@ -3,7 +3,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use brightroom_core::{
-    LINEAR_SRGB_TO_XYZ, Mat3, SourceId, mat3_transform, srgb_to_linear,
+    FocusPoint, LINEAR_SRGB_TO_XYZ, Mat3, SourceId, mat3_transform, srgb_to_linear,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
@@ -54,6 +54,8 @@ pub struct ImageMetadata {
     pub aperture: Option<f32>,
     pub focal_length: Option<f32>,
     pub date_taken: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub focus_point: Option<FocusPoint>,
 }
 
 /// Decoded linear scene-referred image data ready for the GPU pipeline.
@@ -475,6 +477,7 @@ impl StubDecoder {
                 aperture: Some(2.8),
                 focal_length: Some(50.0),
                 date_taken: None,
+                focus_point: None,
             },
         }
     }
@@ -599,6 +602,12 @@ pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
             meta.date_taken = Some(naive.and_utc());
         }
     }
+
+    let orient = exif
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .unwrap_or(1) as u16;
+    meta.focus_point = crate::focus_point::extract_focus_point(&exif, orient);
 
     meta
 }

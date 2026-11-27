@@ -45,6 +45,10 @@ pub struct DevelopUniforms {
     pub has_tone_curve: u32,
     pub rot_center_x: f32,
     pub rot_center_y: f32,
+    pub focus_peaking: u32,
+    pub _pad_u0: u32,
+    pub _pad_u1: u32,
+    pub _pad_u2: u32,
     pub tone_curve_lut: [[f32; 4]; 64],
 }
 
@@ -131,6 +135,10 @@ impl DevelopUniforms {
             has_tone_curve,
             rot_center_x: crop_rect[0] + crop_rect[2] * 0.5,
             rot_center_y: crop_rect[1] + crop_rect[3] * 0.5,
+            focus_peaking: 0,
+            _pad_u0: 0,
+            _pad_u1: 0,
+            _pad_u2: 0,
             tone_curve_lut,
         }
     }
