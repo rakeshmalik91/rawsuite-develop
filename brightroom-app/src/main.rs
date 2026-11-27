@@ -15,8 +15,44 @@ use single_instance::{InstanceStart, acquire_or_forward};
 
 const APP_ICON_256: &[u8] = include_bytes!("../resources/icons/bright-room-256.png");
 
+fn init_file_logger(data_dir: &std::path::Path) {
+    let log_dir = data_dir.join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let log_path = log_dir.join("brightroom.log");
+    if let Ok(meta) = std::fs::metadata(&log_path) {
+        if meta.len() > 5 * 1024 * 1024 {
+            let backup = log_dir.join("brightroom.log.1");
+            let _ = std::fs::rename(&log_path, backup);
+        }
+    }
+    let mut builder = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
+    );
+    builder.format_timestamp_secs();
+    if let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        builder.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    let _ = builder.try_init();
+
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("PANIC: {info}");
+        prev_hook(info);
+    }));
+    log::info!(
+        "BrightRoom v{} started (log: {})",
+        env!("CARGO_PKG_VERSION"),
+        log_path.display()
+    );
+}
+
 fn main() -> eframe::Result {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let app_paths = AppPaths::resolve();
+    init_file_logger(&app_paths.data_dir);
 
     let mut initial_paths: Vec<PathBuf> = Vec::new();
     let mut skip_splash = false;
@@ -28,7 +64,6 @@ fn main() -> eframe::Result {
         }
     }
 
-    let app_paths = AppPaths::resolve();
     let wakeup_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
     let instance_guard =
         match acquire_or_forward(&app_paths.data_dir, &initial_paths, Some(Arc::clone(&wakeup_ctx)))
