@@ -289,6 +289,7 @@ pub struct AppSettings {
     pub working_space: WorkingColorSpace,
     pub default_tone_mapper: ToneMapperChoice,
     pub demosaic_quality: DemosaicQuality,
+    /// Maximum proxy long-edge in pixels (`0` = Full Resolution).
     pub proxy_max_edge: u32,
     pub export_tile_size: u32,
     pub backdrop: BackdropMode,
@@ -301,7 +302,7 @@ impl Default for AppSettings {
             working_space: WorkingColorSpace::LinearRec2020,
             default_tone_mapper: ToneMapperChoice::AgX,
             demosaic_quality: DemosaicQuality::Rcd,
-            proxy_max_edge: 2560,
+            proxy_max_edge: 0,
             export_tile_size: 1024,
             backdrop: BackdropMode::Dark,
             auto_write_xmp: true,

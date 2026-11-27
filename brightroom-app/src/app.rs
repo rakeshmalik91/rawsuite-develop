@@ -115,6 +115,13 @@ struct Toast {
     expires_at: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    Develop,
+    Performance,
+}
+
 enum FolderMsg {
     Opened {
         gen_id: u64,
@@ -281,6 +288,7 @@ pub struct BrightRoomApp {
     show_help_modal: bool,
     show_about_modal: bool,
     show_settings_modal: bool,
+    settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, Vec<PathBuf>>,
     scroll_folder_tree_to_active: bool,
     splash_started_at: Instant,
@@ -468,6 +476,7 @@ impl BrightRoomApp {
             show_help_modal: false,
             show_about_modal: false,
             show_settings_modal: false,
+            settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
             scroll_folder_tree_to_active: true,
             splash_started_at: Instant::now(),
@@ -3903,7 +3912,7 @@ impl eframe::App for BrightRoomApp {
 
         if self.show_settings_modal {
             let mut open = self.show_settings_modal;
-            let settings_size = Vec2::new(440.0, 270.0);
+            let settings_size = Vec2::new(560.0, 320.0);
             egui::Window::new("⚙ Settings")
                 .open(&mut open)
                 .collapsible(false)
@@ -3912,108 +3921,188 @@ impl eframe::App for BrightRoomApp {
                 .default_pos(ctx.content_rect().center() - settings_size * 0.5)
                 .default_size(settings_size)
                 .show(&ctx, |ui| {
-                    ui.set_min_size(Vec2::new(410.0, 220.0));
+                    ui.set_min_size(Vec2::new(530.0, 270.0));
                     let mut changed = false;
+                    let mut reload_active = false;
 
                     ui.horizontal(|ui| {
-                        ui.label("Backdrop Color:");
-                        let prev = self.settings.backdrop;
-                        egui::ComboBox::from_id_salt("settings_backdrop_combo")
-                            .selected_text(match self.settings.backdrop {
-                                BackdropMode::Dark => "Dark",
-                                BackdropMode::Neutral18Gray => "Neutral 18% Gray",
-                                BackdropMode::Light => "Light",
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.settings.backdrop,
-                                    BackdropMode::Dark,
-                                    "Dark",
-                                );
-                                ui.selectable_value(
-                                    &mut self.settings.backdrop,
-                                    BackdropMode::Neutral18Gray,
-                                    "Neutral 18% Gray",
-                                );
-                                ui.selectable_value(
-                                    &mut self.settings.backdrop,
-                                    BackdropMode::Light,
-                                    "Light",
-                                );
-                            });
-                        if self.settings.backdrop != prev {
-                            apply_darkroom_theme(&ctx, self.settings.backdrop);
-                            changed = true;
-                        }
-                    });
-
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Working Color Space:");
-                        let prev_ws = self.settings.working_space;
-                        egui::ComboBox::from_id_salt("settings_ws_combo")
-                            .selected_text(format!("{:?}", self.settings.working_space))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.settings.working_space,
-                                    WorkingColorSpace::LinearRec2020,
-                                    "Linear Rec.2020",
-                                );
-                                ui.selectable_value(
-                                    &mut self.settings.working_space,
-                                    WorkingColorSpace::ACEScg,
-                                    "ACEScg",
-                                );
-                            });
-                        if self.settings.working_space != prev_ws {
-                            if let Some(loaded) = &mut self.loaded {
-                                loaded.dirty_gpu = true;
+                        ui.vertical(|ui| {
+                            ui.set_width(140.0);
+                            for (tab, label) in [
+                                (SettingsTab::General, "🎨 General"),
+                                (SettingsTab::Develop, "🎛 Develop"),
+                                (SettingsTab::Performance, "⚡ Performance"),
+                            ] {
+                                let selected = self.settings_tab == tab;
+                                if ui
+                                    .add_sized(
+                                        Vec2::new(136.0, 30.0),
+                                        egui::Button::selectable(selected, label),
+                                    )
+                                    .clicked()
+                                {
+                                    self.settings_tab = tab;
+                                }
                             }
-                            changed = true;
-                        }
-                    });
+                        });
 
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Default Tone Mapper:");
-                        let prev_tm = self.settings.default_tone_mapper;
-                        egui::ComboBox::from_id_salt("settings_tm_combo")
-                            .selected_text(format!("{:?}", self.settings.default_tone_mapper))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.settings.default_tone_mapper,
-                                    ToneMapperChoice::AgX,
-                                    "AgX",
-                                );
-                                ui.selectable_value(
-                                    &mut self.settings.default_tone_mapper,
-                                    ToneMapperChoice::Sigmoid,
-                                    "Sigmoid",
-                                );
-                                ui.selectable_value(
-                                    &mut self.settings.default_tone_mapper,
-                                    ToneMapperChoice::Neutral,
-                                    "Neutral",
-                                );
-                            });
-                        if self.settings.default_tone_mapper != prev_tm {
-                            changed = true;
-                        }
-                    });
+                        ui.separator();
 
-                    ui.add_space(8.0);
-                    if ui
-                        .checkbox(
-                            &mut self.settings.auto_write_xmp,
-                            "Auto-write .xmp sidecar alongside .brightroom.json",
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
+                        ui.vertical(|ui| {
+                            ui.set_min_width(365.0);
+                            match self.settings_tab {
+                                SettingsTab::General => {
+                                    ui.label(RichText::new("Appearance & Sidecars").strong().size(14.0));
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label("Backdrop Color:");
+                                        let prev = self.settings.backdrop;
+                                        egui::ComboBox::from_id_salt("settings_backdrop_combo")
+                                            .selected_text(match self.settings.backdrop {
+                                                BackdropMode::Dark => "Dark",
+                                                BackdropMode::Neutral18Gray => "Neutral 18% Gray",
+                                                BackdropMode::Light => "Light",
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut self.settings.backdrop,
+                                                    BackdropMode::Dark,
+                                                    "Dark",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.backdrop,
+                                                    BackdropMode::Neutral18Gray,
+                                                    "Neutral 18% Gray",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.backdrop,
+                                                    BackdropMode::Light,
+                                                    "Light",
+                                                );
+                                            });
+                                        if self.settings.backdrop != prev {
+                                            apply_darkroom_theme(&ctx, self.settings.backdrop);
+                                            changed = true;
+                                        }
+                                    });
+
+                                    ui.add_space(10.0);
+                                    if ui
+                                        .checkbox(
+                                            &mut self.settings.auto_write_xmp,
+                                            "Auto-write .xmp sidecar alongside .brightroom.json",
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                                SettingsTab::Develop => {
+                                    ui.label(RichText::new("Color Pipeline Defaults").strong().size(14.0));
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label("Working Color Space:");
+                                        let prev_ws = self.settings.working_space;
+                                        egui::ComboBox::from_id_salt("settings_ws_combo")
+                                            .selected_text(format!("{:?}", self.settings.working_space))
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut self.settings.working_space,
+                                                    WorkingColorSpace::LinearRec2020,
+                                                    "Linear Rec.2020",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.working_space,
+                                                    WorkingColorSpace::ACEScg,
+                                                    "ACEScg",
+                                                );
+                                            });
+                                        if self.settings.working_space != prev_ws {
+                                            if let Some(loaded) = &mut self.loaded {
+                                                loaded.dirty_gpu = true;
+                                            }
+                                            changed = true;
+                                        }
+                                    });
+
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label("Default Tone Mapper:");
+                                        let prev_tm = self.settings.default_tone_mapper;
+                                        egui::ComboBox::from_id_salt("settings_tm_combo")
+                                            .selected_text(format!("{:?}", self.settings.default_tone_mapper))
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut self.settings.default_tone_mapper,
+                                                    ToneMapperChoice::AgX,
+                                                    "AgX",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.default_tone_mapper,
+                                                    ToneMapperChoice::Sigmoid,
+                                                    "Sigmoid",
+                                                );
+                                                ui.selectable_value(
+                                                    &mut self.settings.default_tone_mapper,
+                                                    ToneMapperChoice::Neutral,
+                                                    "Neutral",
+                                                );
+                                            });
+                                        if self.settings.default_tone_mapper != prev_tm {
+                                            changed = true;
+                                        }
+                                    });
+                                }
+                                SettingsTab::Performance => {
+                                    ui.label(RichText::new("Editor Preview Resolution").strong().size(14.0));
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label("Viewport Resolution:");
+                                        let prev_edge = self.settings.proxy_max_edge;
+                                        let label_for = |v: u32| match v {
+                                            0 => "Full Resolution (Original)",
+                                            4096 => "High (4096 px)",
+                                            2560 => "Balanced (2560 px)",
+                                            1600 => "Fast (1600 px)",
+                                            _ => "Custom",
+                                        };
+                                        egui::ComboBox::from_id_salt("settings_proxy_res_combo")
+                                            .selected_text(label_for(self.settings.proxy_max_edge))
+                                            .show_ui(ui, |ui| {
+                                                for val in [0_u32, 4096, 2560, 1600] {
+                                                    ui.selectable_value(
+                                                        &mut self.settings.proxy_max_edge,
+                                                        val,
+                                                        label_for(val),
+                                                    );
+                                                }
+                                            });
+                                        if self.settings.proxy_max_edge != prev_edge {
+                                            changed = true;
+                                            reload_active = true;
+                                        }
+                                    });
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Full Resolution gives pixel-accurate 1:1 sharpness for editing. Lower proxy sizes reduce VRAM and speed up GPU passes on slower GPUs.",
+                                        )
+                                        .weak()
+                                        .size(11.5),
+                                    );
+                                }
+                            }
+                        });
+                    });
 
                     if changed {
                         let _ = save_settings(&self.app_paths, &self.settings);
+                    }
+                    if reload_active {
+                        self.proxy_cache.clear();
+                        if let Some(idx) = self.selected_idx {
+                            self.select_index(idx);
+                        }
                     }
                 });
             self.show_settings_modal = open;

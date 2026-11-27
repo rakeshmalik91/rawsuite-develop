@@ -95,15 +95,15 @@ impl RawImage {
     }
 
     /// Builds a bilinearly downscaled linear CIE XYZ `Rgba32Float` proxy capped at `max_edge`
-    /// on the longest side.
+    /// on the longest side (`0` = full resolution, capped at 16384 GPU texture limit).
     pub fn build_linear_proxy_xyz(&self, max_edge: u32) -> (u32, u32, Vec<f32>) {
-        let max_edge = max_edge.max(1);
+        let effective_max = if max_edge == 0 { 16384 } else { max_edge.min(16384) };
         let long_edge = self.width.max(self.height).max(1);
-        if long_edge <= max_edge {
+        if long_edge <= effective_max {
             return (self.width, self.height, self.to_xyz_rgba_f32());
         }
 
-        let scale = max_edge as f64 / long_edge as f64;
+        let scale = effective_max as f64 / long_edge as f64;
         let dst_w = ((self.width as f64 * scale).round() as u32).max(1);
         let dst_h = ((self.height as f64 * scale).round() as u32).max(1);
 
