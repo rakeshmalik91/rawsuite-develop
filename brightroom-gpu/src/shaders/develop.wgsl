@@ -30,8 +30,8 @@ struct DevelopUniforms {
     sharpen: f32,
     denoise: f32,
     has_tone_curve: u32,
-    _pad0: u32,
-    _pad1: u32,
+    rot_center_x: f32,
+    rot_center_y: f32,
     tone_curve_lut: array<vec4<f32>, 64>,
 }
 
@@ -146,9 +146,9 @@ fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
     return max(rgb, vec3<f32>(0.0));
 }
 
-fn sample_xyz(px: u32, py: u32) -> vec4<f32> {
-    let gx = f32(u.tile_offset_x + px) + 0.5;
-    let gy = f32(u.tile_offset_y + py) + 0.5;
+fn sample_xyz_at(px: u32, py: u32, dx: f32, dy: f32) -> vec4<f32> {
+    let gx = f32(u.tile_offset_x + px) + 0.5 + dx;
+    let gy = f32(u.tile_offset_y + py) + 0.5 + dy;
     let uv_base = vec2<f32>(gx / f32(u.full_width), gy / f32(u.full_height));
 
     // Apply crop rect
@@ -157,12 +157,13 @@ fn sample_xyz(px: u32, py: u32) -> vec4<f32> {
     // Apply straighten rotation around crop center if non-zero
     if (abs(u.rotation_rad) > 1e-5) {
         let aspect = f32(u.full_width) / f32(max(u.full_height, 1u));
-        var p = uv - vec2<f32>(0.5, 0.5);
+        let center = vec2<f32>(u.rot_center_x, u.rot_center_y);
+        var p = uv - center;
         p.x *= aspect;
         let c = cos(u.rotation_rad);
         let s = sin(u.rotation_rad);
         let r = vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
-        uv = vec2<f32>(r.x / aspect, r.y) + vec2<f32>(0.5, 0.5);
+        uv = vec2<f32>(r.x / aspect, r.y) + center;
     }
 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
@@ -173,26 +174,12 @@ fn sample_xyz(px: u32, py: u32) -> vec4<f32> {
     return textureSampleLevel(input_tex, input_sampler, uv, 0.0);
 }
 
+fn sample_xyz(px: u32, py: u32) -> vec4<f32> {
+    return sample_xyz_at(px, py, 0.0, 0.0);
+}
+
 fn sample_xyz_offset(px: u32, py: u32, dx: f32, dy: f32) -> vec3<f32> {
-    let gx = f32(u.tile_offset_x + px) + 0.5 + dx;
-    let gy = f32(u.tile_offset_y + py) + 0.5 + dy;
-    let uv_base = vec2<f32>(gx / f32(u.full_width), gy / f32(u.full_height));
-    var uv = u.crop_rect.xy + uv_base * u.crop_rect.zw;
-
-    if (abs(u.rotation_rad) > 1e-5) {
-        let aspect = f32(u.full_width) / f32(max(u.full_height, 1u));
-        var p = uv - vec2<f32>(0.5, 0.5);
-        p.x *= aspect;
-        let c = cos(u.rotation_rad);
-        let s = sin(u.rotation_rad);
-        let r = vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
-        uv = vec2<f32>(r.x / aspect, r.y) + vec2<f32>(0.5, 0.5);
-    }
-
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
-        return vec3<f32>(0.0);
-    }
-    return textureSampleLevel(input_tex, input_sampler, uv, 0.0).xyz;
+    return sample_xyz_at(px, py, dx, dy).xyz;
 }
 
 fn eval_curve_lut(x: f32) -> f32 {

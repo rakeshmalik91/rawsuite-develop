@@ -43,8 +43,8 @@ pub struct DevelopUniforms {
     pub sharpen: f32,
     pub denoise: f32,
     pub has_tone_curve: u32,
-    pub _pad0: u32,
-    pub _pad1: u32,
+    pub rot_center_x: f32,
+    pub rot_center_y: f32,
     pub tone_curve_lut: [[f32; 4]; 64],
 }
 
@@ -129,8 +129,8 @@ impl DevelopUniforms {
             sharpen: (develop.sharpen / 100.0).clamp(0.0, 1.0),
             denoise: (develop.denoise / 100.0).clamp(0.0, 1.0),
             has_tone_curve,
-            _pad0: 0,
-            _pad1: 0,
+            rot_center_x: crop_rect[0] + crop_rect[2] * 0.5,
+            rot_center_y: crop_rect[1] + crop_rect[3] * 0.5,
             tone_curve_lut,
         }
     }

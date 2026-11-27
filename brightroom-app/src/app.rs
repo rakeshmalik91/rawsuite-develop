@@ -226,6 +226,7 @@ pub struct BrightRoomApp {
     splash_painted_once: bool,
 
     show_splash: bool,
+    show_about_modal: bool,
     splash_started_at: Instant,
     splash_logo: Option<TextureHandle>,
     gpu_summary: String,
@@ -401,6 +402,7 @@ impl BrightRoomApp {
             pending_startup: Some(initial_path),
             splash_painted_once: false,
             show_splash: !skip_splash,
+            show_about_modal: false,
             splash_started_at: Instant::now(),
             splash_logo,
             gpu_summary,
@@ -932,6 +934,12 @@ impl BrightRoomApp {
             loaded.proxy_w,
             loaded.proxy_h,
         );
+        if self.crop_mode {
+            if let Some(r) = &self.doc.crop.region {
+                uniforms.rot_center_x = r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
+                uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
+            }
+        }
         uniforms.clipping_overlay = u32::from(self.ui_state.clipping_overlay);
 
         pipe.execute(ctx, &loaded.input_tex, &loaded.output_tex, &uniforms);
@@ -1135,7 +1143,6 @@ impl BrightRoomApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let mut save_requested = false;
         let mut undo_req = false;
         let mut redo_req = false;
         let mut rating_key: Option<u8> = None;
@@ -1148,9 +1155,6 @@ impl BrightRoomApp {
             }
             if i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
                 redo_req = true;
-            }
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::S) {
-                save_requested = true;
             }
             if i.key_pressed(egui::Key::J) {
                 self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
@@ -1215,9 +1219,6 @@ impl BrightRoomApp {
         if let Some(r) = rating_key {
             self.doc.rating = r;
             self.mark_dirty_and_push_history(None);
-            self.save_current_sidecars();
-        }
-        if save_requested {
             self.save_current_sidecars();
         }
         if let Some(d) = step_delta {
@@ -1368,16 +1369,14 @@ impl BrightRoomApp {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Export TIFF16").clicked() {
-                    self.export_current_full_res(ExportFormat::Tiff16);
+                if ui
+                    .selectable_label(self.show_about_modal, "ℹ About")
+                    .on_hover_text("About BrightRoom")
+                    .clicked()
+                {
+                    self.show_about_modal = !self.show_about_modal;
                 }
-                if ui.button("Export PNG").clicked() {
-                    self.export_current_full_res(ExportFormat::Png);
-                }
-                if ui.button("Export JPEG").clicked() {
-                    self.export_current_full_res(ExportFormat::Jpeg { quality: 92 });
-                }
-                if ui.button("Save Sidecar [Ctrl+S]").clicked() {
+                if ui.button("Save Sidecar").clicked() {
                     self.save_current_sidecars();
                 }
             });
@@ -1513,6 +1512,7 @@ impl BrightRoomApp {
     }
 
     fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(110.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             // Histogram
             ui.heading("Histogram");
@@ -1872,11 +1872,52 @@ impl BrightRoomApp {
                     self.end_drag_if_any();
                 }
             });
+
+            let hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_export"),
+                false,
+            )
+            .show_header(ui, |ui| ui.strong("Export"));
+            hdr_export.body(|ui| {
+                let has_image = self.loaded.is_some();
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Export JPEG (92%)")
+                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.export_current_full_res(ExportFormat::Jpeg { quality: 92 });
+                }
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Export PNG")
+                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.export_current_full_res(ExportFormat::Png);
+                }
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Export TIFF16")
+                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.export_current_full_res(ExportFormat::Tiff16);
+                }
+            });
         });
     }
 
     fn render_tone_curve_editor(&mut self, ui: &mut egui::Ui) {
-        let size = Vec2::new(ui.available_width().min(250.0), 155.0);
+        let w = (ui.available_width() - 8.0).clamp(180.0, 480.0);
+        let size = Vec2::new(w, (w * 0.65).clamp(145.0, 280.0));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
 
@@ -2465,7 +2506,9 @@ impl BrightRoomApp {
         let thumb_gen = self.thumb_generation.load(Ordering::SeqCst);
         let mut clicked_idx: Option<usize> = None;
 
-        egui::ScrollArea::horizontal().show(ui, |ui| {
+        egui::ScrollArea::horizontal()
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
             ui.horizontal(|ui| {
                 for idx in vis {
                     let item = &self.filmstrip[idx];
@@ -2782,7 +2825,7 @@ impl eframe::App for BrightRoomApp {
                 .resizable(true)
                 .default_size(self.ui_state.right_inspector_width)
                 .min_size(240.0)
-                .max_size(440.0)
+                .max_size(700.0)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(0x1E, 0x1E, 0x1E))
@@ -2791,7 +2834,7 @@ impl eframe::App for BrightRoomApp {
                 .show(ui, |ui| {
                     self.render_right_inspector(ui);
                 });
-            let w = resp.response.rect.width().clamp(240.0, 440.0);
+            let w = resp.response.rect.width().clamp(240.0, 700.0);
             if (w - self.ui_state.right_inspector_width).abs() > 0.5 {
                 self.ui_state.right_inspector_width = w;
                 self.ui_state_dirty = true;
@@ -2832,6 +2875,47 @@ impl eframe::App for BrightRoomApp {
 
         let closing = ctx.input(|i| i.viewport().close_requested());
         self.sync_ui_state(&ctx, closing);
+
+        if self.show_about_modal {
+            let mut open = self.show_about_modal;
+            let about_size = Vec2::new(380.0, 230.0);
+            egui::Window::new("About BrightRoom")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .movable(true)
+                .default_pos(ctx.content_rect().center() - about_size * 0.5)
+                .default_size(about_size)
+                .show(&ctx, |ui| {
+                    ui.set_min_size(Vec2::new(350.0, 190.0));
+                    ui.vertical_centered(|ui| {
+                        if let Some(logo) = &self.splash_logo {
+                            ui.add(egui::Image::new(logo).fit_to_exact_size(Vec2::splat(64.0)));
+                            ui.add_space(8.0);
+                        }
+                        ui.label(RichText::new("BrightRoom").strong().size(18.0));
+                        ui.label(
+                            RichText::new("Scene-Referred RAW Photo Editor")
+                                .size(12.0)
+                                .color(Color32::from_rgb(160, 170, 185)),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Rakesh Malik © 2026").strong().size(13.0));
+                        ui.label(
+                            RichText::new("Co-authored by Gemini 4 Hydrogen")
+                                .size(12.0)
+                                .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), self.gpu_summary))
+                                .size(11.0)
+                                .weak(),
+                        );
+                    });
+                });
+            self.show_about_modal = open;
+        }
 
         if let Some(toast) = &self.toast {
             if Instant::now() < toast.expires_at {

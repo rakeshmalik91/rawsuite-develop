@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use brightroom_io::{
-    RawDecoder, RawlerDecoder, compute_source_id, is_raw_extension, is_supported_image,
-    read_exif_metadata,
+    RawDecoder, RawlerDecoder, compute_source_id, decode_thumbnail_rgba, is_raw_extension,
+    is_supported_image, read_exif_metadata,
 };
 
 fn smart_cull_test_images_dir() -> PathBuf {
@@ -16,7 +16,7 @@ fn detects_all_supported_formats_in_test_corpus() {
         return;
     }
 
-    let expected_raw = ["DSC00706.ARW", "DSC09932-Enhanced-NR.dng"];
+    let expected_raw = ["DSC00706.ARW", "DSC09932-Enhanced-NR.dng", "DSC_7278.NEF"];
     let expected_raster = [
         "2025.06.15.perf.png",
         "20261121_142930.jpeg",
@@ -89,6 +89,50 @@ fn decode_adobe_dng_and_proxy() {
     let (pw, ph, xyz) = raw.build_linear_proxy_xyz(1024);
     assert_eq!(pw.max(ph), 1024);
     assert_eq!(xyz.len(), (pw as usize) * (ph as usize) * 4);
+}
+
+#[test]
+fn decode_nikon_nef_raw_preview_exif_and_proxy() {
+    let dir = smart_cull_test_images_dir();
+    let nef = dir.join("DSC_7278.NEF");
+    if !nef.is_file() {
+        return;
+    }
+
+    let decoder = RawlerDecoder::new();
+    let preview = decoder.decode_preview(&nef).expect("extract NEF embedded preview");
+    assert!(preview.starts_with(&[0xFF, 0xD8, 0xFF]));
+
+    let (tw, th, rgba) = decode_thumbnail_rgba(&nef, 192).expect("decode NEF thumbnail");
+    assert!(tw > 0 && th > 0 && tw.max(th) <= 192);
+    assert_eq!(rgba.len(), (tw as usize) * (th as usize) * 4);
+
+    let meta = read_exif_metadata(&nef);
+    assert!(!meta.camera_make.is_empty());
+
+    let sid = compute_source_id(&nef).expect("source id");
+    assert_eq!(sid.filename, "DSC_7278.NEF");
+    assert!(sid.file_size > 1_000_000);
+
+    // Nikon High-Efficiency* NEF compression is not yet supported for full sensor demosaic in
+    // rawler 0.8.0; if full decode succeeds, verify proxy too, otherwise verify clean error.
+    match decoder.decode(&nef) {
+        Ok(raw) => {
+            assert!(raw.width > 1000 && raw.height > 1000);
+            assert_eq!(raw.data.len(), (raw.width as usize) * (raw.height as usize) * 3);
+            assert!(raw.data.iter().take(1000).all(|v| v.is_finite()));
+            let (pw, ph, xyz) = raw.build_linear_proxy_xyz(1024);
+            assert_eq!(pw.max(ph), 1024);
+            assert_eq!(xyz.len(), (pw as usize) * (ph as usize) * 4);
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            assert!(
+                msg.contains("HighEfficencyStar") || msg.contains("not supported"),
+                "unexpected NEF decode error: {msg}"
+            );
+        }
+    }
 }
 
 #[test]
