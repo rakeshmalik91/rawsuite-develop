@@ -768,6 +768,8 @@ impl BrightRoomApp {
                         self.scanning_folder_name = None;
                         self.current_folder = Some(folder.clone());
                         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+                            tab.is_scanning = false;
+                            tab.scanning_folder_name = None;
                             tab.folder = Some(folder.clone());
                             tab.title = folder
                                 .file_name()
@@ -807,12 +809,18 @@ impl BrightRoomApp {
                     folder,
                     error,
                 } => {
-                    if gen_id != self.folder_scan_gen {
-                        continue;
+                    if gen_id == self.folder_scan_gen {
+                        self.is_folder_scanning = false;
+                        self.scanning_folder_name = None;
+                        if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+                            tab.is_scanning = false;
+                            tab.scanning_folder_name = None;
+                        }
+                        self.show_toast(format!("{error}: {}", folder.display()), true);
+                    } else if let Some(tab) = self.tabs.iter_mut().find(|t| t.scan_gen == gen_id) {
+                        tab.is_scanning = false;
+                        tab.scanning_folder_name = None;
                     }
-                    self.is_folder_scanning = false;
-                    self.scanning_folder_name = None;
-                    self.show_toast(format!("{error}: {}", folder.display()), true);
                 }
                 FolderMsg::Refreshed { folder, items } => {
                     self.folder_watch_in_flight = false;
