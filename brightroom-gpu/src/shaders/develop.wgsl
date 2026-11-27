@@ -84,8 +84,8 @@ fn agx_tonemap_srgb(linear_srgb: vec3<f32>) -> vec3<f32> {
         vec3<f32>(-0.0990297440797205,-0.0989611768448433,  1.15107367264116)
     );
 
-    let min_ev = -12.47393;
-    let max_ev = 4.026069;
+    let min_ev = -8.5;
+    let max_ev = 1.65;
 
     var val = max(linear_srgb, vec3<f32>(1e-10));
     val = agx_mat * val;
