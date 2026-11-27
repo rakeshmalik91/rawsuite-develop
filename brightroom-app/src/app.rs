@@ -204,6 +204,7 @@ pub struct BrightRoomApp {
     active_cancel: Option<Arc<AtomicBool>>,
     proxy_cache: LruCache<PathBuf, CachedProxy>,
     is_loading: bool,
+    decode_started_at: Instant,
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
 
@@ -212,6 +213,7 @@ pub struct BrightRoomApp {
     thumb_rx: Receiver<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>,
     thumb_generation: Arc<AtomicU64>,
     thumb_textures: HashMap<PathBuf, Option<TextureHandle>>,
+    scroll_filmstrip_to_selected: bool,
 
     // Async folder scan & watch
     egui_ctx: egui::Context,
@@ -385,12 +387,14 @@ impl BrightRoomApp {
             active_cancel: None,
             proxy_cache: LruCache::new(NonZeroUsize::new(6).expect("non-zero")),
             is_loading: false,
+            decode_started_at: Instant::now(),
             last_decode_ms: None,
             last_gpu_ms: None,
             thumb_tx,
             thumb_rx,
             thumb_generation,
             thumb_textures: HashMap::new(),
+            scroll_filmstrip_to_selected: false,
             egui_ctx: cc.egui_ctx.clone(),
             folder_tx,
             folder_rx,
@@ -694,6 +698,7 @@ impl BrightRoomApp {
             return;
         };
         self.selected_idx = Some(idx);
+        self.scroll_filmstrip_to_selected = true;
         self.ui_state.active_file = Some(item.path.clone());
         self.ui_state.was_synthetic_demo = false;
         self.ui_state_dirty = true;
@@ -774,6 +779,7 @@ impl BrightRoomApp {
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Some(Arc::clone(&cancel));
         self.is_loading = true;
+        self.decode_started_at = Instant::now();
 
         let _ = self.decode_tx.send(DecodeRequest::Load {
             generation: gen_id,
@@ -1922,17 +1928,83 @@ impl BrightRoomApp {
                 {
                     self.export_current_full_res(ExportFormat::Png);
                 }
-                if ui
-                    .add_enabled(
-                        has_image,
-                        egui::Button::new("Export TIFF16")
-                            .min_size(Vec2::new(ui.available_width(), 28.0)),
-                    )
-                    .clicked()
-                {
-                    self.export_current_full_res(ExportFormat::Tiff16);
-                }
-            });
+                    if ui
+                        .add_enabled(
+                            has_image,
+                            egui::Button::new("Export TIFF16")
+                                .min_size(Vec2::new(ui.available_width(), 28.0)),
+                        )
+                        .clicked()
+                    {
+                        self.export_current_full_res(ExportFormat::Tiff16);
+                    }
+                });
+
+            ui.separator();
+            ui.label(RichText::new("Memory / GPU & Load Stats").strong().size(12.0));
+
+            let vis_count = self.visible_filmstrip_indices().len();
+            let thumbs_done = self
+                .thumb_textures
+                .values()
+                .filter(|v| v.is_some())
+                .count()
+                .min(vis_count);
+            let thumb_frac = if vis_count > 0 {
+                thumbs_done as f32 / vis_count as f32
+            } else {
+                0.0
+            };
+            ui.add(
+                egui::ProgressBar::new(thumb_frac)
+                    .desired_height(14.0)
+                    .text(format!("Thumbs {thumbs_done}/{vis_count}")),
+            );
+
+            let (decode_frac, decode_txt) = if self.is_loading {
+                let elapsed = self.decode_started_at.elapsed().as_secs_f32() * 1000.0;
+                let pulse = (0.25 + (elapsed / 600.0).fract() * 0.65).clamp(0.15, 0.95);
+                (pulse, format!("Decoding RAW... {elapsed:.0} ms"))
+            } else if self.loaded.is_some() {
+                let d_ms = self.last_decode_ms.unwrap_or(0.0);
+                let g_ms = self.last_gpu_ms.unwrap_or(0.0);
+                (1.0, format!("Decode: {d_ms:.1} ms · GPU: {g_ms:.1} ms"))
+            } else {
+                (0.0, "Image: idle".to_string())
+            };
+            ui.add(
+                egui::ProgressBar::new(decode_frac)
+                    .desired_height(14.0)
+                    .animate(self.is_loading)
+                    .text(decode_txt),
+            );
+
+            let cache_ram_bytes: usize = self
+                .proxy_cache
+                .iter()
+                .map(|(_, c)| c.raw.data.len() * 4 + c.proxy_xyz.len() * 4)
+                .sum();
+            let vram_bytes: usize = self
+                .loaded
+                .as_ref()
+                .map(|l| (l.proxy_w as usize) * (l.proxy_h as usize) * 4 * 3)
+                .unwrap_or(0);
+            ui.label(
+                RichText::new(format!(
+                    "RAM: {:.0} MB ({} cached) | VRAM: {:.0} MB | {} UI tex",
+                    cache_ram_bytes as f64 / (1024.0 * 1024.0),
+                    self.proxy_cache.len(),
+                    vram_bytes as f64 / (1024.0 * 1024.0),
+                    thumbs_done,
+                ))
+                .size(11.0)
+                .color(Color32::from_rgb(148, 163, 184)),
+            );
+            ui.label(
+                RichText::new(&self.gpu_summary)
+                    .size(10.5)
+                    .color(Color32::from_rgb(120, 130, 145)),
+            );
         });
     }
 
@@ -2537,6 +2609,10 @@ impl BrightRoomApp {
 
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                    if selected && self.scroll_filmstrip_to_selected {
+                        ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center));
+                        self.scroll_filmstrip_to_selected = false;
+                    }
                     if ui.is_rect_visible(rect) {
                         if !self.thumb_textures.contains_key(&item.path) {
                             self.thumb_textures.insert(item.path.clone(), None);
