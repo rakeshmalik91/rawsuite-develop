@@ -1512,7 +1512,7 @@ impl BrightRoomApp {
     }
 
     fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().slider_width = (ui.available_width() - 150.0).max(110.0);
+        ui.spacing_mut().slider_width = (ui.available_width() - 185.0).clamp(75.0, 420.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             // Histogram
             ui.heading("Histogram");
@@ -1916,8 +1916,8 @@ impl BrightRoomApp {
     }
 
     fn render_tone_curve_editor(&mut self, ui: &mut egui::Ui) {
-        let w = (ui.available_width() - 8.0).clamp(180.0, 480.0);
-        let size = Vec2::new(w, (w * 0.65).clamp(145.0, 280.0));
+        let w = (ui.available_width() - 24.0).clamp(160.0, 480.0);
+        let size = Vec2::new(w, (w * 0.65).clamp(140.0, 280.0));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
 
