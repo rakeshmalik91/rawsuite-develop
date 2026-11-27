@@ -2594,12 +2594,13 @@ impl BrightRoomApp {
             return;
         }
 
-        let card_h = (ui.available_height() - 8.0).clamp(58.0, 140.0);
-        let card_w = (card_h * 1.45).clamp(96.0, 180.0);
+        let card_h = (ui.available_height() - 22.0).clamp(50.0, 220.0);
+        let card_w = (card_h * 1.40).clamp(84.0, 300.0);
         let thumb_gen = self.thumb_generation.load(Ordering::SeqCst);
         let mut clicked_idx: Option<usize> = None;
 
         egui::ScrollArea::horizontal()
+            .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2943,7 +2944,7 @@ impl eframe::App for BrightRoomApp {
                 .resizable(true)
                 .default_size(self.ui_state.filmstrip_height)
                 .min_size(72.0)
-                .max_size(160.0)
+                .max_size(260.0)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(0x18, 0x18, 0x18))
@@ -2952,7 +2953,7 @@ impl eframe::App for BrightRoomApp {
                 .show(ui, |ui| {
                     self.render_filmstrip(ui);
                 });
-            let h = resp.response.rect.height().clamp(72.0, 160.0);
+            let h = resp.response.rect.height().clamp(72.0, 260.0);
             if (h - self.ui_state.filmstrip_height).abs() > 0.5 {
                 self.ui_state.filmstrip_height = h;
                 self.ui_state_dirty = true;
