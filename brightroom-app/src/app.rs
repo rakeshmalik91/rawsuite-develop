@@ -1714,16 +1714,22 @@ impl BrightRoomApp {
             .as_ref()
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
 
-        for root in roots {
-            self.render_dir_node(
-                ui,
-                &root,
-                cur_canon.as_deref(),
-                &mut open_in_active,
-                &mut open_in_new_tab,
-                0,
-            );
-        }
+        egui::ScrollArea::both()
+            .id_salt("br_folder_tree_scroll")
+            .max_height(280.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for root in roots {
+                    self.render_dir_node(
+                        ui,
+                        &root,
+                        cur_canon.as_deref(),
+                        &mut open_in_active,
+                        &mut open_in_new_tab,
+                        0,
+                    );
+                }
+            });
 
         if let Some(folder) = open_in_active {
             self.open_folder(&folder, None);
@@ -3725,7 +3731,7 @@ impl eframe::App for BrightRoomApp {
                 .resizable(true)
                 .default_size(self.ui_state.left_drawer_width)
                 .min_size(170.0)
-                .max_size(340.0)
+                .max_size(480.0)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(0x1E, 0x1E, 0x1E))
@@ -3734,7 +3740,7 @@ impl eframe::App for BrightRoomApp {
                 .show(ui, |ui| {
                     self.render_left_drawer(ui);
                 });
-            let w = resp.response.rect.width().clamp(170.0, 340.0);
+            let w = resp.response.rect.width().clamp(170.0, 480.0);
             if (w - self.ui_state.left_drawer_width).abs() > 0.5 {
                 self.ui_state.left_drawer_width = w;
                 self.ui_state_dirty = true;
