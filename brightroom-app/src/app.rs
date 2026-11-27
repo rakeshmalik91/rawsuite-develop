@@ -51,6 +51,49 @@ enum CropDragKind {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportStatus {
+    None,
+    Exported,
+    Stale,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportFormatKind {
+    Jpeg,
+    Png,
+    Tiff16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExportTargetDirMode {
+    SourceFolder,
+    Subfolder,
+    SpecificFolder,
+}
+
+struct ExportDialogState {
+    format_kind: ExportFormatKind,
+    jpeg_quality: u8,
+    target_mode: ExportTargetDirMode,
+    subfolder_template: String,
+    specific_dir: String,
+    filename_template: String,
+}
+
+impl Default for ExportDialogState {
+    fn default() -> Self {
+        Self {
+            format_kind: ExportFormatKind::Jpeg,
+            jpeg_quality: 92,
+            target_mode: ExportTargetDirMode::Subfolder,
+            subfolder_template: "Exports".to_string(),
+            specific_dir: String::new(),
+            filename_template: "{name}_brightroom".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct FilmstripItem {
     path: PathBuf,
@@ -58,6 +101,7 @@ struct FilmstripItem {
     rating: u8,
     pick_flag: PickFlag,
     has_edits: bool,
+    export_status: ExportStatus,
 }
 
 struct CachedProxy {
@@ -200,11 +244,20 @@ fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<Film
                 pick_flag = *sc_flag;
             }
         }
-        let has_edits = brightroom_io::edit_document_path_for(&path).exists();
+        let mut has_edits = brightroom_io::edit_document_path_for(&path).exists();
+        let mut export_status = ExportStatus::None;
         if let Ok(Some(doc)) = load_edit_document(&path) {
+            has_edits = true;
             rating = doc.rating.max(rating);
             if doc.pick_flag != PickFlag::Unmarked {
                 pick_flag = doc.pick_flag;
+            }
+            if let Some(exp) = doc.last_exported_at {
+                export_status = if exp >= doc.modified_at {
+                    ExportStatus::Exported
+                } else {
+                    ExportStatus::Stale
+                };
             }
         }
         items.push(FilmstripItem {
@@ -213,6 +266,7 @@ fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<Film
             rating,
             pick_flag,
             has_edits,
+            export_status,
         });
     }
     items
@@ -241,6 +295,7 @@ pub struct BrightRoomApp {
     // Active image & edit state
     loaded: Option<LoadedImageState>,
     doc: EditDocument,
+    doc_dirty: bool,
     history: HistoryStack,
     clipboard_develop: Option<DevelopParams>,
     active_drag_group: Option<String>,
@@ -288,6 +343,8 @@ pub struct BrightRoomApp {
     show_help_modal: bool,
     show_about_modal: bool,
     show_settings_modal: bool,
+    show_export_modal: bool,
+    export_dialog: ExportDialogState,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, Vec<PathBuf>>,
     scroll_folder_tree_to_active: bool,
@@ -439,6 +496,7 @@ impl BrightRoomApp {
             loaded: None,
             history: HistoryStack::new(dummy_doc.clone()),
             doc: dummy_doc,
+            doc_dirty: false,
             clipboard_develop: None,
             active_drag_group: None,
             snapshot_name_buf: String::new(),
@@ -476,6 +534,8 @@ impl BrightRoomApp {
             show_help_modal: false,
             show_about_modal: false,
             show_settings_modal: false,
+            show_export_modal: false,
+            export_dialog: ExportDialogState::default(),
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
             scroll_folder_tree_to_active: true,
@@ -557,6 +617,9 @@ impl BrightRoomApp {
     }
 
     fn save_active_tab_snapshot(&mut self) {
+        if self.doc_dirty {
+            self.flush_current_doc_to_sidecar(false);
+        }
         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
             tab.folder = self.current_folder.clone();
             tab.title = self
@@ -952,6 +1015,9 @@ impl BrightRoomApp {
         let Some(item) = self.filmstrip.get(idx).cloned() else {
             return;
         };
+        if self.selected_idx != Some(idx) && self.doc_dirty {
+            self.flush_current_doc_to_sidecar(false);
+        }
         self.selected_idx = Some(idx);
         self.scroll_filmstrip_to_selected = true;
         self.ui_state.active_file = Some(item.path.clone());
@@ -974,6 +1040,7 @@ impl BrightRoomApp {
         let mut doc = empty_doc(demo_path.clone());
         doc.tone_mapper = self.settings.default_tone_mapper;
         self.doc = doc.clone();
+        self.doc_dirty = false;
         self.history = HistoryStack::new(doc);
         self.request_decode(demo_path, true);
     }
@@ -1012,6 +1079,7 @@ impl BrightRoomApp {
         }
 
         self.doc = doc.clone();
+        self.doc_dirty = false;
         self.history = HistoryStack::new(doc);
         self.active_drag_group = None;
         self.pan = Vec2::ZERO;
@@ -1242,8 +1310,25 @@ impl BrightRoomApp {
         loaded.dirty_gpu = false;
     }
 
+    fn update_active_filmstrip_status(&mut self) {
+        if let Some(idx) = self.selected_idx {
+            if let Some(item) = self.filmstrip.get_mut(idx) {
+                item.rating = self.doc.rating;
+                item.pick_flag = self.doc.pick_flag;
+                item.has_edits = true;
+                item.export_status = match self.doc.last_exported_at {
+                    None => ExportStatus::None,
+                    Some(exp) if exp >= self.doc.modified_at => ExportStatus::Exported,
+                    Some(_) => ExportStatus::Stale,
+                };
+            }
+        }
+    }
+
     fn mark_dirty_and_push_history(&mut self, coalesce_group: Option<&str>) {
         self.doc.modified_at = Utc::now();
+        self.doc_dirty = true;
+        self.update_active_filmstrip_status();
         if let Some(group) = coalesce_group {
             if self.active_drag_group.as_deref() != Some(group) {
                 if self.active_drag_group.is_some() {
@@ -1274,6 +1359,8 @@ impl BrightRoomApp {
         self.end_drag_if_any();
         if self.history.undo() {
             self.doc = self.history.current_state().clone();
+            self.doc_dirty = true;
+            self.update_active_filmstrip_status();
             if let Some(loaded) = &mut self.loaded {
                 loaded.dirty_gpu = true;
             }
@@ -1284,19 +1371,20 @@ impl BrightRoomApp {
         self.end_drag_if_any();
         if self.history.redo() {
             self.doc = self.history.current_state().clone();
+            self.doc_dirty = true;
+            self.update_active_filmstrip_status();
             if let Some(loaded) = &mut self.loaded {
                 loaded.dirty_gpu = true;
             }
         }
     }
 
-    fn save_current_sidecars(&mut self) {
-        let Some(loaded) = &self.loaded else {
-            return;
-        };
-        let path = loaded.path.clone();
-        if path == Path::new("synthetic-demo.arw") {
-            self.show_toast("Cannot save sidecars for in-memory synthetic demo", false);
+    fn flush_current_doc_to_sidecar(&mut self, show_toast: bool) {
+        let path = self.doc.source_path.clone();
+        if path.as_os_str().is_empty() || path == Path::new("synthetic-demo.arw") || !path.exists() {
+            if show_toast {
+                self.show_toast("Cannot save sidecars for in-memory synthetic demo", false);
+            }
             return;
         }
         if let Err(err) = save_edit_document(&path, &self.doc) {
@@ -1319,41 +1407,29 @@ impl BrightRoomApp {
                     }),
             };
             if let Err(err) = write_xmp_sidecar(&xmp_path, &xmp) {
-                self.show_toast(format!("Saved JSON, but XMP write failed: {err}"), true);
+                if show_toast {
+                    self.show_toast(format!("Saved JSON, but XMP write failed: {err}"), true);
+                }
                 return;
             }
         }
-
-        if let Some(idx) = self.selected_idx {
-            if let Some(item) = self.filmstrip.get_mut(idx) {
-                item.rating = self.doc.rating;
-                item.pick_flag = self.doc.pick_flag;
-                item.has_edits = true;
-            }
+        self.doc_dirty = false;
+        self.update_active_filmstrip_status();
+        if show_toast {
+            self.show_toast("Saved .brightroom.json & .xmp sidecars", false);
         }
-        self.show_toast("Saved .brightroom.json & .xmp sidecars", false);
     }
 
-    fn export_current_full_res(&mut self, format: ExportFormat) {
+    fn save_current_sidecars(&mut self) {
+        self.flush_current_doc_to_sidecar(true);
+    }
+
+    fn export_current_to_path(&mut self, format: ExportFormat, out_path: &Path) -> bool {
         let (Some(ctx), Some(pipe), Some(loaded)) =
             (&self.gpu_ctx, &self.proxy_pipeline, &self.loaded)
         else {
             self.show_toast("No image loaded to export", true);
-            return;
-        };
-
-        let default_name = loaded
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("export");
-        let ext = format.default_extension();
-        let Some(out_path) = rfd::FileDialog::new()
-            .set_file_name(format!("{default_name}_brightroom.{ext}"))
-            .add_filter(ext.to_uppercase(), &[ext])
-            .save_file()
-        else {
-            return;
+            return false;
         };
 
         let t0 = Instant::now();
@@ -1378,27 +1454,56 @@ impl BrightRoomApp {
         ) {
             Ok(rgba8) => {
                 if let Err(err) =
-                    export_image(&rgba8, loaded.raw.width, loaded.raw.height, format, &out_path)
+                    export_image(&rgba8, loaded.raw.width, loaded.raw.height, format, out_path)
                 {
                     self.show_toast(format!("Export failed: {err}"), true);
+                    false
                 } else {
                     let ms = t0.elapsed().as_secs_f32() * 1000.0;
+                    let w = loaded.raw.width;
+                    let h = loaded.raw.height;
+                    let now = Utc::now();
+                    self.doc.last_exported_at = Some(if now >= self.doc.modified_at {
+                        now
+                    } else {
+                        self.doc.modified_at
+                    });
+                    self.doc_dirty = true;
+                    self.flush_current_doc_to_sidecar(false);
                     self.show_toast(
-                        format!(
-                            "Exported {} ({}x{}) in {:.0} ms",
-                            out_path.display(),
-                            loaded.raw.width,
-                            loaded.raw.height,
-                            ms
-                        ),
+                        format!("Exported {} ({}x{}) in {:.0} ms", out_path.display(), w, h, ms),
                         false,
                     );
+                    true
                 }
             }
             Err(err) => {
                 self.show_toast(format!("GPU tiled render failed: {err}"), true);
+                false
             }
         }
+    }
+
+    fn export_current_full_res(&mut self, format: ExportFormat) {
+        let Some(loaded) = &self.loaded else {
+            self.show_toast("No image loaded to export", true);
+            return;
+        };
+
+        let default_name = loaded
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("export");
+        let ext = format.default_extension();
+        let Some(out_path) = rfd::FileDialog::new()
+            .set_file_name(format!("{default_name}_brightroom.{ext}"))
+            .add_filter(ext.to_uppercase(), &[ext])
+            .save_file()
+        else {
+            return;
+        };
+        self.export_current_to_path(format, &out_path);
     }
 
     fn visible_filmstrip_indices(&self) -> Vec<usize> {
@@ -1436,6 +1541,11 @@ impl BrightRoomApp {
         let mut step_delta: Option<isize> = None;
 
         ctx.input(|i| {
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E) {
+                if self.loaded.is_some() {
+                    self.show_export_modal = true;
+                }
+            }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
                 undo_req = true;
             }
@@ -2048,6 +2158,8 @@ impl BrightRoomApp {
                     self.end_drag_if_any();
                     if self.history.jump_to(idx) {
                         self.doc = self.history.current_state().clone();
+                        self.doc_dirty = true;
+                        self.update_active_filmstrip_status();
                         if let Some(loaded) = &mut self.loaded {
                             loaded.dirty_gpu = true;
                         }
@@ -2447,11 +2559,48 @@ impl BrightRoomApp {
             }
             hdr_export.body(|ui| {
                 let has_image = self.loaded.is_some();
+                if has_image {
+                    match self.doc.last_exported_at {
+                        None => {
+                            ui.label(
+                                RichText::new("○ Not yet exported")
+                                    .size(11.5)
+                                    .weak(),
+                            );
+                        }
+                        Some(_) if self.doc.modified_at > self.doc.last_exported_at.unwrap() => {
+                            ui.label(
+                                RichText::new("● Edited since last export")
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(251, 191, 36)),
+                            );
+                        }
+                        Some(_) => {
+                            ui.label(
+                                RichText::new("✓ Exported (up to date)")
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(52, 211, 153)),
+                            );
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
                 if ui
                     .add_enabled(
                         has_image,
-                        egui::Button::new("Export JPEG (92%)")
+                        egui::Button::new("Export... [Ctrl+Shift+E]")
                             .min_size(Vec2::new(ui.available_width(), 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.show_export_modal = true;
+                }
+                ui.add_space(4.0);
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Quick Export JPEG (92%)")
+                            .min_size(Vec2::new(ui.available_width(), 26.0)),
                     )
                     .clicked()
                 {
@@ -3482,6 +3631,25 @@ impl BrightRoomApp {
                             Pos2::new(rect.min.x + 5.0, rect.max.y - label_h),
                             Pos2::new(rect.max.x - 5.0, rect.max.y - 2.0),
                         );
+                        if item.export_status != ExportStatus::None {
+                            let (exp_txt, exp_bg) = match item.export_status {
+                                ExportStatus::Exported => ("EXP", Color32::from_rgba_unmultiplied(16, 120, 72, 220)),
+                                ExportStatus::Stale => ("EXP*", Color32::from_rgba_unmultiplied(168, 108, 12, 220)),
+                                ExportStatus::None => ("", Color32::TRANSPARENT),
+                            };
+                            let pill_rect = Rect::from_min_size(
+                                Pos2::new(rect.max.x - 38.0, rect.min.y + 6.0),
+                                Vec2::new(32.0, 15.0),
+                            );
+                            ui.painter().rect_filled(pill_rect, CornerRadius::same(3), exp_bg);
+                            ui.painter().text(
+                                pill_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                exp_txt,
+                                egui::FontId::proportional(9.5),
+                                Color32::WHITE,
+                            );
+                        }
                         ui.painter().with_clip_rect(label_rect).text(
                             Pos2::new(label_rect.min.x, label_rect.center().y),
                             egui::Align2::LEFT_CENTER,
@@ -3738,6 +3906,91 @@ impl BrightRoomApp {
             }
         }
     }
+    fn resolve_export_path(&self, src_path: &Path) -> PathBuf {
+        let ed = &self.export_dialog;
+        let fmt = match ed.format_kind {
+            ExportFormatKind::Jpeg => ExportFormat::Jpeg { quality: ed.jpeg_quality },
+            ExportFormatKind::Png => ExportFormat::Png,
+            ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
+        };
+        let ext = fmt.default_extension();
+        let stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("export");
+        let folder_name = src_path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("Photos");
+        let dt = self
+            .loaded
+            .as_ref()
+            .and_then(|l| l.raw.metadata.date_taken)
+            .unwrap_or_else(Utc::now);
+        let date_str = dt.format("%Y-%m-%d").to_string();
+        let year_str = dt.format("%Y").to_string();
+        let month_str = dt.format("%m").to_string();
+        let day_str = dt.format("%d").to_string();
+        let camera_str = self
+            .loaded
+            .as_ref()
+            .map(|l| l.raw.metadata.camera_model.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Camera")
+            .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        let iso_str = self
+            .loaded
+            .as_ref()
+            .and_then(|l| l.raw.metadata.iso)
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "100".to_string());
+
+        let expand = |tpl: &str| -> String {
+            tpl.replace("{name}", stem)
+                .replace("{ext}", ext)
+                .replace("{folder}", folder_name)
+                .replace("{date}", &date_str)
+                .replace("{year}", &year_str)
+                .replace("{month}", &month_str)
+                .replace("{day}", &day_str)
+                .replace("{camera}", &camera_str)
+                .replace("{iso}", &iso_str)
+        };
+
+        let src_dir = src_path.parent().unwrap_or_else(|| Path::new("."));
+        let dir = match ed.target_mode {
+            ExportTargetDirMode::SourceFolder => src_dir.to_path_buf(),
+            ExportTargetDirMode::Subfolder => {
+                let sub = expand(ed.subfolder_template.trim());
+                if sub.is_empty() {
+                    src_dir.to_path_buf()
+                } else {
+                    src_dir.join(sub)
+                }
+            }
+            ExportTargetDirMode::SpecificFolder => {
+                let spec = expand(ed.specific_dir.trim());
+                if spec.is_empty() {
+                    src_dir.to_path_buf()
+                } else {
+                    PathBuf::from(spec)
+                }
+            }
+        };
+
+        let mut base_name = expand(ed.filename_template.trim());
+        if base_name.is_empty() {
+            base_name = format!("{stem}_brightroom");
+        }
+        let mut candidate = dir.join(format!("{base_name}.{ext}"));
+        let mut idx = 1_u32;
+        while candidate.exists() && idx < 1000 {
+            candidate = dir.join(format!("{base_name}_{idx}.{ext}"));
+            idx += 1;
+        }
+        candidate
+    }
 }
 
 impl eframe::App for BrightRoomApp {
@@ -3875,6 +4128,9 @@ impl eframe::App for BrightRoomApp {
             });
 
         let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.doc_dirty {
+            self.flush_current_doc_to_sidecar(false);
+        }
         self.sync_ui_state(&ctx, closing);
 
         if self.show_help_modal {
@@ -3899,6 +4155,7 @@ impl eframe::App for BrightRoomApp {
                                 ("K", "Toggle GPU Focus Peaking overlay"),
                                 ("F", "Toggle Camera AF Focus Point box"),
                                 ("Ctrl + Z / Ctrl + Y", "Undo / Redo develop edit"),
+                                ("Ctrl + Shift + E", "Open Export dialog"),
                                 ("F1 / ?", "Toggle Keyboard Shortcuts"),
                             ] {
                                 ui.label(RichText::new(k).monospace().strong());
@@ -4178,6 +4435,201 @@ impl eframe::App for BrightRoomApp {
                     });
                 });
             self.show_about_modal = open;
+        }
+
+        if self.show_export_modal {
+            let mut open = self.show_export_modal;
+            let mut cancel_clicked = false;
+            let mut trigger_export: Option<(ExportFormat, PathBuf)> = None;
+            let modal_size = Vec2::new(560.0, 420.0);
+            egui::Window::new("Export Image")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .movable(true)
+                .default_pos(ctx.content_rect().center() - modal_size * 0.5)
+                .default_size(modal_size)
+                .show(&ctx, |ui| {
+                    ui.set_min_size(Vec2::new(520.0, 360.0));
+                    let card = || {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgb(30, 32, 38))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(50, 54, 64)))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(egui::Margin::symmetric(12, 8))
+                    };
+
+                    card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("File Format").strong().size(13.0));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.export_dialog.format_kind,
+                                ExportFormatKind::Jpeg,
+                                "JPEG",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_dialog.format_kind,
+                                ExportFormatKind::Png,
+                                "PNG",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_dialog.format_kind,
+                                ExportFormatKind::Tiff16,
+                                "TIFF (16-bit)",
+                            );
+                        });
+                        ui.add_space(6.0);
+                        match self.export_dialog.format_kind {
+                            ExportFormatKind::Jpeg => {
+                                let mut q = self.export_dialog.jpeg_quality as u32;
+                                ui.add(
+                                    egui::Slider::new(&mut q, 50..=100)
+                                        .text("JPEG Quality"),
+                                );
+                                self.export_dialog.jpeg_quality = q as u8;
+                            }
+                            ExportFormatKind::Png => {
+                                ui.label(
+                                    RichText::new("Lossless 8-bit sRGB PNG with full-res develop pipeline.")
+                                        .size(11.5)
+                                        .weak(),
+                                );
+                            }
+                            ExportFormatKind::Tiff16 => {
+                                ui.label(
+                                    RichText::new("Lossless 16-bit per channel TIFF for archival & external finishing.")
+                                        .size(11.5)
+                                        .weak(),
+                                );
+                            }
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Destination & Naming").strong().size(13.0));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.export_dialog.target_mode,
+                                ExportTargetDirMode::SourceFolder,
+                                "Source Folder",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_dialog.target_mode,
+                                ExportTargetDirMode::Subfolder,
+                                "Subfolder",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_dialog.target_mode,
+                                ExportTargetDirMode::SpecificFolder,
+                                "Specific Folder",
+                            );
+                        });
+                        ui.add_space(6.0);
+                        match self.export_dialog.target_mode {
+                            ExportTargetDirMode::SourceFolder => {}
+                            ExportTargetDirMode::Subfolder => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Subfolder:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.export_dialog.subfolder_template,
+                                        )
+                                        .hint_text("Exports or {date}")
+                                        .desired_width(260.0),
+                                    );
+                                });
+                            }
+                            ExportTargetDirMode::SpecificFolder => {
+                                ui.horizontal(|ui| {
+                                    ui.label("Folder:");
+                                    ui.add(
+                                        egui::TextEdit::singleline(
+                                            &mut self.export_dialog.specific_dir,
+                                        )
+                                        .hint_text("Choose target directory...")
+                                        .desired_width(290.0),
+                                    );
+                                    if ui.button("Browse...").clicked() {
+                                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                            self.export_dialog.specific_dir =
+                                                dir.to_string_lossy().to_string();
+                                        }
+                                    }
+                                });
+                            }
+                        }
+
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Filename:");
+                            ui.add(
+                                egui::TextEdit::singleline(
+                                    &mut self.export_dialog.filename_template,
+                                )
+                                .hint_text("{name}_brightroom")
+                                .desired_width(260.0),
+                            );
+                        });
+                        ui.label(
+                            RichText::new(
+                                "Variables: {name} {date} {year} {month} {day} {camera} {iso} {folder}",
+                            )
+                            .size(10.5)
+                            .weak(),
+                        );
+                    });
+
+                    ui.add_space(8.0);
+                    if let Some(loaded) = &self.loaded {
+                        let resolved = self.resolve_export_path(&loaded.path);
+                        ui.label(
+                            RichText::new(format!("Output: {}", resolved.display()))
+                                .size(11.5)
+                                .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                        ui.add_space(8.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_sized(
+                                    Vec2::new(110.0, 28.0),
+                                    egui::Button::new(RichText::new("Export").strong()),
+                                )
+                                .clicked()
+                            {
+                                let fmt = match self.export_dialog.format_kind {
+                                    ExportFormatKind::Jpeg => ExportFormat::Jpeg {
+                                        quality: self.export_dialog.jpeg_quality,
+                                    },
+                                    ExportFormatKind::Png => ExportFormat::Png,
+                                    ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
+                                };
+                                trigger_export = Some((fmt, resolved));
+                            }
+                            if ui
+                                .add_sized(Vec2::new(90.0, 28.0), egui::Button::new("Cancel"))
+                                .clicked()
+                            {
+                                cancel_clicked = true;
+                            }
+                        });
+                    } else {
+                        ui.label(RichText::new("No image loaded.").weak());
+                    }
+                });
+            if cancel_clicked {
+                open = false;
+            }
+            self.show_export_modal = open;
+            if let Some((fmt, out_path)) = trigger_export {
+                if self.export_current_to_path(fmt, &out_path) {
+                    self.show_export_modal = false;
+                }
+            }
         }
 
         if let Some(toast) = &self.toast {

@@ -25,6 +25,14 @@ pub struct Snapshot {
     pub tone_mapper: ToneMapperChoice,
 }
 
+/// Export state of an `EditDocument` relative to its latest edit timestamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportStatus {
+    NeverExported,
+    ExportedUpToDate,
+    NeedsReexport,
+}
+
 /// The top-level non-destructive edit document for a single source image.
 ///
 /// This is the sidecar state that is serialized to disk (JSON / MessagePack).
@@ -35,6 +43,8 @@ pub struct EditDocument {
     pub source_path: PathBuf,
     pub created_at: DateTime<Utc>,
     pub modified_at: DateTime<Utc>,
+    #[serde(default)]
+    pub last_exported_at: Option<DateTime<Utc>>,
     /// Star rating 0..=5.
     pub rating: u8,
     pub pick_flag: PickFlag,
@@ -57,6 +67,7 @@ impl EditDocument {
             source_path,
             created_at: now,
             modified_at: now,
+            last_exported_at: None,
             rating: 0,
             pick_flag: PickFlag::default(),
             color_label: None,
@@ -66,6 +77,15 @@ impl EditDocument {
             masks: Vec::new(),
             snapshots: Vec::new(),
             virtual_copy_id: None,
+        }
+    }
+
+    /// Returns whether this document has never been exported, is up to date, or was edited since export.
+    pub fn export_status(&self) -> ExportStatus {
+        match self.last_exported_at {
+            None => ExportStatus::NeverExported,
+            Some(exp) if exp >= self.modified_at => ExportStatus::ExportedUpToDate,
+            Some(_) => ExportStatus::NeedsReexport,
         }
     }
 }
