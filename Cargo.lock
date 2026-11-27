@@ -576,80 +576,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brightroom-app"
-version = "0.1.0"
-dependencies = [
- "brightroom-core",
- "brightroom-gpu",
- "brightroom-io",
- "chrono",
- "crossbeam-channel",
- "eframe",
- "env_logger",
- "log",
- "lru",
- "rayon",
- "rfd",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "brightroom-cli"
-version = "0.1.0"
-dependencies = [
- "brightroom-core",
- "brightroom-gpu",
- "brightroom-io",
- "clap",
- "env_logger",
- "log",
- "tempfile",
-]
-
-[[package]]
-name = "brightroom-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "brightroom-gpu"
-version = "0.1.0"
-dependencies = [
- "brightroom-core",
- "bytemuck",
- "log",
- "pollster 0.4.0",
- "thiserror 2.0.21",
- "wgpu",
-]
-
-[[package]]
-name = "brightroom-io"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "brightroom-core",
- "chrono",
- "directories",
- "image",
- "kamadak-exif",
- "log",
- "quick-xml",
- "rawler",
- "rayon",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "brotli-decompressor"
 version = "5.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3203,6 +3129,80 @@ dependencies = [
  "uuid",
  "weezl",
  "zerocopy",
+]
+
+[[package]]
+name = "rawsuite-develop-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "crossbeam-channel",
+ "eframe",
+ "env_logger",
+ "log",
+ "lru",
+ "rawsuite-develop-core",
+ "rawsuite-develop-gpu",
+ "rawsuite-develop-io",
+ "rayon",
+ "rfd",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rawsuite-develop-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "env_logger",
+ "log",
+ "rawsuite-develop-core",
+ "rawsuite-develop-gpu",
+ "rawsuite-develop-io",
+ "tempfile",
+]
+
+[[package]]
+name = "rawsuite-develop-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rawsuite-develop-gpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "log",
+ "pollster 0.4.0",
+ "rawsuite-develop-core",
+ "thiserror 2.0.21",
+ "wgpu",
+]
+
+[[package]]
+name = "rawsuite-develop-io"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "chrono",
+ "directories",
+ "image",
+ "kamadak-exif",
+ "log",
+ "quick-xml",
+ "rawler",
+ "rawsuite-develop-core",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

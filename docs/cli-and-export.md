@@ -1,18 +1,18 @@
 # CLI & Export Reference
 
-`brightroom-cli` provides headless RAW/image rendering, EXIF & sidecar inspection, and GPU pipeline benchmarking without launching the desktop UI.
+`RawSuite: Develop-cli` provides headless RAW/image rendering, EXIF & sidecar inspection, and GPU pipeline benchmarking without launching the desktop UI.
 
-Source: [brightroom-cli/src/main.rs](../brightroom-cli/src/main.rs), [brightroom-io/src/export.rs](../brightroom-io/src/export.rs).
+Source: [RawSuite: Develop-cli/src/main.rs](../RawSuite: Develop-cli/src/main.rs), [RawSuite: Develop-io/src/export.rs](../RawSuite: Develop-io/src/export.rs).
 
 ## Commands
 
 ### `render` — Headless Tiled GPU Render & Export
 
 ```powershell
-cargo run --release -p brightroom-cli -- render <INPUT> --out <OUTPUT> [OPTIONS]
+cargo run --release -p RawSuite: Develop-cli -- render <INPUT> --out <OUTPUT> [OPTIONS]
 ```
 
-Automatically loads `<INPUT>.brightroom.json` if present (unless `--no-sidecar` is specified), applies any CLI parameter overrides, executes the full-resolution GPU pipeline through `TiledPipeline`, and encodes the output image.
+Automatically loads `<INPUT>.RawSuite: Develop.json` if present (unless `--no-sidecar` is specified), applies any CLI parameter overrides, executes the full-resolution GPU pipeline through `TiledPipeline`, and encodes the output image.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
@@ -29,21 +29,21 @@ Automatically loads `<INPUT>.brightroom.json` if present (unless `--no-sidecar` 
 | `--vibrance <VAL>` | Sidecar or `0.0` | Selective vibrance (`-100..100`). |
 | `--tone-mapper <TM>` | Sidecar or `agx` | Display transform: `agx`, `sigmoid`, or `neutral`. |
 | `--tile-size <PX>` | `1024` | GPU tile size for tiled full-resolution rendering. |
-| `--no-sidecar` | `false` | Ignore existing `.brightroom.json` sidecar. |
+| `--no-sidecar` | `false` | Ignore existing `.RawSuite: Develop.json` sidecar. |
 | `--synthetic` | `false` | Render an in-memory synthetic HDR test frame (`StubDecoder`) instead of reading disk input. |
 
 ### `info` — Metadata & Sidecar Inspection
 
 ```powershell
-cargo run --release -p brightroom-cli -- info <INPUT>
+cargo run --release -p RawSuite: Develop-cli -- info <INPUT>
 ```
 
-Reads EXIF metadata via bounded 256 KB header probing (`read_exif_metadata`) and reports camera make/model, lens, ISO, shutter speed, aperture, focal length, `.xmp` sidecar state, and `.brightroom.json` edit summary.
+Reads EXIF metadata via bounded 256 KB header probing (`read_exif_metadata`) and reports camera make/model, lens, ISO, shutter speed, aperture, focal length, `.xmp` sidecar state, and `.RawSuite: Develop.json` edit summary.
 
 ### `bench` — Pipeline Latency Benchmark
 
 ```powershell
-cargo run --release -p brightroom-cli -- bench <INPUT> [--iterations 10] [--synthetic]
+cargo run --release -p RawSuite: Develop-cli -- bench <INPUT> [--iterations 10] [--synthetic]
 ```
 
 Measures and prints:

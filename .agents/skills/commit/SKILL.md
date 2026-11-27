@@ -45,7 +45,7 @@ Every commit message **MUST** be a small, concise, one-liner using the appropria
 | `test:` | Adding, updating, or fixing unit/integration tests | `test: add golden pixel tests for linear wb` |
 | `docs:` | Documentation, design doc, or guide updates | `docs: add initial design doc for raw editor` |
 | `perf:` | Performance improvements or memory/GPU optimizations | `perf: reuse rgba16f ping-pong textures across drags` |
-| `chore:` | Dependency bumps, build scripts, gitignore, or maintenance | `chore: initialize brightroom cargo workspace` |
+| `chore:` | Dependency bumps, build scripts, gitignore, or maintenance | `chore: initialize rawsuite-develop cargo workspace` |
 
 > [!IMPORTANT]
 > - Always keep the commit message concise, one-liner, and under 72 characters.

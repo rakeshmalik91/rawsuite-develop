@@ -1,0 +1,20 @@
+[package]
+name = "rawsuite-develop-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "rawsuite-develop-cli"
+path = "src/main.rs"
+
+[dependencies]
+rawsuite-develop-core = { path = "../rawsuite-develop-core" }
+rawsuite-develop-io = { path = "../rawsuite-develop-io" }
+rawsuite-develop-gpu = { path = "../rawsuite-develop-gpu" }
+clap = { version = "4.6", features = ["derive"] }
+env_logger = "0.11"
+log = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

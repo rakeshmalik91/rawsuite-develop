@@ -1,14 +1,14 @@
-# AI-Based Sharpen Plan — BrightRoom
+# AI-Based Sharpen Plan — RawSuite: Develop
 
 **Date:** 2026-11-27  
 **Status:** Planned  
-**Target Crates:** `brightroom-core`, `brightroom-io`, `brightroom-gpu`, `brightroom-app`, `brightroom-cli`
+**Target Crates:** `RawSuite: Develop-core`, `RawSuite: Develop-io`, `RawSuite: Develop-gpu`, `RawSuite: Develop-app`, `RawSuite: Develop-cli`
 
 ---
 
 ## 1. Goals & Scope
 
-Add a local, non-destructive AI sharpening stage to BrightRoom that:
+Add a local, non-destructive AI sharpening stage to RawSuite: Develop that:
 - Recovers fine micro-detail and corrects mild optical softness or slight motion blur without creating bright/dark halos or amplifying high-ISO sensor noise.
 - Supports subject/mask-aware application (e.g., sharpening the bird/portrait subject while leaving out-of-focus bokeh background untouched).
 - Preserves the existing real-time WGSL unsharp mask (`sharpen` slider) for instant interactive feedback.
@@ -49,14 +49,14 @@ develop.wgsl (Tone Shaping → AgX/Sigmoid → Tone Curve → sRGB)
 
 ## 4. Data Model & UI Changes
 
-### `brightroom-core/src/params.rs`
+### `RawSuite: Develop-core/src/params.rs`
 - Extend `DevelopParams` (with `#[serde(default)]`):
   - `pub ai_sharpen_enabled: bool`
   - `pub ai_sharpen_mode: AiSharpenMode` (`OpticalSoftness` | `MotionBlur`)
   - `pub ai_sharpen_amount: f32` (`0.0..=100.0`, default `50.0`)
   - `pub ai_sharpen_mask_bokeh: f32` (`0.0..=100.0`, default `60.0` — suppresses sharpening in low-frequency bokeh/sky areas)
 
-### `brightroom-app` UI
+### `RawSuite: Develop-app` UI
 - In **Presence & Detail** inspector section:
   - Toggle: `✨ AI Sharpen`
   - Mode selector: `Softness` / `Motion Blur`
@@ -67,7 +67,7 @@ develop.wgsl (Tone Shaping → AgX/Sigmoid → Tone Curve → sRGB)
 
 ## 5. Phased Implementation Plan
 
-1. **Phase 1 — Shared AI Runtime & Model Registry (`brightroom-io`):**
+1. **Phase 1 — Shared AI Runtime & Model Registry (`RawSuite: Develop-io`):**
    - Share the ONNX Runtime session/model manager with AI Denoise.
 2. **Phase 2 — Tiled AI Sharpen + Bokeh Masking:**
    - Implement tiled inference with 48 px overlap aprons and local variance bokeh-protection blending.

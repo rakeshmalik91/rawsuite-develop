@@ -1,16 +1,16 @@
-# Desktop UI & Shortcuts (`brightroom-app`)
+# Desktop UI & Shortcuts (`RawSuite: Develop-app`)
 
-`brightroom-app` is the `eframe 0.37` / `egui_wgpu` darkroom workspace. It shares the window's `wgpu::Device` and `wgpu::Queue` directly with `brightroom-gpu` so proxy texture edits update on screen with zero CPU pixel readback.
+`RawSuite: Develop-app` is the `eframe 0.37` / `egui_wgpu` darkroom workspace. It shares the window's `wgpu::Device` and `wgpu::Queue` directly with `RawSuite: Develop-gpu` so proxy texture edits update on screen with zero CPU pixel readback.
 
-Source: [brightroom-app/src/main.rs](../brightroom-app/src/main.rs), [brightroom-app/src/app.rs](../brightroom-app/src/app.rs), [brightroom-app/src/single_instance.rs](../brightroom-app/src/single_instance.rs), [brightroom-app/build.rs](../brightroom-app/build.rs).
+Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs), [RawSuite: Develop-app/src/app.rs](../RawSuite: Develop-app/src/app.rs), [RawSuite: Develop-app/src/single_instance.rs](../RawSuite: Develop-app/src/single_instance.rs), [RawSuite: Develop-app/build.rs](../RawSuite: Develop-app/build.rs).
 
 ## Startup, App Icon & Splash Screen
 
-- **Single-Instance & IPC Forwarding:** `brightroom-app` acquires `~/.bright-room/instance.lock` on launch. Secondary launches forward any file/folder arguments (or a focus request) to the running instance over loopback TCP (`~/.bright-room/ipc.port`) and exit immediately.
-- **No Console Window on Windows:** `brightroom-app` sets `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]`, so launching the GUI executable never spawns a terminal window in either debug or release builds.
-- **Maximized by Default & Window Persistence:** On first launch, the window starts maximized. Window geometry (`window_size`, `window_pos`, `maximized`), panel visibility & resized widths/heights (`left_drawer_width`, `right_inspector_width`, `filmstrip_height`), collapsible module states, viewport mode/zoom/clipping/filter, and currently open folder/files (`open_folder`, `open_files`, `active_file`) are automatically persisted to `~/.bright-room/ui-state.json` and restored on relaunch.
-- **Application Icons:** Multi-resolution assets live under [brightroom-app/resources/icons](../brightroom-app/resources/icons) (`bright-room.svg`, `bright-room-{64,128,256,512,1024}.png`, and `bright-room.ico`). [brightroom-app/build.rs](../brightroom-app/build.rs) embeds `bright-room.ico` into the Windows executable via `windres`, and `main.rs` sets the runtime window/taskbar icon from `bright-room-256.png`.
-- **Splash Screen:** On launch, `BrightRoomApp` displays a 1.25-second darkroom splash card (`SPLASH_MIN_DURATION`) featuring `bright-room-512.png`, the active `wgpu` adapter summary, a progress bar, and startup stage text. Click anywhere or press `Space` / `Enter` / `Esc` to dismiss early, or pass `--no-splash` on the CLI to skip it.
+- **Single-Instance & IPC Forwarding:** `RawSuite: Develop-app` acquires `~/.rawsuite-develop/instance.lock` on launch. Secondary launches forward any file/folder arguments (or a focus request) to the running instance over loopback TCP (`~/.rawsuite-develop/ipc.port`) and exit immediately.
+- **No Console Window on Windows:** `RawSuite: Develop-app` sets `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]`, so launching the GUI executable never spawns a terminal window in either debug or release builds.
+- **Maximized by Default & Window Persistence:** On first launch, the window starts maximized. Window geometry (`window_size`, `window_pos`, `maximized`), panel visibility & resized widths/heights (`left_drawer_width`, `right_inspector_width`, `filmstrip_height`), collapsible module states, viewport mode/zoom/clipping/filter, and currently open folder/files (`open_folder`, `open_files`, `active_file`) are automatically persisted to `~/.rawsuite-develop/ui-state.json` and restored on relaunch.
+- **Application Icons:** Multi-resolution assets live under [RawSuite: Develop-app/resources/icons](../RawSuite: Develop-app/resources/icons) (`rawsuite-develop.svg`, `rawsuite-develop-{64,128,256,512,1024}.png`, and `rawsuite-develop.ico`). [RawSuite: Develop-app/build.rs](../RawSuite: Develop-app/build.rs) embeds `rawsuite-develop.ico` into the Windows executable via `windres`, and `main.rs` sets the runtime window/taskbar icon from `rawsuite-develop-256.png`.
+- **Splash Screen:** On launch, `RawSuiteDevelopApp` displays a 1.25-second darkroom splash card (`SPLASH_MIN_DURATION`) featuring `rawsuite-develop-512.png`, the active `wgpu` adapter summary, a progress bar, and startup stage text. Click anywhere or press `Space` / `Enter` / `Esc` to dismiss early, or pass `--no-splash` on the CLI to skip it.
 
 ## Workspace Layout
 
@@ -44,7 +44,7 @@ Source: [brightroom-app/src/main.rs](../brightroom-app/src/main.rs), [brightroom
 | :--- | :--- |
 | `Ctrl+Z` | Undo last edit (coalesced per slider drag) |
 | `Ctrl+Y` / `Ctrl+R` | Redo |
-| `Ctrl+S` | Save `.brightroom.json` and `.xmp` sidecars |
+| `Ctrl+S` | Save `.RawSuite: Develop.json` and `.xmp` sidecars |
 | `J` | Toggle highlight/shadow clipping overlay |
 | `\` | Toggle `Develop` / `Before / After` split view |
 | `Z` or Double-click viewport | Toggle `Fit` / `1:1` zoom |

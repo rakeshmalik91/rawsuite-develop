@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-    "brightroom-core",
-    "brightroom-io",
-    "brightroom-gpu",
-    "brightroom-cli",
-    "brightroom-app",
+    "rawsuite-develop-core",
+    "rawsuite-develop-io",
+    "rawsuite-develop-gpu",
+    "rawsuite-develop-cli",
+    "rawsuite-develop-app",
 ]
 
 [profile.dev.package."*"]
