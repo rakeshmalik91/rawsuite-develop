@@ -20,6 +20,70 @@ impl Default for WhiteBalance {
     }
 }
 
+/// Default identity tone curve `[(0, 0), (1, 1)]`.
+pub fn default_tone_curve() -> Vec<[f32; 2]> {
+    vec![[0.0, 0.0], [1.0, 1.0]]
+}
+
+/// Evaluates a sorted `[x, y]` tone curve at `x` in `0.0..=1.0` using Catmull-Rom spline interpolation.
+pub fn eval_tone_curve(points: &[[f32; 2]], x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    if points.is_empty() {
+        return x;
+    }
+    if points.len() == 1 {
+        return points[0][1].clamp(0.0, 1.0);
+    }
+    if x <= points[0][0] {
+        return points[0][1].clamp(0.0, 1.0);
+    }
+    let last = points.len() - 1;
+    if x >= points[last][0] {
+        return points[last][1].clamp(0.0, 1.0);
+    }
+
+    let mut seg = 0;
+    for i in 0..last {
+        if x >= points[i][0] && x <= points[i + 1][0] {
+            seg = i;
+            break;
+        }
+    }
+
+    let p0 = if seg == 0 { points[0] } else { points[seg - 1] };
+    let p1 = points[seg];
+    let p2 = points[seg + 1];
+    let p3 = if seg + 2 <= last {
+        points[seg + 2]
+    } else {
+        points[last]
+    };
+
+    let span = (p2[0] - p1[0]).max(1e-5);
+    let t = ((x - p1[0]) / span).clamp(0.0, 1.0);
+    let t2 = t * t;
+    let t3 = t2 * t;
+
+    let y = 0.5
+        * ((2.0 * p1[1])
+            + (-p0[1] + p2[1]) * t
+            + (2.0 * p0[1] - 5.0 * p1[1] + 4.0 * p2[1] - p3[1]) * t2
+            + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3);
+    y.clamp(0.0, 1.0)
+}
+
+/// Bakes a tone curve into a 256-entry 1D LUT.
+pub fn bake_tone_curve_lut(points: &[[f32; 2]]) -> [f32; 256] {
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
+    let mut lut = [0.0_f32; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        let x = i as f32 / 255.0;
+        *slot = eval_tone_curve(&sorted, x);
+    }
+    lut
+}
+
 /// Core develop / processing parameters applied to the whole image or inside a mask.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DevelopParams {
@@ -40,6 +104,21 @@ pub struct DevelopParams {
     pub saturation: f32,
     /// Selective vibrance (-100..=100).
     pub vibrance: f32,
+    /// Midtone local contrast (-100..=100).
+    #[serde(default)]
+    pub clarity: f32,
+    /// Atmospheric haze removal/addition (-100..=100).
+    #[serde(default)]
+    pub dehaze: f32,
+    /// Unsharp mask sharpening (0..=100).
+    #[serde(default)]
+    pub sharpen: f32,
+    /// Edge-preserving noise reduction (0..=100).
+    #[serde(default)]
+    pub denoise: f32,
+    /// Display-referred tone curve control points in `[0..1, 0..1]`.
+    #[serde(default = "default_tone_curve")]
+    pub tone_curve: Vec<[f32; 2]>,
 }
 
 impl Default for DevelopParams {
@@ -54,6 +133,11 @@ impl Default for DevelopParams {
             blacks: 0.0,
             saturation: 0.0,
             vibrance: 0.0,
+            clarity: 0.0,
+            dehaze: 0.0,
+            sharpen: 0.0,
+            denoise: 0.0,
+            tone_curve: default_tone_curve(),
         }
     }
 }

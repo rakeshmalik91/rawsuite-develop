@@ -25,9 +25,14 @@ struct DevelopUniforms {
     tile_offset_y: u32,
     full_width: u32,
     full_height: u32,
+    clarity: f32,
+    dehaze: f32,
+    sharpen: f32,
+    denoise: f32,
+    has_tone_curve: u32,
     _pad0: u32,
     _pad1: u32,
-    _pad2: u32,
+    tone_curve_lut: array<vec4<f32>, 64>,
 }
 
 @group(0) @binding(0) var<uniform> u: DevelopUniforms;
@@ -168,13 +173,76 @@ fn sample_xyz(px: u32, py: u32) -> vec4<f32> {
     return textureSampleLevel(input_tex, input_sampler, uv, 0.0);
 }
 
+fn sample_xyz_offset(px: u32, py: u32, dx: f32, dy: f32) -> vec3<f32> {
+    let gx = f32(u.tile_offset_x + px) + 0.5 + dx;
+    let gy = f32(u.tile_offset_y + py) + 0.5 + dy;
+    let uv_base = vec2<f32>(gx / f32(u.full_width), gy / f32(u.full_height));
+    var uv = u.crop_rect.xy + uv_base * u.crop_rect.zw;
+
+    if (abs(u.rotation_rad) > 1e-5) {
+        let aspect = f32(u.full_width) / f32(max(u.full_height, 1u));
+        var p = uv - vec2<f32>(0.5, 0.5);
+        p.x *= aspect;
+        let c = cos(u.rotation_rad);
+        let s = sin(u.rotation_rad);
+        let r = vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
+        uv = vec2<f32>(r.x / aspect, r.y) + vec2<f32>(0.5, 0.5);
+    }
+
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+        return vec3<f32>(0.0);
+    }
+    return textureSampleLevel(input_tex, input_sampler, uv, 0.0).xyz;
+}
+
+fn eval_curve_lut(x: f32) -> f32 {
+    let clamped = clamp(x, 0.0, 1.0) * 255.0;
+    let idx0 = u32(floor(clamped));
+    let idx1 = min(idx0 + 1u, 255u);
+    let frac = clamped - f32(idx0);
+    let v0 = u.tone_curve_lut[idx0 >> 2u][idx0 & 3u];
+    let v1 = u.tone_curve_lut[idx1 >> 2u][idx1 & 3u];
+    return mix(v0, v1, frac);
+}
+
 @compute @workgroup_size(16, 16, 1)
 fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x >= u.out_width || gid.y >= u.out_height) {
         return;
     }
 
-    let xyz = sample_xyz(gid.x, gid.y).xyz;
+    var xyz = sample_xyz(gid.x, gid.y).xyz;
+
+    // Edge-preserving bilateral-style denoise in scene-linear XYZ
+    if (u.denoise > 0.001) {
+        let sigma = 0.015 + u.denoise * 0.09;
+        let inv_s2 = 1.0 / (sigma * sigma);
+        var acc = xyz;
+        var wsum = 1.0;
+        for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+            for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+                if (ox == 0 && oy == 0) { continue; }
+                let n = sample_xyz_offset(gid.x, gid.y, f32(ox), f32(oy));
+                let diff = n - xyz;
+                let dist2 = dot(diff, diff);
+                let w = exp(-dist2 * inv_s2) * u.denoise;
+                acc += n * w;
+                wsum += w;
+            }
+        }
+        xyz = acc / wsum;
+    }
+
+    // Unsharp mask sharpening in scene-linear XYZ
+    if (u.sharpen > 0.001) {
+        let n0 = sample_xyz_offset(gid.x, gid.y, -1.0,  0.0);
+        let n1 = sample_xyz_offset(gid.x, gid.y,  1.0,  0.0);
+        let n2 = sample_xyz_offset(gid.x, gid.y,  0.0, -1.0);
+        let n3 = sample_xyz_offset(gid.x, gid.y,  0.0,  1.0);
+        let blur = (n0 + n1 + n2 + n3) * 0.25;
+        let detail = xyz - blur;
+        xyz = max(xyz + detail * (u.sharpen * 1.6), vec3<f32>(0.0));
+    }
 
     // Stage 5: Fused CAT16 White Balance + Working Space (Linear Rec.2020 or ACEScg)
     let wb_mat = mat3x3<f32>(
@@ -188,6 +256,33 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Stage 7: Exposure
     working *= u.exposure_mul;
+
+    // Clarity: local midtone contrast via wider neighborhood luminance
+    if (abs(u.clarity) > 0.001) {
+        let s0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -2.5, -2.5) * u.exposure_mul;
+        let s1 = wb_mat * sample_xyz_offset(gid.x, gid.y,  2.5, -2.5) * u.exposure_mul;
+        let s2 = wb_mat * sample_xyz_offset(gid.x, gid.y, -2.5,  2.5) * u.exposure_mul;
+        let s3 = wb_mat * sample_xyz_offset(gid.x, gid.y,  2.5,  2.5) * u.exposure_mul;
+        let local_avg = (s0 + s1 + s2 + s3) * 0.25;
+        let luma_c = dot(working, vec3<f32>(0.2627, 0.6780, 0.0593));
+        let luma_avg = dot(local_avg, vec3<f32>(0.2627, 0.6780, 0.0593));
+        let mid_weight = 4.0 * clamp(luma_c / (luma_c + 0.25), 0.0, 1.0)
+            * (1.0 - clamp(luma_c / (luma_c + 0.25), 0.0, 1.0));
+        let delta = (luma_c - luma_avg) * u.clarity * (0.85 + mid_weight);
+        let ratio = max((luma_c + delta) / max(luma_c, 1e-5), 0.0);
+        working = max(working * ratio, vec3<f32>(0.0));
+    }
+
+    // Dehaze: dark-channel atmospheric veil removal/addition
+    if (abs(u.dehaze) > 0.001) {
+        let min_c = min(working.x, min(working.y, working.z));
+        let t = clamp(1.0 - 0.75 * u.dehaze * clamp(min_c / (min_c + 0.18), 0.0, 1.0), 0.2, 2.0);
+        let airlight = vec3<f32>(0.02 * max(u.dehaze, 0.0));
+        working = max((working - airlight) / t + airlight * select(1.0, 0.0, u.dehaze > 0.0), vec3<f32>(0.0));
+        if (u.dehaze < 0.0) {
+            working += vec3<f32>(-u.dehaze * 0.06);
+        }
+    }
 
     // Scene-linear tonal & color grading
     working = apply_tone_shaping(working);
@@ -210,19 +305,27 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         display_lin = clamp(lin_srgb, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
+    // Stage 11: sRGB OETF -> Tone Curve -> Rgba8Unorm
+    var srgb = srgb_oetf_vec3(display_lin);
+    if (u.has_tone_curve != 0u) {
+        srgb = vec3<f32>(
+            eval_curve_lut(srgb.x),
+            eval_curve_lut(srgb.y),
+            eval_curve_lut(srgb.z)
+        );
+    }
+
     // Optional clipping indicators ('J' shortcut)
     if (u.clipping_overlay != 0u) {
-        if (display_lin.x >= 0.996 || display_lin.y >= 0.996 || display_lin.z >= 0.996) {
+        if (srgb.x >= 0.996 || srgb.y >= 0.996 || srgb.z >= 0.996) {
             textureStore(output_tex, vec2<i32>(gid.xy), vec4<f32>(1.0, 0.12, 0.12, 1.0));
             return;
         }
-        if (display_lin.x <= 0.001 && display_lin.y <= 0.001 && display_lin.z <= 0.001) {
+        if (srgb.x <= 0.001 && srgb.y <= 0.001 && srgb.z <= 0.001) {
             textureStore(output_tex, vec2<i32>(gid.xy), vec4<f32>(0.15, 0.35, 1.0, 1.0));
             return;
         }
     }
 
-    // Stage 11: sRGB OETF -> Rgba8Unorm
-    let srgb = srgb_oetf_vec3(display_lin);
     textureStore(output_tex, vec2<i32>(gid.xy), vec4<f32>(srgb, 1.0));
 }

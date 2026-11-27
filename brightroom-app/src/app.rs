@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use crate::single_instance::{IpcCommand, SingleInstanceGuard};
 use brightroom_core::{
     AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams, EditDocument, HistoryStack,
     PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode,
-    WorkingColorSpace,
+    WorkingColorSpace, default_tone_curve, eval_tone_curve,
 };
 use brightroom_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -17,9 +17,9 @@ use brightroom_gpu::{
 };
 use brightroom_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, compute_source_id,
-    export_image, find_xmp_for_image, is_supported_image, load_edit_document, load_settings,
-    read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_xmp_sidecar,
-    xmp_sidecar_path_for, XmpSidecar,
+    decode_thumbnail_rgba, export_image, find_xmp_for_image, is_supported_image,
+    load_edit_document, load_settings, read_xmp_sidecar, save_edit_document, save_settings,
+    save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for, XmpSidecar,
 };
 use chrono::Utc;
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -36,6 +36,19 @@ const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
 
 type FilmstripFilter = UiFilmstripFilter;
 type ViewMode = UiViewMode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CropDragKind {
+    Move,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
 #[derive(Debug, Clone)]
 struct FilmstripItem {
@@ -101,6 +114,58 @@ struct Toast {
     expires_at: Instant,
 }
 
+enum FolderMsg {
+    Opened {
+        gen_id: u64,
+        folder: PathBuf,
+        preferred_file: Option<PathBuf>,
+        items: Vec<FilmstripItem>,
+    },
+    Failed {
+        gen_id: u64,
+        folder: PathBuf,
+        error: String,
+    },
+    Refreshed {
+        folder: PathBuf,
+        items: Vec<FilmstripItem>,
+    },
+}
+
+fn build_filmstrip_items(paths: Vec<PathBuf>) -> Vec<FilmstripItem> {
+    let mut items = Vec::with_capacity(paths.len());
+    for path in paths {
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let mut rating = 0;
+        let mut pick_flag = PickFlag::Unmarked;
+        if let Some(xmp_path) = find_xmp_for_image(&path) {
+            if let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
+                rating = xmp.rating.unwrap_or(0);
+                pick_flag = xmp.pick_flag.unwrap_or(PickFlag::Unmarked);
+            }
+        }
+        let has_edits = brightroom_io::edit_document_path_for(&path).exists();
+        if let Ok(Some(doc)) = load_edit_document(&path) {
+            rating = doc.rating.max(rating);
+            if doc.pick_flag != PickFlag::Unmarked {
+                pick_flag = doc.pick_flag;
+            }
+        }
+        items.push(FilmstripItem {
+            path,
+            filename,
+            rating,
+            pick_flag,
+            has_edits,
+        });
+    }
+    items
+}
+
 pub struct BrightRoomApp {
     gpu_ctx: Option<GpuContext>,
     proxy_pipeline: Option<ProxyPipeline>,
@@ -128,6 +193,9 @@ pub struct BrightRoomApp {
 
     // Viewport interaction state (non-persisted transient pan)
     pan: Vec2,
+    crop_mode: bool,
+    crop_drag: Option<CropDragKind>,
+    active_curve_point: Option<usize>,
 
     // Background worker & cache
     decode_tx: Sender<DecodeRequest>,
@@ -138,6 +206,22 @@ pub struct BrightRoomApp {
     is_loading: bool,
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
+
+    // Filmstrip thumbnails
+    thumb_tx: Sender<(u64, PathBuf)>,
+    thumb_rx: Receiver<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>,
+    thumb_generation: Arc<AtomicU64>,
+    thumb_textures: HashMap<PathBuf, Option<TextureHandle>>,
+
+    // Async folder scan & watch
+    egui_ctx: egui::Context,
+    folder_tx: Sender<FolderMsg>,
+    folder_rx: Receiver<FolderMsg>,
+    folder_scan_gen: u64,
+    folder_watch_in_flight: bool,
+    last_folder_watch: Instant,
+    pending_startup: Option<Option<PathBuf>>,
+    splash_painted_once: bool,
 
     show_splash: bool,
     splash_started_at: Instant,
@@ -165,7 +249,7 @@ impl BrightRoomApp {
 
         let splash_logo = load_splash_logo(&cc.egui_ctx);
 
-        let (gpu_ctx, proxy_pipeline, hist_compute, wgpu_renderer, gpu_summary) =
+        let (gpu_ctx, wgpu_renderer, gpu_summary) =
             if let Some(rs) = &cc.wgpu_render_state {
                 let ctx = GpuContext::from_parts(
                     rs.device.clone(),
@@ -173,17 +257,9 @@ impl BrightRoomApp {
                     rs.adapter.get_info(),
                 );
                 let summary = ctx.summary();
-                let pipe = ProxyPipeline::new(&ctx);
-                let hist = HistogramCompute::new(&ctx);
-                (
-                    Some(ctx),
-                    Some(pipe),
-                    Some(hist),
-                    Some(Arc::clone(&rs.renderer)),
-                    summary,
-                )
+                (Some(ctx), Some(Arc::clone(&rs.renderer)), summary)
             } else {
-                (None, None, None, None, "Software / Default GPU".to_string())
+                (None, None, "Software / Default GPU".to_string())
             };
 
         let (decode_tx, worker_rx) = unbounded::<DecodeRequest>();
@@ -250,11 +326,37 @@ impl BrightRoomApp {
             })
             .expect("spawn decode worker");
 
+        let (thumb_tx, thumb_worker_rx) = unbounded::<(u64, PathBuf)>();
+        let (thumb_worker_tx, thumb_rx) =
+            unbounded::<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>();
+        let thumb_generation = Arc::new(AtomicU64::new(1));
+        let thumb_gen_worker = Arc::clone(&thumb_generation);
+        let thumb_egui_ctx = cc.egui_ctx.clone();
+
+        std::thread::Builder::new()
+            .name("brightroom-thumb".into())
+            .spawn(move || {
+                while let Ok((req_gen, path)) = thumb_worker_rx.recv() {
+                    if req_gen != thumb_gen_worker.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let res = decode_thumbnail_rgba(&path, 192).map_err(|e| e.to_string());
+                    if req_gen != thumb_gen_worker.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let _ = thumb_worker_tx.send((req_gen, path, res));
+                    thumb_egui_ctx.request_repaint();
+                }
+            })
+            .expect("spawn thumb worker");
+
+        let (folder_tx, folder_rx) = unbounded::<FolderMsg>();
+
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
-        let mut app = Self {
+        let app = Self {
             gpu_ctx,
-            proxy_pipeline,
-            hist_compute,
+            proxy_pipeline: None,
+            hist_compute: None,
             wgpu_renderer,
             app_paths,
             settings,
@@ -271,6 +373,9 @@ impl BrightRoomApp {
             active_drag_group: None,
             snapshot_name_buf: String::new(),
             pan: Vec2::ZERO,
+            crop_mode: false,
+            crop_drag: None,
+            active_curve_point: None,
             decode_tx,
             decode_rx,
             generation: Arc::new(AtomicU64::new(1)),
@@ -279,6 +384,18 @@ impl BrightRoomApp {
             is_loading: false,
             last_decode_ms: None,
             last_gpu_ms: None,
+            thumb_tx,
+            thumb_rx,
+            thumb_generation,
+            thumb_textures: HashMap::new(),
+            egui_ctx: cc.egui_ctx.clone(),
+            folder_tx,
+            folder_rx,
+            folder_scan_gen: 0,
+            folder_watch_in_flight: false,
+            last_folder_watch: Instant::now(),
+            pending_startup: Some(initial_path),
+            splash_painted_once: false,
             show_splash: !skip_splash,
             splash_started_at: Instant::now(),
             splash_logo,
@@ -288,19 +405,21 @@ impl BrightRoomApp {
             toast: None,
         };
 
+        app
+    }
+
+    fn run_startup_open(&mut self, initial_path: Option<PathBuf>) {
         if let Some(p) = initial_path {
             if p.is_dir() {
-                app.open_folder(&p, None);
+                self.open_folder(&p, None);
             } else if p.is_file() {
                 if let Some(parent) = p.parent() {
-                    app.open_folder(parent, Some(&p));
+                    self.open_folder(parent, Some(&p));
                 }
             }
         } else {
-            app.restore_session();
+            self.restore_session();
         }
-
-        app
     }
 
     fn restore_session(&mut self) {
@@ -338,28 +457,187 @@ impl BrightRoomApp {
     }
 
     fn open_folder(&mut self, folder: &Path, preferred_file: Option<&Path>) {
-        let Ok(entries) = std::fs::read_dir(folder) else {
-            self.show_toast(format!("Cannot read folder: {}", folder.display()), true);
-            return;
-        };
+        self.folder_scan_gen = self.folder_scan_gen.wrapping_add(1);
+        let gen_id = self.folder_scan_gen;
+        let folder_buf = folder.to_path_buf();
+        let pref = preferred_file.map(Path::to_path_buf);
+        let tx = self.folder_tx.clone();
+        let ctx = self.egui_ctx.clone();
 
-        let mut paths = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && is_supported_image(&path) {
-                paths.push(path);
+        std::thread::Builder::new()
+            .name("brightroom-folder-scan".into())
+            .spawn(move || {
+                let Ok(entries) = std::fs::read_dir(&folder_buf) else {
+                    let _ = tx.send(FolderMsg::Failed {
+                        gen_id,
+                        folder: folder_buf,
+                        error: "Cannot read folder".to_string(),
+                    });
+                    ctx.request_repaint();
+                    return;
+                };
+                let mut paths = Vec::new();
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() && is_supported_image(&path) {
+                        paths.push(path);
+                    }
+                }
+                paths.sort();
+                let items = build_filmstrip_items(paths);
+                let _ = tx.send(FolderMsg::Opened {
+                    gen_id,
+                    folder: folder_buf,
+                    preferred_file: pref,
+                    items,
+                });
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    fn apply_filmstrip_items(&mut self, items: Vec<FilmstripItem>, preferred_file: Option<&Path>) {
+        self.ui_state.open_files = items.iter().map(|it| it.path.clone()).collect();
+        self.thumb_generation.fetch_add(1, Ordering::SeqCst);
+        let valid_paths: HashSet<PathBuf> = items.iter().map(|it| it.path.clone()).collect();
+        self.thumb_textures
+            .retain(|p, tex| valid_paths.contains(p) && tex.is_some());
+        self.filmstrip = items;
+        self.selected_idx = None;
+        if !self.filmstrip.is_empty() {
+            let idx = preferred_file
+                .and_then(|pref| self.filmstrip.iter().position(|it| it.path == pref))
+                .unwrap_or(0);
+            self.select_index(idx);
+        } else {
+            self.ui_state.active_file = None;
+        }
+    }
+
+    fn poll_folder_updates(&mut self) {
+        while let Ok(msg) = self.folder_rx.try_recv() {
+            match msg {
+                FolderMsg::Opened {
+                    gen_id,
+                    folder,
+                    preferred_file,
+                    items,
+                } => {
+                    if gen_id != self.folder_scan_gen {
+                        continue;
+                    }
+                    self.current_folder = Some(folder.clone());
+                    self.ui_state.open_folder = Some(folder);
+                    self.ui_state.was_synthetic_demo = false;
+                    self.apply_filmstrip_items(items, preferred_file.as_deref());
+                    if self.filmstrip.is_empty() {
+                        self.show_toast("No supported RAW or raster images found in folder.", false);
+                    }
+                    self.ui_state_dirty = true;
+                    self.last_folder_watch = Instant::now();
+                }
+                FolderMsg::Failed {
+                    gen_id,
+                    folder,
+                    error,
+                } => {
+                    if gen_id != self.folder_scan_gen {
+                        continue;
+                    }
+                    self.show_toast(format!("{error}: {}", folder.display()), true);
+                }
+                FolderMsg::Refreshed { folder, items } => {
+                    self.folder_watch_in_flight = false;
+                    if self.current_folder.as_ref() != Some(&folder) {
+                        continue;
+                    }
+                    let old_paths: HashSet<PathBuf> =
+                        self.filmstrip.iter().map(|it| it.path.clone()).collect();
+                    let new_paths: HashSet<PathBuf> =
+                        items.iter().map(|it| it.path.clone()).collect();
+                    if old_paths == new_paths {
+                        continue;
+                    }
+
+                    let added = new_paths.difference(&old_paths).count();
+                    let removed = old_paths.difference(&new_paths).count();
+                    let prev_selected_path = self
+                        .selected_idx
+                        .and_then(|idx| self.filmstrip.get(idx))
+                        .map(|it| it.path.clone());
+
+                    let mut existing: HashMap<PathBuf, FilmstripItem> = self
+                        .filmstrip
+                        .drain(..)
+                        .map(|it| (it.path.clone(), it))
+                        .collect();
+                    let merged: Vec<FilmstripItem> = items
+                        .into_iter()
+                        .map(|it| existing.remove(&it.path).unwrap_or(it))
+                        .collect();
+
+                    self.thumb_textures
+                        .retain(|p, tex| new_paths.contains(p) && tex.is_some());
+                    self.ui_state.open_files = merged.iter().map(|it| it.path.clone()).collect();
+                    self.filmstrip = merged;
+                    self.ui_state_dirty = true;
+
+                    if let Some(prev) = prev_selected_path {
+                        if let Some(new_idx) = self.filmstrip.iter().position(|it| it.path == prev)
+                        {
+                            self.selected_idx = Some(new_idx);
+                        } else if !self.filmstrip.is_empty() {
+                            self.select_index(0);
+                        } else {
+                            self.selected_idx = None;
+                            self.ui_state.active_file = None;
+                        }
+                    } else if !self.filmstrip.is_empty() {
+                        self.select_index(0);
+                    }
+
+                    self.show_toast(
+                        format!("Folder updated (+{added} added, -{removed} removed)"),
+                        false,
+                    );
+                }
             }
         }
-        paths.sort();
 
-        self.current_folder = Some(folder.to_path_buf());
-        self.ui_state.open_folder = Some(folder.to_path_buf());
-        self.ui_state.was_synthetic_demo = false;
-        self.populate_filmstrip(paths, preferred_file);
-        if self.filmstrip.is_empty() {
-            self.show_toast("No supported RAW or raster images found in folder.", false);
+        // Periodic background folder watch for added/deleted files
+        if !self.folder_watch_in_flight && self.last_folder_watch.elapsed() >= Duration::from_secs(2)
+        {
+            if let Some(folder) = self.current_folder.clone() {
+                self.last_folder_watch = Instant::now();
+                self.folder_watch_in_flight = true;
+                let tx = self.folder_tx.clone();
+                let ctx = self.egui_ctx.clone();
+                std::thread::Builder::new()
+                    .name("brightroom-folder-watch".into())
+                    .spawn(move || {
+                        let Ok(entries) = std::fs::read_dir(&folder) else {
+                            let _ = tx.send(FolderMsg::Refreshed {
+                                folder,
+                                items: Vec::new(),
+                            });
+                            ctx.request_repaint();
+                            return;
+                        };
+                        let mut paths = Vec::new();
+                        for entry in entries.flatten() {
+                            let path = entry.path();
+                            if path.is_file() && is_supported_image(&path) {
+                                paths.push(path);
+                            }
+                        }
+                        paths.sort();
+                        let items = build_filmstrip_items(paths);
+                        let _ = tx.send(FolderMsg::Refreshed { folder, items });
+                        ctx.request_repaint();
+                    })
+                    .ok();
+            }
         }
-        self.ui_state_dirty = true;
     }
 
     fn open_file_list(&mut self, paths: Vec<PathBuf>, preferred_file: Option<&Path>) {
@@ -371,48 +649,8 @@ impl BrightRoomApp {
     }
 
     fn populate_filmstrip(&mut self, paths: Vec<PathBuf>, preferred_file: Option<&Path>) {
-        let mut items = Vec::with_capacity(paths.len());
-        for path in paths {
-            let filename = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unknown")
-                .to_string();
-            let mut rating = 0;
-            let mut pick_flag = PickFlag::Unmarked;
-            if let Some(xmp_path) = find_xmp_for_image(&path) {
-                if let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
-                    rating = xmp.rating.unwrap_or(0);
-                    pick_flag = xmp.pick_flag.unwrap_or(PickFlag::Unmarked);
-                }
-            }
-            let has_edits = brightroom_io::edit_document_path_for(&path).exists();
-            if let Ok(Some(doc)) = load_edit_document(&path) {
-                rating = doc.rating.max(rating);
-                if doc.pick_flag != PickFlag::Unmarked {
-                    pick_flag = doc.pick_flag;
-                }
-            }
-            items.push(FilmstripItem {
-                path,
-                filename,
-                rating,
-                pick_flag,
-                has_edits,
-            });
-        }
-
-        self.ui_state.open_files = items.iter().map(|it| it.path.clone()).collect();
-        self.filmstrip = items;
-        self.selected_idx = None;
-        if !self.filmstrip.is_empty() {
-            let idx = preferred_file
-                .and_then(|pref| self.filmstrip.iter().position(|it| it.path == pref))
-                .unwrap_or(0);
-            self.select_index(idx);
-        } else {
-            self.ui_state.active_file = None;
-        }
+        let items = build_filmstrip_items(paths);
+        self.apply_filmstrip_items(items, preferred_file);
     }
 
     fn select_index(&mut self, idx: usize) {
@@ -557,6 +795,30 @@ impl BrightRoomApp {
         }
     }
 
+    fn poll_thumb_responses(&mut self, ctx: &egui::Context) {
+        let current_gen = self.thumb_generation.load(Ordering::SeqCst);
+        while let Ok((req_gen, path, res)) = self.thumb_rx.try_recv() {
+            if req_gen != current_gen {
+                continue;
+            }
+            match res {
+                Ok((w, h, rgba)) => {
+                    let color_img =
+                        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                    let tex = ctx.load_texture(
+                        format!("filmstrip_thumb:{}", path.display()),
+                        color_img,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.thumb_textures.insert(path, Some(tex));
+                }
+                Err(_) => {
+                    self.thumb_textures.insert(path, None);
+                }
+            }
+        }
+    }
+
     fn free_loaded_egui_textures(&mut self) {
         if let (Some(loaded), Some(renderer)) = (&mut self.loaded, &self.wgpu_renderer) {
             let mut r = renderer.write();
@@ -641,9 +903,17 @@ impl BrightRoomApp {
         }
 
         let t0 = Instant::now();
+        let crop_for_preview = if self.crop_mode {
+            CropParams {
+                region: None,
+                ..self.doc.crop.clone()
+            }
+        } else {
+            self.doc.crop.clone()
+        };
         let mut uniforms = DevelopUniforms::from_params(
             &self.doc.develop,
-            &self.doc.crop,
+            &crop_for_preview,
             self.doc.tone_mapper,
             self.settings.working_space,
             loaded.proxy_w,
@@ -1437,30 +1707,130 @@ impl BrightRoomApp {
                 });
             });
 
+            let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_detail"),
+                true,
+            )
+            .show_header(ui, |ui| ui.strong("Presence & Detail"));
+            hdr_detail.body(|ui| {
+                self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
+                    &mut d.clarity
+                });
+                self.slider_f32(ui, "Dehaze", "dehaze", -100.0..=100.0, 0.0, |d| {
+                    &mut d.dehaze
+                });
+                self.slider_f32(ui, "Sharpen", "sharpen", 0.0..=100.0, 0.0, |d| {
+                    &mut d.sharpen
+                });
+                self.slider_f32(ui, "Denoise", "denoise", 0.0..=100.0, 0.0, |d| {
+                    &mut d.denoise
+                });
+            });
+
+            let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_curve"),
+                true,
+            )
+            .show_header(ui, |ui| ui.strong("Tone Curve"));
+            hdr_curve.body(|ui| {
+                self.render_tone_curve_editor(ui);
+            });
+
             let hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_crop"),
                 self.ui_state.crop_open,
             )
-            .show_header(ui, |ui| ui.strong("Crop & Straighten"));
+            .show_header(ui, |ui| ui.strong("Crop & Rotate"));
             if hdr_crop.is_open() != self.ui_state.crop_open {
                 self.ui_state.crop_open = hdr_crop.is_open();
                 self.ui_state_dirty = true;
             }
             hdr_crop.body(|ui| {
+                ui.horizontal(|ui| {
+                    let label = if self.crop_mode {
+                        "✓ Done Cropping"
+                    } else {
+                        "✂ Interactive Crop"
+                    };
+                    if ui.selectable_label(self.crop_mode, label).clicked() {
+                        self.crop_mode = !self.crop_mode;
+                        self.crop_drag = None;
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                    if ui.button("Reset").clicked() {
+                        self.doc.crop = CropParams::default();
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Rotate:");
+                    if ui.button("↺ -90°").clicked() {
+                        self.doc.crop.rotation_degrees -= 90.0;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                    if ui.button("↻ +90°").clicked() {
+                        self.doc.crop.rotation_degrees += 90.0;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
                 let mut rot = self.doc.crop.rotation_degrees;
                 let resp = ui.add(
-                    egui::Slider::new(&mut rot, -45.0..=45.0)
-                        .text("Straighten °")
+                    egui::Slider::new(&mut rot, -180.0..=180.0)
+                        .text("Angle °")
                         .step_by(0.1),
                 );
-                if resp.changed() {
+                if resp.double_clicked() {
+                    self.doc.crop.rotation_degrees = 0.0;
+                    self.mark_dirty_and_push_history(None);
+                } else if resp.changed() {
                     self.doc.crop.rotation_degrees = rot;
                     self.mark_dirty_and_push_history(Some("rotation"));
                 }
                 if resp.drag_stopped() {
                     self.end_drag_if_any();
                 }
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Aspect:");
+                    for (name, ratio) in [
+                        ("Free", None),
+                        ("1:1", Some((1, 1))),
+                        ("3:2", Some((3, 2))),
+                        ("4:3", Some((4, 3))),
+                        ("16:9", Some((16, 9))),
+                        ("5:4", Some((5, 4))),
+                    ] {
+                        let active = self.doc.crop.aspect_ratio == ratio;
+                        if ui.selectable_label(active, name).clicked() {
+                            self.doc.crop.aspect_ratio = ratio;
+                            if let Some((rw, rh)) = ratio {
+                                let img_aspect = self
+                                    .loaded
+                                    .as_ref()
+                                    .map(|l| l.proxy_w as f32 / l.proxy_h.max(1) as f32)
+                                    .unwrap_or(1.5);
+                                let target_norm_ratio = (rw as f32 / rh as f32) / img_aspect;
+                                let mut r = self.doc.crop.region.clone().unwrap_or_default();
+                                let cx = r.x + r.width * 0.5;
+                                let cy = r.y + r.height * 0.5;
+                                r.height = (r.width / target_norm_ratio).min(1.0);
+                                r.width = (r.height * target_norm_ratio).min(1.0);
+                                r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                                r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                                self.doc.crop.region = Some(r);
+                                self.mark_dirty_and_push_history(None);
+                            }
+                        }
+                    }
+                });
 
                 let mut region = self.doc.crop.region.clone().unwrap_or_default();
                 let mut crop_changed = false;
@@ -1488,11 +1858,169 @@ impl BrightRoomApp {
                 if crop_stopped {
                     self.end_drag_if_any();
                 }
-                if ui.button("Reset Crop").clicked() {
-                    self.doc.crop = CropParams::default();
-                    self.mark_dirty_and_push_history(None);
-                }
             });
+        });
+    }
+
+    fn render_tone_curve_editor(&mut self, ui: &mut egui::Ui) {
+        let size = Vec2::new(ui.available_width().min(250.0), 155.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            Color32::from_rgb(22, 24, 28),
+            Stroke::new(1.0, Color32::from_rgb(55, 58, 66)),
+            egui::StrokeKind::Inside,
+        );
+
+        // 4x4 grid
+        let grid_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+        for i in 1..4 {
+            let t = i as f32 / 4.0;
+            let gx = rect.left() + rect.width() * t;
+            let gy = rect.top() + rect.height() * t;
+            painter.line_segment([Pos2::new(gx, rect.top()), Pos2::new(gx, rect.bottom())], grid_stroke);
+            painter.line_segment([Pos2::new(rect.left(), gy), Pos2::new(rect.right(), gy)], grid_stroke);
+        }
+
+        // Diagonal identity reference
+        painter.line_segment(
+            [rect.left_bottom(), rect.right_top()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
+        );
+
+        if self.doc.develop.tone_curve.len() < 2 {
+            self.doc.develop.tone_curve = default_tone_curve();
+        }
+        self.doc
+            .develop
+            .tone_curve
+            .sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
+
+        let to_screen = |pt: [f32; 2]| -> Pos2 {
+            Pos2::new(
+                rect.left() + pt[0].clamp(0.0, 1.0) * rect.width(),
+                rect.bottom() - pt[1].clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        let to_norm = |pos: Pos2| -> [f32; 2] {
+            [
+                ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0),
+                ((rect.bottom() - pos.y) / rect.height().max(1.0)).clamp(0.0, 1.0),
+            ]
+        };
+
+        // Curve polyline
+        let mut line_pts = Vec::with_capacity(65);
+        for i in 0..=64 {
+            let x = i as f32 / 64.0;
+            let y = eval_tone_curve(&self.doc.develop.tone_curve, x);
+            line_pts.push(to_screen([x, y]));
+        }
+        painter.add(egui::Shape::line(
+            line_pts,
+            Stroke::new(2.0, Color32::from_rgb(235, 240, 248)),
+        ));
+
+        // Handle pointer interaction
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let hit = self
+                    .doc
+                    .develop
+                    .tone_curve
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        let da = to_screen(**a).distance(pos);
+                        let db = to_screen(**b).distance(pos);
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .filter(|(_, pt)| to_screen(**pt).distance(pos) < 12.0)
+                    .map(|(i, _)| i);
+
+                if let Some(idx) = hit {
+                    self.active_curve_point = Some(idx);
+                } else {
+                    let norm = to_norm(pos);
+                    self.doc.develop.tone_curve.push(norm);
+                    self.doc.develop.tone_curve.sort_by(|a, b| {
+                        a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    self.active_curve_point = self
+                        .doc
+                        .develop
+                        .tone_curve
+                        .iter()
+                        .position(|p| (p[0] - norm[0]).abs() < 1e-4 && (p[1] - norm[1]).abs() < 1e-4);
+                    self.mark_dirty_and_push_history(Some("tone_curve"));
+                }
+            }
+        } else if resp.dragged_by(egui::PointerButton::Primary) {
+            if let (Some(idx), Some(pos)) = (self.active_curve_point, resp.interact_pointer_pos()) {
+                let len = self.doc.develop.tone_curve.len();
+                if idx < len {
+                    let mut norm = to_norm(pos);
+                    if idx == 0 {
+                        norm[0] = 0.0;
+                    } else if idx + 1 == len {
+                        norm[0] = 1.0;
+                    } else {
+                        let min_x = self.doc.develop.tone_curve[idx - 1][0] + 0.02;
+                        let max_x = self.doc.develop.tone_curve[idx + 1][0] - 0.02;
+                        norm[0] = norm[0].clamp(min_x, max_x);
+                    }
+                    self.doc.develop.tone_curve[idx] = norm;
+                    self.mark_dirty_and_push_history(Some("tone_curve"));
+                }
+            }
+        } else if resp.drag_stopped() {
+            self.active_curve_point = None;
+            self.end_drag_if_any();
+        } else if resp.secondary_clicked() || resp.double_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let len = self.doc.develop.tone_curve.len();
+                if len > 2 {
+                    if let Some((idx, _)) = self
+                        .doc
+                        .develop
+                        .tone_curve
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i > 0 && *i + 1 < len)
+                        .find(|(_, pt)| to_screen(**pt).distance(pos) < 12.0)
+                    {
+                        self.doc.develop.tone_curve.remove(idx);
+                        self.mark_dirty_and_push_history(None);
+                    }
+                }
+            }
+        }
+
+        // Draw control points
+        for (i, pt) in self.doc.develop.tone_curve.iter().enumerate() {
+            let p = to_screen(*pt);
+            let active = self.active_curve_point == Some(i);
+            painter.circle(
+                p,
+                if active { 5.5 } else { 4.2 },
+                if active {
+                    Color32::from_rgb(96, 165, 250)
+                } else {
+                    Color32::WHITE
+                },
+                Stroke::new(1.5, Color32::from_rgb(20, 24, 32)),
+            );
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Click/drag to add, right-click to remove").weak().size(10.5));
+            if ui.small_button("Reset").clicked() {
+                self.doc.develop.tone_curve = default_tone_curve();
+                self.mark_dirty_and_push_history(None);
+            }
         });
     }
 
@@ -1581,7 +2109,7 @@ impl BrightRoomApp {
             }
         }
 
-        if response.dragged_by(egui::PointerButton::Primary) {
+        if !self.crop_mode && response.dragged_by(egui::PointerButton::Primary) {
             // In split mode, check if user is dragging near the divider line
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
             let pointer_near_split = self.ui_state.view_mode == ViewMode::SplitCompare
@@ -1663,6 +2191,206 @@ impl BrightRoomApp {
                 );
             }
         }
+
+        if self.crop_mode {
+            self.render_crop_overlay(&painter, img_rect, &response);
+        }
+    }
+
+    fn render_crop_overlay(
+        &mut self,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        response: &egui::Response,
+    ) {
+        let mut r = self.doc.crop.region.clone().unwrap_or_default();
+        let crop_rect = Rect::from_min_size(
+            Pos2::new(
+                img_rect.left() + r.x * img_rect.width(),
+                img_rect.top() + r.y * img_rect.height(),
+            ),
+            Vec2::new(r.width * img_rect.width(), r.height * img_rect.height()),
+        );
+
+        // Handle drag start / move / stop
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(pos) = response.interact_pointer_pos() {
+                let tol = 14.0;
+                let near_l = (pos.x - crop_rect.left()).abs() < tol;
+                let near_r = (pos.x - crop_rect.right()).abs() < tol;
+                let near_t = (pos.y - crop_rect.top()).abs() < tol;
+                let near_b = (pos.y - crop_rect.bottom()).abs() < tol;
+                self.crop_drag = if near_l && near_t {
+                    Some(CropDragKind::TopLeft)
+                } else if near_r && near_t {
+                    Some(CropDragKind::TopRight)
+                } else if near_l && near_b {
+                    Some(CropDragKind::BottomLeft)
+                } else if near_r && near_b {
+                    Some(CropDragKind::BottomRight)
+                } else if near_t && pos.x >= crop_rect.left() && pos.x <= crop_rect.right() {
+                    Some(CropDragKind::Top)
+                } else if near_b && pos.x >= crop_rect.left() && pos.x <= crop_rect.right() {
+                    Some(CropDragKind::Bottom)
+                } else if near_l && pos.y >= crop_rect.top() && pos.y <= crop_rect.bottom() {
+                    Some(CropDragKind::Left)
+                } else if near_r && pos.y >= crop_rect.top() && pos.y <= crop_rect.bottom() {
+                    Some(CropDragKind::Right)
+                } else if crop_rect.contains(pos) {
+                    Some(CropDragKind::Move)
+                } else {
+                    None
+                };
+            }
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            if let Some(kind) = self.crop_drag {
+                let d = response.drag_delta();
+                let dx = d.x / img_rect.width().max(1.0);
+                let dy = d.y / img_rect.height().max(1.0);
+                let min_sz = 0.05_f32;
+
+                match kind {
+                    CropDragKind::Move => {
+                        r.x = (r.x + dx).clamp(0.0, 1.0 - r.width);
+                        r.y = (r.y + dy).clamp(0.0, 1.0 - r.height);
+                    }
+                    CropDragKind::Left => {
+                        let new_x = (r.x + dx).clamp(0.0, r.x + r.width - min_sz);
+                        r.width += r.x - new_x;
+                        r.x = new_x;
+                    }
+                    CropDragKind::Right => {
+                        r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                    }
+                    CropDragKind::Top => {
+                        let new_y = (r.y + dy).clamp(0.0, r.y + r.height - min_sz);
+                        r.height += r.y - new_y;
+                        r.y = new_y;
+                    }
+                    CropDragKind::Bottom => {
+                        r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                    }
+                    CropDragKind::TopLeft => {
+                        let new_x = (r.x + dx).clamp(0.0, r.x + r.width - min_sz);
+                        let new_y = (r.y + dy).clamp(0.0, r.y + r.height - min_sz);
+                        r.width += r.x - new_x;
+                        r.height += r.y - new_y;
+                        r.x = new_x;
+                        r.y = new_y;
+                    }
+                    CropDragKind::TopRight => {
+                        let new_y = (r.y + dy).clamp(0.0, r.y + r.height - min_sz);
+                        r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                        r.height += r.y - new_y;
+                        r.y = new_y;
+                    }
+                    CropDragKind::BottomLeft => {
+                        let new_x = (r.x + dx).clamp(0.0, r.x + r.width - min_sz);
+                        r.width += r.x - new_x;
+                        r.x = new_x;
+                        r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                    }
+                    CropDragKind::BottomRight => {
+                        r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                        r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                    }
+                }
+
+                if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                    if kind != CropDragKind::Move {
+                        let img_aspect = img_rect.width() / img_rect.height().max(1.0);
+                        let target_norm = (rw as f32 / rh as f32) / img_aspect;
+                        r.height = (r.width / target_norm).clamp(min_sz, 1.0 - r.y);
+                        r.width = (r.height * target_norm).clamp(min_sz, 1.0 - r.x);
+                    }
+                }
+
+                self.doc.crop.region = Some(r.clone());
+                self.mark_dirty_and_push_history(Some("crop"));
+            }
+        } else if response.drag_stopped() {
+            if self.crop_drag.take().is_some() {
+                self.end_drag_if_any();
+            }
+        }
+
+        // Recompute rect after drag
+        let crop_rect = Rect::from_min_size(
+            Pos2::new(
+                img_rect.left() + r.x * img_rect.width(),
+                img_rect.top() + r.y * img_rect.height(),
+            ),
+            Vec2::new(r.width * img_rect.width(), r.height * img_rect.height()),
+        );
+
+        // Darken outside crop region
+        let dim = Color32::from_rgba_unmultiplied(0, 0, 0, 145);
+        painter.rect_filled(
+            Rect::from_min_max(img_rect.min, Pos2::new(img_rect.right(), crop_rect.top())),
+            0.0,
+            dim,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(Pos2::new(img_rect.left(), crop_rect.bottom()), img_rect.max),
+            0.0,
+            dim,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(img_rect.left(), crop_rect.top()),
+                Pos2::new(crop_rect.left(), crop_rect.bottom()),
+            ),
+            0.0,
+            dim,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(crop_rect.right(), crop_rect.top()),
+                Pos2::new(img_rect.right(), crop_rect.bottom()),
+            ),
+            0.0,
+            dim,
+        );
+
+        // Rule of thirds grid
+        let third_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 95));
+        for i in 1..3 {
+            let t = i as f32 / 3.0;
+            let gx = crop_rect.left() + crop_rect.width() * t;
+            let gy = crop_rect.top() + crop_rect.height() * t;
+            painter.line_segment(
+                [Pos2::new(gx, crop_rect.top()), Pos2::new(gx, crop_rect.bottom())],
+                third_stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(crop_rect.left(), gy), Pos2::new(crop_rect.right(), gy)],
+                third_stroke,
+            );
+        }
+
+        // Crop border & handles
+        painter.rect_stroke(
+            crop_rect,
+            0.0,
+            Stroke::new(2.0, Color32::WHITE),
+            egui::StrokeKind::Inside,
+        );
+        for pt in [
+            crop_rect.left_top(),
+            crop_rect.right_top(),
+            crop_rect.left_bottom(),
+            crop_rect.right_bottom(),
+            Pos2::new(crop_rect.center().x, crop_rect.top()),
+            Pos2::new(crop_rect.center().x, crop_rect.bottom()),
+            Pos2::new(crop_rect.left(), crop_rect.center().y),
+            Pos2::new(crop_rect.right(), crop_rect.center().y),
+        ] {
+            painter.rect_filled(
+                Rect::from_center_size(pt, Vec2::splat(8.0)),
+                1.0,
+                Color32::WHITE,
+            );
+        }
     }
 
     fn render_filmstrip(&mut self, ui: &mut egui::Ui) {
@@ -1678,37 +2406,97 @@ impl BrightRoomApp {
             return;
         }
 
+        let card_h = (ui.available_height() - 8.0).clamp(58.0, 140.0);
+        let card_w = (card_h * 1.45).clamp(96.0, 180.0);
+        let thumb_gen = self.thumb_generation.load(Ordering::SeqCst);
         let mut clicked_idx: Option<usize> = None;
+
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
                 for idx in vis {
                     let item = &self.filmstrip[idx];
                     let selected = self.selected_idx == Some(idx);
 
-                    let badge = match item.pick_flag {
-                        PickFlag::Picked => "✓",
-                        PickFlag::Rejected => "✕",
-                        PickFlag::Unmarked => "○",
-                    };
-                    let stars = if item.rating > 0 {
-                        format!(" {}★", item.rating)
-                    } else {
-                        String::new()
-                    };
-                    let edit_dot = if item.has_edits { " ●" } else { "" };
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                    if ui.is_rect_visible(rect) {
+                        if !self.thumb_textures.contains_key(&item.path) {
+                            self.thumb_textures.insert(item.path.clone(), None);
+                            let _ = self.thumb_tx.send((thumb_gen, item.path.clone()));
+                        }
 
-                    let text = format!("{badge} {}{stars}{edit_dot}", item.filename);
-                    let fill = if selected {
-                        Color32::from_rgb(60, 95, 140)
-                    } else {
-                        Color32::from_rgb(38, 38, 38)
-                    };
-                    let resp = ui.add(
-                        egui::Button::new(RichText::new(text).size(12.0))
-                            .fill(fill)
-                            .min_size(Vec2::new(130.0, 56.0)),
-                    );
-                    if resp.clicked() {
+                        let fill = if selected {
+                            Color32::from_rgb(45, 74, 112)
+                        } else if resp.hovered() {
+                            Color32::from_rgb(48, 50, 56)
+                        } else {
+                            Color32::from_rgb(34, 36, 40)
+                        };
+                        let border = if selected {
+                            Stroke::new(2.0, Color32::from_rgb(96, 165, 250))
+                        } else {
+                            Stroke::new(1.0, Color32::from_rgb(55, 58, 66))
+                        };
+                        ui.painter()
+                            .rect(rect, CornerRadius::same(6), fill, border, egui::StrokeKind::Inside);
+
+                        let label_h = 18.0;
+                        let thumb_area = Rect::from_min_max(
+                            rect.min + Vec2::new(4.0, 4.0),
+                            Pos2::new(rect.max.x - 4.0, rect.max.y - label_h - 2.0),
+                        );
+
+                        if let Some(Some(tex)) = self.thumb_textures.get(&item.path) {
+                            let tex_size = tex.size_vec2();
+                            let scale = (thumb_area.width() / tex_size.x.max(1.0))
+                                .min(thumb_area.height() / tex_size.y.max(1.0));
+                            let draw_size = tex_size * scale;
+                            let draw_rect = Rect::from_center_size(thumb_area.center(), draw_size);
+                            ui.painter().image(
+                                tex.id(),
+                                draw_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_filled(
+                                thumb_area,
+                                CornerRadius::same(4),
+                                Color32::from_rgb(24, 26, 30),
+                            );
+                        }
+
+                        let badge = match item.pick_flag {
+                            PickFlag::Picked => "✓",
+                            PickFlag::Rejected => "✕",
+                            PickFlag::Unmarked => "○",
+                        };
+                        let stars = if item.rating > 0 {
+                            format!(" {}★", item.rating)
+                        } else {
+                            String::new()
+                        };
+                        let edit_dot = if item.has_edits { " ●" } else { "" };
+                        let text = format!("{badge} {}{stars}{edit_dot}", item.filename);
+
+                        let label_rect = Rect::from_min_max(
+                            Pos2::new(rect.min.x + 5.0, rect.max.y - label_h),
+                            Pos2::new(rect.max.x - 5.0, rect.max.y - 2.0),
+                        );
+                        ui.painter().with_clip_rect(label_rect).text(
+                            Pos2::new(label_rect.min.x, label_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            text,
+                            egui::FontId::proportional(11.0),
+                            if selected {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(205, 210, 218)
+                            },
+                        );
+                    }
+
+                    if resp.on_hover_text(&item.filename).clicked() {
                         clicked_idx = Some(idx);
                     }
                 }
@@ -1868,9 +2656,29 @@ impl eframe::App for BrightRoomApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_ipc_commands(&ctx);
+        self.poll_folder_updates();
         self.poll_decode_responses();
+        self.poll_thumb_responses(&ctx);
+
+        if (!self.show_splash || self.splash_painted_once) && self.pending_startup.is_some() {
+            if self.proxy_pipeline.is_none() {
+                if let Some(ctx) = &self.gpu_ctx {
+                    self.proxy_pipeline = Some(ProxyPipeline::new(ctx));
+                    self.hist_compute = Some(HistogramCompute::new(ctx));
+                }
+            }
+            if let Some(init) = self.pending_startup.take() {
+                self.run_startup_open(init);
+            }
+        }
 
         if self.show_splash {
+            if !self.splash_painted_once {
+                self.splash_started_at = Instant::now();
+                self.splash_painted_once = true;
+                self.render_splash_overlay(ui);
+                return;
+            }
             if self.splash_started_at.elapsed() < SPLASH_MIN_DURATION || self.is_loading {
                 self.render_splash_overlay(ui);
                 if self.show_splash {

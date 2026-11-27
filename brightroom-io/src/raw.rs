@@ -321,6 +321,42 @@ fn extract_preview_jpeg_bytes(
     Some(buf.into_inner())
 }
 
+/// Fast-path thumbnail decoder for filmstrips: extracts an embedded thumbnail/preview for RAW
+/// files (falling back to full image if needed) or decodes raster files, downscaling to
+/// `max_edge` on the longest side and returning `(width, height, rgba8_bytes)`.
+pub fn decode_thumbnail_rgba(
+    path: &Path,
+    max_edge: u32,
+) -> Result<(u32, u32, Vec<u8>), DecodeError> {
+    let max_edge = max_edge.max(1);
+    let img: DynamicImage = if !is_raw_extension(path) {
+        ImageReader::open(path)?
+            .with_guessed_format()?
+            .decode()
+            .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?
+    } else {
+        let raw_source = RawSource::new(path)
+            .map_err(|e| DecodeError::DecodeFailed(format!("RawSource open error: {e}")))?;
+        let decoder = rawler::get_decoder(&raw_source)
+            .map_err(|e| DecodeError::Unsupported(format!("No RAW decoder: {e}")))?;
+        let params = RawDecodeParams::default();
+        decoder
+            .thumbnail_image(&raw_source, &params)
+            .ok()
+            .flatten()
+            .or_else(|| decoder.preview_image(&raw_source, &params).ok().flatten())
+            .or_else(|| decoder.full_image(&raw_source, &params).ok().flatten())
+            .ok_or_else(|| {
+                DecodeError::DecodeFailed("No embedded thumbnail or preview found".into())
+            })?
+    };
+
+    let thumb = img.thumbnail(max_edge, max_edge);
+    let rgba = thumb.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Ok((w, h, rgba.into_raw()))
+}
+
 fn apply_orientation_f32(data: &mut Vec<f32>, w: u32, h: u32, orient: u16) -> (u32, u32) {
     let w = w as usize;
     let h = h as usize;

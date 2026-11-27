@@ -8,7 +8,8 @@ pub use error::{DecodeError, ExportError, SidecarError};
 pub use export::{ExportFormat, export_image, export_image_u16};
 pub use raw::{
     ImageMetadata, RAW_EXTENSIONS, RASTER_EXTENSIONS, RawDecoder, RawImage, RawlerDecoder,
-    StubDecoder, compute_source_id, is_raw_extension, is_supported_image, read_exif_metadata,
+    StubDecoder, compute_source_id, decode_thumbnail_rgba, is_raw_extension, is_supported_image,
+    read_exif_metadata,
 };
 pub use settings::{
     AppPaths, load_recent_folders, load_settings, load_ui_state, save_recent_folders,

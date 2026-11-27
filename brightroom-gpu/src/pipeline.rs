@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 
 use brightroom_core::{
     ACESCG_TO_XYZ, CropParams, DevelopParams, LINEAR_REC2020_TO_XYZ, Mat3, TileLayout,
-    ToneMapperChoice, WorkingColorSpace, XYZ_TO_LINEAR_SRGB, compute_apron_px,
+    ToneMapperChoice, WorkingColorSpace, XYZ_TO_LINEAR_SRGB, bake_tone_curve_lut, compute_apron_px,
     compute_wb_working_matrix, mat3_multiply,
 };
 use bytemuck::{Pod, Zeroable};
@@ -38,9 +38,14 @@ pub struct DevelopUniforms {
     pub tile_offset_y: u32,
     pub full_width: u32,
     pub full_height: u32,
+    pub clarity: f32,
+    pub dehaze: f32,
+    pub sharpen: f32,
+    pub denoise: f32,
+    pub has_tone_curve: u32,
     pub _pad0: u32,
     pub _pad1: u32,
-    pub _pad2: u32,
+    pub tone_curve_lut: [[f32; 4]; 64],
 }
 
 /// Packs a row-major `Mat3` into a WGSL column-major `mat4x4<f32>` (columns in outer array).
@@ -81,6 +86,19 @@ impl DevelopUniforms {
             None => [0.0, 0.0, 1.0, 1.0],
         };
 
+        let lut = bake_tone_curve_lut(&develop.tone_curve);
+        let mut tone_curve_lut = [[0.0_f32; 4]; 64];
+        for (i, chunk) in lut.chunks_exact(4).enumerate() {
+            tone_curve_lut[i] = [chunk[0], chunk[1], chunk[2], chunk[3]];
+        }
+        let has_tone_curve = u32::from(
+            develop.tone_curve.len() > 2
+                || develop
+                    .tone_curve
+                    .iter()
+                    .any(|p| (p[0] - p[1]).abs() > 1e-3),
+        );
+
         Self {
             wb_working_mat: mat3_row_major_to_wgsl_mat4(&wb_working),
             working_to_srgb_mat: mat3_row_major_to_wgsl_mat4(&working_to_srgb),
@@ -106,9 +124,14 @@ impl DevelopUniforms {
             tile_offset_y: 0,
             full_width: out_width,
             full_height: out_height,
+            clarity: (develop.clarity / 100.0).clamp(-1.0, 1.0),
+            dehaze: (develop.dehaze / 100.0).clamp(-1.0, 1.0),
+            sharpen: (develop.sharpen / 100.0).clamp(0.0, 1.0),
+            denoise: (develop.denoise / 100.0).clamp(0.0, 1.0),
+            has_tone_curve,
             _pad0: 0,
             _pad1: 0,
-            _pad2: 0,
+            tone_curve_lut,
         }
     }
 }
