@@ -16,6 +16,7 @@ pub use settings::{
     save_settings, save_ui_state,
 };
 pub use sidecar::{
-    XmpSidecar, edit_document_path_for, find_xmp_for_image, load_edit_document, parse_xmp_str,
-    read_xmp_sidecar, save_edit_document, write_xmp_sidecar, xmp_sidecar_path_for,
+    XmpSidecar, edit_document_path_for, find_xmp_for_image, load_edit_document,
+    load_smart_cull_culling_map, parse_xmp_str, read_xmp_sidecar, save_edit_document,
+    write_xmp_sidecar, xmp_sidecar_path_for,
 };

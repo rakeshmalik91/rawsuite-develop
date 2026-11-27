@@ -1,9 +1,12 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use brightroom_core::{ColorLabel, EditDocument, PickFlag};
+use directories::ProjectDirs;
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use serde::Deserialize;
 
 use crate::error::SidecarError;
 
@@ -189,6 +192,50 @@ pub fn load_edit_document(image_path: &Path) -> Result<Option<EditDocument>, Sid
     let text = fs::read_to_string(path)?;
     let doc: EditDocument = serde_json::from_str(&text)?;
     Ok(Some(doc))
+}
+
+#[derive(Debug, Deserialize)]
+struct SmartCullSavedItem {
+    #[serde(default)]
+    flag: String,
+    #[serde(default)]
+    rating: u8,
+}
+
+#[derive(Debug, Deserialize)]
+struct SmartCullFolderSession {
+    #[serde(default)]
+    items: HashMap<String, SmartCullSavedItem>,
+}
+
+/// Reads SmartCull's per-folder session file (if present) for read-only Pick/Rating filtering.
+pub fn load_smart_cull_culling_map(folder: &Path) -> HashMap<String, (PickFlag, u8)> {
+    let sessions_dir = if let Some(proj) = ProjectDirs::from("io", "smartcull", "SmartCull") {
+        proj.data_local_dir().join("sessions")
+    } else {
+        std::env::temp_dir().join("smart-cull").join("sessions")
+    };
+    let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    let hash = blake3::hash(canonical.to_string_lossy().as_bytes()).to_hex();
+    let session_file = sessions_dir.join(format!("{hash}.json"));
+    let Ok(text) = fs::read_to_string(&session_file) else {
+        return HashMap::new();
+    };
+    let Ok(session) = serde_json::from_str::<SmartCullFolderSession>(&text) else {
+        return HashMap::new();
+    };
+    session
+        .items
+        .into_iter()
+        .map(|(name, item)| {
+            let flag = match item.flag.as_str() {
+                "Picked" => PickFlag::Picked,
+                "Rejected" => PickFlag::Rejected,
+                _ => PickFlag::Unmarked,
+            };
+            (name, (flag, item.rating))
+        })
+        .collect()
 }
 
 #[cfg(test)]

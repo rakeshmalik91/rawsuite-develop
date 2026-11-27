@@ -324,6 +324,7 @@ pub enum UiFilmstripFilter {
     All,
     Picked,
     Rated1Plus,
+    Edited,
 }
 
 fn default_true() -> bool {
@@ -410,6 +411,12 @@ pub struct UiState {
     pub open_files: Vec<PathBuf>,
     pub active_file: Option<PathBuf>,
     pub was_synthetic_demo: bool,
+    #[serde(default)]
+    pub open_folders: Vec<PathBuf>,
+    #[serde(default)]
+    pub active_tab_index: usize,
+    #[serde(default)]
+    pub tab_active_files: std::collections::HashMap<PathBuf, PathBuf>,
 }
 
 impl Default for UiState {
@@ -441,6 +448,9 @@ impl Default for UiState {
             open_files: Vec::new(),
             active_file: None,
             was_synthetic_demo: false,
+            open_folders: Vec::new(),
+            active_tab_index: 0,
+            tab_active_files: std::collections::HashMap::new(),
         }
     }
 }

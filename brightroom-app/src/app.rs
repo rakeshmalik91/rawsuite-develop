@@ -18,8 +18,9 @@ use brightroom_gpu::{
 use brightroom_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, compute_source_id,
     decode_thumbnail_rgba, export_image, find_xmp_for_image, is_supported_image,
-    load_edit_document, load_settings, read_xmp_sidecar, save_edit_document, save_settings,
-    save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for, XmpSidecar,
+    load_edit_document, load_settings, load_smart_cull_culling_map, read_xmp_sidecar,
+    save_edit_document, save_settings, save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for,
+    XmpSidecar,
 };
 use chrono::Utc;
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -132,7 +133,43 @@ enum FolderMsg {
     },
 }
 
-fn build_filmstrip_items(paths: Vec<PathBuf>) -> Vec<FilmstripItem> {
+struct FolderTab {
+    id: u64,
+    title: String,
+    folder: Option<PathBuf>,
+    filmstrip: Vec<FilmstripItem>,
+    selected_idx: Option<usize>,
+    is_scanning: bool,
+    scanning_folder_name: Option<String>,
+    scan_gen: u64,
+}
+
+impl FolderTab {
+    fn new(id: u64, folder: Option<PathBuf>) -> Self {
+        let title = folder
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Workspace")
+            .to_string();
+        Self {
+            id,
+            title,
+            folder,
+            filmstrip: Vec::new(),
+            selected_idx: None,
+            is_scanning: false,
+            scanning_folder_name: None,
+            scan_gen: 0,
+        }
+    }
+}
+
+fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<FilmstripItem> {
+    let sc_map = folder
+        .map(load_smart_cull_culling_map)
+        .unwrap_or_default();
     let mut items = Vec::with_capacity(paths.len());
     for path in paths {
         let filename = path
@@ -146,6 +183,13 @@ fn build_filmstrip_items(paths: Vec<PathBuf>) -> Vec<FilmstripItem> {
             if let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
                 rating = xmp.rating.unwrap_or(0);
                 pick_flag = xmp.pick_flag.unwrap_or(PickFlag::Unmarked);
+            }
+        }
+        // Reuse SmartCull culling data (read-only) for filtering
+        if let Some((sc_flag, sc_rating)) = sc_map.get(&filename) {
+            rating = rating.max(*sc_rating);
+            if *sc_flag != PickFlag::Unmarked {
+                pick_flag = *sc_flag;
             }
         }
         let has_edits = brightroom_io::edit_document_path_for(&path).exists();
@@ -178,7 +222,10 @@ pub struct BrightRoomApp {
     ui_state_dirty: bool,
     last_ui_save: Instant,
 
-    // Folder & filmstrip
+    // Folder & filmstrip (active tab + multi-tab list)
+    tabs: Vec<FolderTab>,
+    active_tab_idx: usize,
+    next_tab_id: u64,
     current_folder: Option<PathBuf>,
     filmstrip: Vec<FilmstripItem>,
     selected_idx: Option<usize>,
@@ -368,6 +415,9 @@ impl BrightRoomApp {
             ui_state,
             ui_state_dirty: false,
             last_ui_save: Instant::now(),
+            tabs: vec![FolderTab::new(1, None)],
+            active_tab_idx: 0,
+            next_tab_id: 2,
             current_folder: None,
             filmstrip: Vec::new(),
             selected_idx: None,
@@ -419,20 +469,28 @@ impl BrightRoomApp {
     }
 
     fn run_startup_open(&mut self, initial_path: Option<PathBuf>) {
+        self.restore_session();
         if let Some(p) = initial_path {
             if p.is_dir() {
-                self.open_folder(&p, None);
+                self.open_folder_tab(&p, None, true);
             } else if p.is_file() {
                 if let Some(parent) = p.parent() {
-                    self.open_folder(parent, Some(&p));
+                    self.open_folder_tab(parent, Some(&p), true);
                 }
             }
-        } else {
-            self.restore_session();
         }
     }
 
     fn restore_session(&mut self) {
+        let saved_folders: Vec<PathBuf> = self
+            .ui_state
+            .open_folders
+            .iter()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .collect();
+        let saved_tab_idx = self.ui_state.active_tab_index;
+        let saved_tab_files = self.ui_state.tab_active_files.clone();
         let saved_folder = self.ui_state.open_folder.clone();
         let saved_active = self.ui_state.active_file.clone();
         let saved_files = self.ui_state.open_files.clone();
@@ -440,7 +498,25 @@ impl BrightRoomApp {
         let saved_fit = self.ui_state.fit_to_screen;
         let saved_zoom = self.ui_state.zoom;
 
-        if let Some(folder) = saved_folder.filter(|p| p.is_dir()) {
+        if !saved_folders.is_empty() {
+            for (i, folder) in saved_folders.iter().enumerate() {
+                let canon = folder.canonicalize().unwrap_or_else(|_| folder.clone());
+                let pref = saved_tab_files
+                    .get(&canon)
+                    .or_else(|| saved_tab_files.get(folder))
+                    .cloned()
+                    .or_else(|| {
+                        if Some(folder) == saved_folder.as_ref() {
+                            saved_active.clone()
+                        } else {
+                            None
+                        }
+                    });
+                self.open_folder_tab(folder, pref.as_deref(), i == 0);
+            }
+            let target = saved_tab_idx.min(self.tabs.len().saturating_sub(1));
+            self.activate_tab(target);
+        } else if let Some(folder) = saved_folder.filter(|p| p.is_dir()) {
             self.open_folder(&folder, saved_active.as_deref());
         } else if !saved_files.is_empty() {
             let existing: Vec<PathBuf> = saved_files
@@ -456,6 +532,125 @@ impl BrightRoomApp {
 
         self.ui_state.fit_to_screen = saved_fit;
         self.ui_state.zoom = saved_zoom;
+    }
+
+    fn save_active_tab_snapshot(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+            tab.folder = self.current_folder.clone();
+            tab.title = self
+                .current_folder
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Workspace")
+                .to_string();
+            tab.filmstrip = std::mem::take(&mut self.filmstrip);
+            tab.selected_idx = self.selected_idx;
+            tab.is_scanning = self.is_folder_scanning;
+            tab.scanning_folder_name = self.scanning_folder_name.take();
+            tab.scan_gen = self.folder_scan_gen;
+        }
+    }
+
+    fn load_tab_into_active(&mut self, idx: usize) {
+        self.active_tab_idx = idx;
+        if let Some(tab) = self.tabs.get_mut(idx) {
+            self.current_folder = tab.folder.clone();
+            self.filmstrip = std::mem::take(&mut tab.filmstrip);
+            self.selected_idx = tab.selected_idx;
+            self.is_folder_scanning = tab.is_scanning;
+            self.scanning_folder_name = tab.scanning_folder_name.take();
+            self.folder_scan_gen = tab.scan_gen;
+        }
+        self.ui_state.open_folder = self.current_folder.clone();
+        self.ui_state.active_tab_index = self.active_tab_idx;
+        self.ui_state.open_files = self.filmstrip.iter().map(|it| it.path.clone()).collect();
+        self.ui_state_dirty = true;
+        if let Some(sel_idx) = self.selected_idx {
+            self.select_index(sel_idx);
+        } else {
+            self.ui_state.active_file = None;
+            self.loaded = None;
+        }
+    }
+
+    fn activate_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.len() || idx == self.active_tab_idx {
+            return;
+        }
+        self.save_active_tab_snapshot();
+        self.load_tab_into_active(idx);
+    }
+
+    fn close_tab(&mut self, idx: usize) {
+        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+            return;
+        }
+        self.save_active_tab_snapshot();
+        self.tabs.remove(idx);
+        let next_idx = if idx < self.active_tab_idx {
+            self.active_tab_idx - 1
+        } else {
+            self.active_tab_idx.min(self.tabs.len() - 1)
+        };
+        self.load_tab_into_active(next_idx);
+    }
+
+    fn open_folder_tab(&mut self, folder: &Path, preferred_file: Option<&Path>, activate: bool) {
+        let canon = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+        // Check active tab first, then inactive tabs
+        let active_matches = self
+            .current_folder
+            .as_ref()
+            .is_some_and(|p| p == folder || p.canonicalize().ok() == Some(canon.clone()));
+        if active_matches {
+            if activate {
+                self.open_folder(folder, preferred_file);
+            }
+            return;
+        }
+        if let Some(existing_idx) = self.tabs.iter().enumerate().find_map(|(i, t)| {
+            if i == self.active_tab_idx {
+                return None;
+            }
+            let matches = t
+                .folder
+                .as_ref()
+                .is_some_and(|p| p == folder || p.canonicalize().ok() == Some(canon.clone()));
+            matches.then_some(i)
+        }) {
+            if activate {
+                self.activate_tab(existing_idx);
+                if let Some(pref) = preferred_file {
+                    self.open_folder(folder, Some(pref));
+                }
+            }
+            return;
+        }
+
+        // Reuse empty initial tab if present
+        if self.tabs.len() == 1
+            && self.current_folder.is_none()
+            && self.filmstrip.is_empty()
+            && !self.is_folder_scanning
+        {
+            self.open_folder(folder, preferred_file);
+            return;
+        }
+
+        let new_id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let new_tab = FolderTab::new(new_id, Some(folder.to_path_buf()));
+        self.save_active_tab_snapshot();
+        self.tabs.push(new_tab);
+        let new_idx = self.tabs.len() - 1;
+        self.load_tab_into_active(new_idx);
+        self.open_folder(folder, preferred_file);
+        if !activate && self.tabs.len() > 1 {
+            // Switch back to previous active tab if requested inactive
+            self.activate_tab(0);
+        }
     }
 
     fn show_toast(&mut self, message: impl Into<String>, is_error: bool) {
@@ -494,6 +689,10 @@ impl BrightRoomApp {
             .file_name()
             .and_then(|n| n.to_str())
             .map(ToString::to_string);
+        if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+            tab.scan_gen = self.folder_scan_gen;
+            tab.is_scanning = true;
+        }
         let gen_id = self.folder_scan_gen;
         let folder_buf = folder.to_path_buf();
         let pref = preferred_file.map(Path::to_path_buf);
@@ -520,7 +719,7 @@ impl BrightRoomApp {
                     }
                 }
                 paths.sort();
-                let items = build_filmstrip_items(paths);
+                let items = build_filmstrip_items(Some(&folder_buf), paths);
                 let _ = tx.send(FolderMsg::Opened {
                     gen_id,
                     folder: folder_buf,
@@ -559,20 +758,44 @@ impl BrightRoomApp {
                     preferred_file,
                     items,
                 } => {
-                    if gen_id != self.folder_scan_gen {
-                        continue;
+                    if gen_id == self.folder_scan_gen {
+                        self.is_folder_scanning = false;
+                        self.scanning_folder_name = None;
+                        self.current_folder = Some(folder.clone());
+                        if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+                            tab.folder = Some(folder.clone());
+                            tab.title = folder
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Workspace")
+                                .to_string();
+                        }
+                        self.ui_state.open_folder = Some(folder);
+                        self.ui_state.was_synthetic_demo = false;
+                        self.apply_filmstrip_items(items, preferred_file.as_deref());
+                        if self.filmstrip.is_empty() {
+                            self.show_toast("No supported RAW or raster images found in folder.", false);
+                        }
+                        self.ui_state_dirty = true;
+                        self.last_folder_watch = Instant::now();
+                    } else if let Some(tab) = self.tabs.iter_mut().find(|t| t.scan_gen == gen_id) {
+                        tab.is_scanning = false;
+                        tab.scanning_folder_name = None;
+                        tab.folder = Some(folder.clone());
+                        tab.title = folder
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Workspace")
+                            .to_string();
+                        let sel = preferred_file
+                            .as_deref()
+                            .and_then(|pref| items.iter().position(|it| it.path == pref))
+                            .or_else(|| (!items.is_empty()).then_some(0));
+                        tab.filmstrip = items;
+                        tab.selected_idx = sel;
                     }
-                    self.is_folder_scanning = false;
-                    self.scanning_folder_name = None;
-                    self.current_folder = Some(folder.clone());
-                    self.ui_state.open_folder = Some(folder);
-                    self.ui_state.was_synthetic_demo = false;
-                    self.apply_filmstrip_items(items, preferred_file.as_deref());
-                    if self.filmstrip.is_empty() {
-                        self.show_toast("No supported RAW or raster images found in folder.", false);
-                    }
-                    self.ui_state_dirty = true;
-                    self.last_folder_watch = Instant::now();
                 }
                 FolderMsg::Failed {
                     gen_id,
@@ -671,7 +894,7 @@ impl BrightRoomApp {
                             }
                         }
                         paths.sort();
-                        let items = build_filmstrip_items(paths);
+                        let items = build_filmstrip_items(Some(&folder), paths);
                         let _ = tx.send(FolderMsg::Refreshed { folder, items });
                         ctx.request_repaint();
                     })
@@ -689,7 +912,7 @@ impl BrightRoomApp {
     }
 
     fn populate_filmstrip(&mut self, paths: Vec<PathBuf>, preferred_file: Option<&Path>) {
-        let items = build_filmstrip_items(paths);
+        let items = build_filmstrip_items(None, paths);
         self.apply_filmstrip_items(items, preferred_file);
     }
 
@@ -700,6 +923,10 @@ impl BrightRoomApp {
         self.selected_idx = Some(idx);
         self.scroll_filmstrip_to_selected = true;
         self.ui_state.active_file = Some(item.path.clone());
+        if let Some(folder) = &self.current_folder {
+            let canon = folder.canonicalize().unwrap_or_else(|_| folder.clone());
+            self.ui_state.tab_active_files.insert(canon, item.path.clone());
+        }
         self.ui_state.was_synthetic_demo = false;
         self.ui_state_dirty = true;
         self.load_image_document(&item.path);
@@ -1149,6 +1376,7 @@ impl BrightRoomApp {
                 FilmstripFilter::All => Some(i),
                 FilmstripFilter::Picked => (item.pick_flag == PickFlag::Picked).then_some(i),
                 FilmstripFilter::Rated1Plus => (item.rating >= 1).then_some(i),
+                FilmstripFilter::Edited => item.has_edits.then_some(i),
             })
             .collect()
     }
@@ -1172,8 +1400,6 @@ impl BrightRoomApp {
         }
         let mut undo_req = false;
         let mut redo_req = false;
-        let mut rating_key: Option<u8> = None;
-        let mut pick_key: Option<PickFlag> = None;
         let mut step_delta: Option<isize> = None;
 
         ctx.input(|i| {
@@ -1205,26 +1431,6 @@ impl BrightRoomApp {
                 self.pan = Vec2::ZERO;
                 self.ui_state_dirty = true;
             }
-            if i.key_pressed(egui::Key::P) {
-                pick_key = Some(PickFlag::Picked);
-            } else if i.key_pressed(egui::Key::X) {
-                pick_key = Some(PickFlag::Rejected);
-            } else if i.key_pressed(egui::Key::U) {
-                pick_key = Some(PickFlag::Unmarked);
-            }
-            if i.key_pressed(egui::Key::Num0) {
-                rating_key = Some(0);
-            } else if i.key_pressed(egui::Key::Num1) {
-                rating_key = Some(1);
-            } else if i.key_pressed(egui::Key::Num2) {
-                rating_key = Some(2);
-            } else if i.key_pressed(egui::Key::Num3) {
-                rating_key = Some(3);
-            } else if i.key_pressed(egui::Key::Num4) {
-                rating_key = Some(4);
-            } else if i.key_pressed(egui::Key::Num5) {
-                rating_key = Some(5);
-            }
             if i.key_pressed(egui::Key::ArrowRight) {
                 step_delta = Some(1);
             } else if i.key_pressed(egui::Key::ArrowLeft) {
@@ -1237,16 +1443,6 @@ impl BrightRoomApp {
         }
         if redo_req {
             self.redo();
-        }
-        if let Some(p) = pick_key {
-            self.doc.pick_flag = p;
-            self.mark_dirty_and_push_history(None);
-            self.save_current_sidecars();
-        }
-        if let Some(r) = rating_key {
-            self.doc.rating = r;
-            self.mark_dirty_and_push_history(None);
-            self.save_current_sidecars();
         }
         if let Some(d) = step_delta {
             self.step_selection(d);
@@ -1327,6 +1523,11 @@ impl BrightRoomApp {
                 &mut self.ui_state.filmstrip_filter,
                 FilmstripFilter::Rated1Plus,
                 "★ 1+",
+            );
+            ui.selectable_value(
+                &mut self.ui_state.filmstrip_filter,
+                FilmstripFilter::Edited,
+                "✎ Edited",
             );
             if self.ui_state.filmstrip_filter != prev_filter {
                 self.ui_state_dirty = true;
@@ -1580,47 +1781,6 @@ impl BrightRoomApp {
                     );
                 }
             }
-
-            ui.separator();
-            // Rating & Pick Flag
-            ui.horizontal(|ui| {
-                ui.label("Pick:");
-                if ui
-                    .selectable_label(self.doc.pick_flag == PickFlag::Picked, "✓ Pick")
-                    .clicked()
-                {
-                    self.doc.pick_flag = PickFlag::Picked;
-                    self.mark_dirty_and_push_history(None);
-                }
-                if ui
-                    .selectable_label(self.doc.pick_flag == PickFlag::Unmarked, "○")
-                    .clicked()
-                {
-                    self.doc.pick_flag = PickFlag::Unmarked;
-                    self.mark_dirty_and_push_history(None);
-                }
-                if ui
-                    .selectable_label(self.doc.pick_flag == PickFlag::Rejected, "✕ Reject")
-                    .clicked()
-                {
-                    self.doc.pick_flag = PickFlag::Rejected;
-                    self.mark_dirty_and_push_history(None);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Stars:");
-                for r in 0..=5u8 {
-                    let lbl = if r == 0 {
-                        "0".to_string()
-                    } else {
-                        format!("{r}★")
-                    };
-                    if ui.selectable_label(self.doc.rating == r, lbl).clicked() {
-                        self.doc.rating = r;
-                        self.mark_dirty_and_push_history(None);
-                    }
-                }
-            });
 
             ui.separator();
             if ui.button("Reset All Develop").clicked() {
@@ -2824,10 +2984,10 @@ impl BrightRoomApp {
                     if paths.len() == 1 {
                         let p = &paths[0];
                         if p.is_dir() {
-                            self.open_folder(p, None);
+                            self.open_folder_tab(p, None, true);
                         } else if p.is_file() {
                             if let Some(parent) = p.parent() {
-                                self.open_folder(parent, Some(p));
+                                self.open_folder_tab(parent, Some(p), true);
                             }
                         }
                     } else if !paths.is_empty() {
@@ -2886,6 +3046,16 @@ impl eframe::App for BrightRoomApp {
 
         self.handle_shortcuts(&ctx);
         self.run_gpu_if_dirty();
+
+        egui::Panel::top("brightroom_tab_strip")
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(0x13, 0x13, 0x15))
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show(ui, |ui| {
+                self.render_tab_strip(ui);
+            });
 
         egui::Panel::top("top_bar")
             .frame(
@@ -3041,8 +3211,104 @@ impl eframe::App for BrightRoomApp {
 }
 
 impl BrightRoomApp {
+    fn render_tab_strip(&mut self, ui: &mut egui::Ui) {
+        let mut switch_to: Option<usize> = None;
+        let mut close_idx: Option<usize> = None;
+        let mut new_tab_folder: Option<PathBuf> = None;
+
+        ui.horizontal(|ui| {
+            let tab_count = self.tabs.len();
+            for i in 0..tab_count {
+                let is_active = i == self.active_tab_idx;
+                let title = if is_active {
+                    self.current_folder
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Workspace")
+                        .to_string()
+                } else {
+                    self.tabs[i].title.clone()
+                };
+                let scanning = if is_active {
+                    self.is_folder_scanning
+                } else {
+                    self.tabs[i].is_scanning
+                };
+
+                egui::Frame::new()
+                    .fill(if is_active {
+                        Color32::from_rgb(42, 62, 92)
+                    } else {
+                        Color32::from_rgb(28, 30, 36)
+                    })
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if scanning {
+                                ui.add(egui::Spinner::new().size(11.0));
+                            }
+                            let lbl = RichText::new(title).size(11.5).color(if is_active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(185, 192, 204)
+                            });
+                            if ui.add(egui::Button::new(lbl).frame(false)).clicked() {
+                                switch_to = Some(i);
+                            }
+                            if tab_count > 1
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("×").size(12.0).weak(),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                            {
+                                close_idx = Some(i);
+                            }
+                        });
+                    });
+            }
+
+            if ui
+                .button("+")
+                .on_hover_text("Open folder in new tab")
+                .clicked()
+            {
+                new_tab_folder = rfd::FileDialog::new().pick_folder();
+            }
+        });
+
+        if let Some(idx) = switch_to {
+            self.activate_tab(idx);
+        }
+        if let Some(idx) = close_idx {
+            self.close_tab(idx);
+        }
+        if let Some(folder) = new_tab_folder {
+            self.open_folder_tab(&folder, None, true);
+        }
+    }
+
     fn sync_ui_state(&mut self, ctx: &egui::Context, force_save: bool) {
         let mut next = self.ui_state.clone();
+        next.open_folders = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                if i == self.active_tab_idx {
+                    self.current_folder.clone()
+                } else {
+                    t.folder.clone()
+                }
+            })
+            .collect();
+        next.active_tab_index = self.active_tab_idx;
         ctx.input(|i| {
             let vp = i.viewport();
             if let Some(maximized) = vp.maximized {
