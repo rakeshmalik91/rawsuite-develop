@@ -363,7 +363,7 @@ pub struct RawSuiteDevelopApp {
     show_export_modal: bool,
     export_dialog: ExportDialogState,
     settings_tab: SettingsTab,
-    dir_tree_cache: HashMap<PathBuf, Vec<PathBuf>>,
+    dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
     scroll_folder_tree_to_active: bool,
     splash_started_at: Instant,
     splash_logo: Option<TextureHandle>,
@@ -2031,6 +2031,39 @@ impl RawSuiteDevelopApp {
         self.scroll_folder_tree_to_active = false;
     }
 
+    fn cached_dir_info(&mut self, dir: &Path) -> (Vec<PathBuf>, usize) {
+        if let Some(cached) = self.dir_tree_cache.get(dir) {
+            return cached.clone();
+        }
+        let mut sub = Vec::new();
+        let mut photo_count = 0usize;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_dir() {
+                    if sub.len() < 200 {
+                        let hidden = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with('.') || n.starts_with('$'));
+                        if !hidden {
+                            sub.push(p);
+                        }
+                    }
+                } else if ft.is_file() && is_supported_image(&p) {
+                    photo_count += 1;
+                }
+            }
+        }
+        sub.sort();
+        let info = (sub, photo_count);
+        self.dir_tree_cache.insert(dir.to_path_buf(), info.clone());
+        info
+    }
+
     fn render_dir_node(
         &mut self,
         ui: &mut egui::Ui,
@@ -2053,6 +2086,12 @@ impl RawSuiteDevelopApp {
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| dir.to_string_lossy().to_string());
+        let (children, photo_count) = self.cached_dir_info(dir);
+        let display_label = if photo_count > 0 {
+            format!("{label} ({photo_count})")
+        } else {
+            label
+        };
 
         let id = ui.make_persistent_id(("br_dir_tree", dir));
         let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -2066,11 +2105,11 @@ impl RawSuiteDevelopApp {
 
         let header_res = state.show_header(ui, |ui| {
             let txt = if is_current {
-                RichText::new(&label)
+                RichText::new(&display_label)
                     .strong()
                     .color(Color32::from_rgb(96, 165, 250))
             } else {
-                RichText::new(&label)
+                RichText::new(&display_label)
             };
             let btn = ui.selectable_label(is_current, txt);
             if is_current && self.scroll_folder_tree_to_active {
@@ -2095,30 +2134,6 @@ impl RawSuiteDevelopApp {
         });
 
         header_res.body(|ui| {
-            let children = self
-                .dir_tree_cache
-                .entry(dir.to_path_buf())
-                .or_insert_with(|| {
-                    let mut sub = Vec::new();
-                    if let Ok(rd) = std::fs::read_dir(dir) {
-                        for entry in rd.flatten().take(200) {
-                            let p = entry.path();
-                            if p.is_dir() {
-                                let hidden = p
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .is_some_and(|n| n.starts_with('.'));
-                                if !hidden {
-                                    sub.push(p);
-                                }
-                            }
-                        }
-                    }
-                    sub.sort();
-                    sub
-                })
-                .clone();
-
             for child in children {
                 self.render_dir_node(
                     ui,
