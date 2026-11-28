@@ -1,7 +1,8 @@
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufReader, BufWriter, Cursor};
 use std::path::Path;
 
+use exif::{Field, In, Reader, Tag, Value};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::codecs::tiff::TiffEncoder;
@@ -138,6 +139,158 @@ fn bytemuck_cast_u16_slice(slice: &[u16]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, slice.len() * 2) }
 }
 
+fn should_copy_exif_field(field: &Field) -> bool {
+    if field.ifd_num != In::PRIMARY {
+        return false;
+    }
+    if matches!(
+        field.tag,
+        Tag::ImageWidth
+            | Tag::ImageLength
+            | Tag::BitsPerSample
+            | Tag::Compression
+            | Tag::PhotometricInterpretation
+            | Tag::StripOffsets
+            | Tag::SamplesPerPixel
+            | Tag::RowsPerStrip
+            | Tag::StripByteCounts
+            | Tag::PlanarConfiguration
+            | Tag::TileOffsets
+            | Tag::TileByteCounts
+            | Tag::JPEGInterchangeFormat
+            | Tag::JPEGInterchangeFormatLength
+            | Tag::MakerNote
+            | Tag::Orientation
+            | Tag::XResolution
+            | Tag::YResolution
+            | Tag::ResolutionUnit
+    ) || matches!(field.tag.1, 0x0142 | 0x0143 | 0x014a)
+    {
+        return false;
+    }
+    if let Value::Undefined(bytes, _) = &field.value {
+        if bytes.len() > 256 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Extracts a compact, valid TIFF-EXIF byte buffer from a source image (RAW, JPEG, PNG, TIFF).
+/// Sets `Orientation = 1` because exported pixels are already orientation-corrected.
+pub fn extract_clean_exif_bytes(source_path: &Path) -> Option<Vec<u8>> {
+    let file = File::open(source_path).ok()?;
+    let mut reader = BufReader::new(file);
+    let exif = Reader::new().read_from_container(&mut reader).ok()?;
+
+    let mut writer = exif::experimental::Writer::new();
+    let orientation = Field {
+        tag: Tag::Orientation,
+        ifd_num: In::PRIMARY,
+        value: Value::Short(vec![1]),
+    };
+    writer.push_field(&orientation);
+
+    let mut copied_fields = Vec::new();
+    for field in exif.fields() {
+        if should_copy_exif_field(field) {
+            copied_fields.push(field.clone());
+        }
+    }
+    for field in &copied_fields {
+        writer.push_field(field);
+    }
+
+    let mut out = Cursor::new(Vec::new());
+    writer.write(&mut out, false).ok()?;
+    let bytes = out.into_inner();
+    if bytes.len() <= 65500 {
+        Some(bytes)
+    } else {
+        None
+    }
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Injects an EXIF TIFF blob into an exported JPEG (`APP1 Exif\0\0`) or PNG (`eXIf` chunk).
+pub fn embed_exif_bytes(output_path: &Path, exif_bytes: &[u8]) -> Result<(), ExportError> {
+    if exif_bytes.is_empty() {
+        return Ok(());
+    }
+    let ext = output_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            if exif_bytes.len() + 8 > u16::MAX as usize {
+                return Ok(());
+            }
+            let data = std::fs::read(output_path)?;
+            if data.len() < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+                return Ok(());
+            }
+            let seg_len = (exif_bytes.len() + 8) as u16;
+            let mut out = Vec::with_capacity(data.len() + exif_bytes.len() + 10);
+            out.extend_from_slice(&data[..2]);
+            out.push(0xFF);
+            out.push(0xE1);
+            out.extend_from_slice(&seg_len.to_be_bytes());
+            out.extend_from_slice(b"Exif\0\0");
+            out.extend_from_slice(exif_bytes);
+            out.extend_from_slice(&data[2..]);
+            std::fs::write(output_path, out)?;
+        }
+        "png" => {
+            let data = std::fs::read(output_path)?;
+            // PNG signature (8 bytes) + IHDR chunk (4 len + 4 "IHDR" + 13 data + 4 crc = 25 bytes)
+            if data.len() < 33 || &data[..8] != b"\x89PNG\r\n\x1a\n" {
+                return Ok(());
+            }
+            let ihdr_len = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as usize;
+            let insert_at = 8 + 4 + 4 + ihdr_len + 4;
+            if insert_at > data.len() {
+                return Ok(());
+            }
+            let mut chunk_body = Vec::with_capacity(4 + exif_bytes.len());
+            chunk_body.extend_from_slice(b"eXIf");
+            chunk_body.extend_from_slice(exif_bytes);
+            let crc = crc32_ieee(&chunk_body);
+
+            let mut out = Vec::with_capacity(data.len() + 12 + exif_bytes.len());
+            out.extend_from_slice(&data[..insert_at]);
+            out.extend_from_slice(&(exif_bytes.len() as u32).to_be_bytes());
+            out.extend_from_slice(&chunk_body);
+            out.extend_from_slice(&crc.to_be_bytes());
+            out.extend_from_slice(&data[insert_at..]);
+            std::fs::write(output_path, out)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Copies EXIF metadata from `source_path` into the exported `output_path` (best-effort).
+pub fn copy_exif_from_source(source_path: &Path, output_path: &Path) -> Result<(), ExportError> {
+    if let Some(exif_bytes) = extract_clean_exif_bytes(source_path) {
+        embed_exif_bytes(output_path, &exif_bytes)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +319,36 @@ mod tests {
         let ser = serde_json::to_string(&ExportFormat::Jpeg { quality: 90 }).unwrap();
         let de: ExportFormat = serde_json::from_str(&ser).unwrap();
         assert_eq!(de, ExportFormat::Jpeg { quality: 90 });
+
+        // Test EXIF embedding into JPEG and PNG and reading back with kamadak-exif
+        let mut writer = exif::experimental::Writer::new();
+        let make = Field {
+            tag: Tag::Make,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"SONY".to_vec()]),
+        };
+        let model = Field {
+            tag: Tag::Model,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"ILCE-7RM5".to_vec()]),
+        };
+        writer.push_field(&make);
+        writer.push_field(&model);
+        let mut buf = Cursor::new(Vec::new());
+        writer.write(&mut buf, false).unwrap();
+        let exif_bytes = buf.into_inner();
+
+        embed_exif_bytes(&jpg_path, &exif_bytes).unwrap();
+        embed_exif_bytes(&png_path, &exif_bytes).unwrap();
+
+        let jpg_exif = Reader::new()
+            .read_from_container(&mut BufReader::new(File::open(&jpg_path).unwrap()))
+            .unwrap();
+        assert!(jpg_exif.get_field(Tag::Make, In::PRIMARY).unwrap().display_value().to_string().contains("SONY"));
+
+        let png_exif = Reader::new()
+            .read_from_container(&mut BufReader::new(File::open(&png_path).unwrap()))
+            .unwrap();
+        assert!(png_exif.get_field(Tag::Model, In::PRIMARY).unwrap().display_value().to_string().contains("ILCE-7RM5"));
     }
 }

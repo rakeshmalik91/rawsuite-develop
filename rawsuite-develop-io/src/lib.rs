@@ -6,7 +6,10 @@ pub mod settings;
 pub mod sidecar;
 
 pub use error::{DecodeError, ExportError, SidecarError};
-pub use export::{ExportFormat, export_image, export_image_u16};
+pub use export::{
+    ExportFormat, copy_exif_from_source, embed_exif_bytes, export_image, export_image_u16,
+    extract_clean_exif_bytes,
+};
 pub use raw::{
     ImageMetadata, RAW_EXTENSIONS, RASTER_EXTENSIONS, RawDecoder, RawImage, RawlerDecoder,
     StubDecoder, compute_source_id, decode_thumbnail_rgba, is_raw_extension, is_supported_image,

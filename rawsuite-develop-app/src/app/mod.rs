@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use crate::single_instance::{IpcCommand, SingleInstanceGuard};
 use rawsuite_develop_core::{
-    AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams, EditDocument, HistoryStack,
-    PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode,
-    WorkingColorSpace, default_tone_curve, eval_tone_curve,
+    AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams, EditDocument,
+    ExportFormatKind, ExportTargetDirMode, ExportWindowParams, HistoryStack, PickFlag, Snapshot,
+    SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace,
+    default_tone_curve, eval_tone_curve,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -17,10 +18,10 @@ use rawsuite_develop_gpu::{
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, compute_source_id,
-    decode_thumbnail_rgba, export_image, find_xmp_for_image, is_supported_image,
-    load_edit_document, load_settings, load_rawsuite_pick_culling_map, read_xmp_sidecar,
-    save_edit_document, save_settings, save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for,
-    XmpSidecar,
+    copy_exif_from_source, decode_thumbnail_rgba, export_image, find_xmp_for_image,
+    is_supported_image, load_edit_document, load_settings, load_rawsuite_pick_culling_map,
+    read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_xmp_sidecar,
+    xmp_sidecar_path_for, XmpSidecar,
 };
 use chrono::Utc;
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -62,42 +63,6 @@ enum ExportStatus {
     None,
     Exported,
     Stale,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExportFormatKind {
-    Jpeg,
-    Png,
-    Tiff16,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExportTargetDirMode {
-    SourceFolder,
-    Subfolder,
-    SpecificFolder,
-}
-
-struct ExportDialogState {
-    format_kind: ExportFormatKind,
-    jpeg_quality: u8,
-    target_mode: ExportTargetDirMode,
-    subfolder_template: String,
-    specific_dir: String,
-    filename_template: String,
-}
-
-impl Default for ExportDialogState {
-    fn default() -> Self {
-        Self {
-            format_kind: ExportFormatKind::Jpeg,
-            jpeg_quality: 92,
-            target_mode: ExportTargetDirMode::Subfolder,
-            subfolder_template: "Exports".to_string(),
-            specific_dir: String::new(),
-            filename_template: "{name}_develop".to_string(),
-        }
-    }
 }
 
 struct ExportResult {
@@ -367,7 +332,7 @@ pub struct RawSuiteDevelopApp {
     show_about_modal: bool,
     show_settings_modal: bool,
     show_export_modal: bool,
-    export_dialog: ExportDialogState,
+    export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
     scroll_folder_tree_to_active: bool,
@@ -500,6 +465,7 @@ impl RawSuiteDevelopApp {
 
         let (folder_tx, folder_rx) = unbounded::<FolderMsg>();
 
+        let export_dialog = ui_state.export_params.clone();
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
         let app = Self {
             gpu_ctx,
@@ -564,7 +530,7 @@ impl RawSuiteDevelopApp {
             show_about_modal: false,
             show_settings_modal: false,
             show_export_modal: false,
-            export_dialog: ExportDialogState::default(),
+            export_dialog,
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
             scroll_folder_tree_to_active: true,
@@ -1590,9 +1556,13 @@ impl RawSuiteDevelopApp {
                     tile_size,
                     &uniforms,
                 ) {
-                    Ok(rgba8) => export_image(&rgba8, raw.width, raw.height, format, &out_path_buf)
-                        .err()
-                        .map(|e| format!("Export failed: {e}")),
+                    Ok(rgba8) => match export_image(&rgba8, raw.width, raw.height, format, &out_path_buf) {
+                        Ok(()) => {
+                            let _ = copy_exif_from_source(&source_path, &out_path_buf);
+                            None
+                        }
+                        Err(e) => Some(format!("Export failed: {e}")),
+                    },
                     Err(err) => Some(format!("GPU tiled render failed: {err}")),
                 };
                 let _ = tx.send(ExportResult {
@@ -2588,6 +2558,7 @@ impl RawSuiteDevelopApp {
             })
             .collect();
         next.active_tab_index = self.active_tab_idx;
+        next.export_params = self.export_dialog.clone();
         ctx.input(|i| {
             let vp = i.viewport();
             if let Some(maximized) = vp.maximized {

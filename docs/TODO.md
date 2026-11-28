@@ -16,9 +16,10 @@
   - [ ] improve crop and rotate ui for usability and bugfixes 
     - [ ] crop centre is using original image centre
     - [ ] compare mode should apply any crop/transform on before to (should make it configurable or have both with/without crop/transform, both might be useful)
-    - [ ] cropped image exported the whole image, are we even exporting the edited image???
-- [ ] persist export window parameters
-- [ ] persist original image exif/metadata to exported image
+    - [ ] cropped image exported the whole image instead of cropped version (are we even exporting edited photo???)
+- [ ] export should save the edited version of full resolution of ARW
+- [x] persist export window parameters (both apps)
+- [x] persist original image exif/metadata to exported image (both apps)
 
 - [ ] ai based denoise: [doc](plans/2026-11-27-ai-denoise-plan.md)
   - [ ] improve the docs

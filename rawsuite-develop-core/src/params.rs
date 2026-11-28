@@ -360,6 +360,65 @@ fn default_zoom() -> f32 {
     1.0
 }
 
+fn default_jpeg_quality() -> u8 {
+    92
+}
+
+fn default_subfolder_template() -> String {
+    "Exports".to_string()
+}
+
+fn default_filename_template() -> String {
+    "{name}_develop".to_string()
+}
+
+/// Output file format kind for the Export dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportFormatKind {
+    #[default]
+    Jpeg,
+    Png,
+    Tiff16,
+}
+
+/// Destination directory mode for the Export dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ExportTargetDirMode {
+    SourceFolder,
+    #[default]
+    Subfolder,
+    SpecificFolder,
+}
+
+/// Persisted parameters for the Export dialog window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportWindowParams {
+    pub format_kind: ExportFormatKind,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    pub target_mode: ExportTargetDirMode,
+    #[serde(default = "default_subfolder_template")]
+    pub subfolder_template: String,
+    #[serde(default)]
+    pub specific_dir: String,
+    #[serde(default = "default_filename_template")]
+    pub filename_template: String,
+}
+
+impl Default for ExportWindowParams {
+    fn default() -> Self {
+        Self {
+            format_kind: ExportFormatKind::Jpeg,
+            jpeg_quality: default_jpeg_quality(),
+            target_mode: ExportTargetDirMode::Subfolder,
+            subfolder_template: default_subfolder_template(),
+            specific_dir: String::new(),
+            filename_template: default_filename_template(),
+        }
+    }
+}
+
 /// Camera autofocus point extracted from EXIF / MakerNotes (normalized 0..1).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FocusPoint {
@@ -445,6 +504,10 @@ pub struct UiState {
     pub active_tab_index: usize,
     #[serde(default)]
     pub tab_active_files: std::collections::HashMap<PathBuf, PathBuf>,
+
+    // Export dialog parameters
+    #[serde(default)]
+    pub export_params: ExportWindowParams,
 }
 
 impl Default for UiState {
@@ -486,6 +549,7 @@ impl Default for UiState {
             open_folders: Vec::new(),
             active_tab_index: 0,
             tab_active_files: std::collections::HashMap::new(),
+            export_params: ExportWindowParams::default(),
         }
     }
 }
