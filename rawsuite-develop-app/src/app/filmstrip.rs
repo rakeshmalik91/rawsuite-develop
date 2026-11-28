@@ -1,0 +1,366 @@
+use super::*;
+
+impl RawSuiteDevelopApp {
+    pub(super) fn render_filmstrip(&mut self, ui: &mut egui::Ui) {
+        let vis = self.visible_filmstrip_indices();
+        if vis.is_empty() {
+            ui.centered_and_justified(|ui| {
+                if self.is_folder_scanning {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(15.0));
+                        ui.label(RichText::new("Scanning folder...").weak().size(12.0));
+                    });
+                } else {
+                    ui.label(
+                        RichText::new("Filmstrip empty — open a folder or adjust filter")
+                            .weak()
+                            .size(12.0),
+                    );
+                }
+            });
+            return;
+        }
+
+        let card_h = (ui.available_height() - 22.0).clamp(50.0, 220.0);
+        let card_w = (card_h * 1.40).clamp(84.0, 300.0);
+        let thumb_gen = self.thumb_generation.load(Ordering::SeqCst);
+        let mut clicked_idx: Option<usize> = None;
+        let mut ctx_action: Option<(usize, PathBuf, &'static str)> = None;
+
+        let filmstrip_rect = ui.available_rect_before_wrap();
+        let (wheel_delta, middle_drag_x) = if ui.rect_contains_pointer(filmstrip_rect) {
+            ui.input(|i| {
+                let mid = if i.pointer.button_down(egui::PointerButton::Middle) {
+                    i.pointer.delta().x
+                } else {
+                    0.0
+                };
+                (i.smooth_scroll_delta, mid)
+            })
+        } else {
+            (Vec2::ZERO, 0.0)
+        };
+        if middle_drag_x.abs() > 0.0 {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .show(ui, |ui| {
+                let horiz_delta =
+                    wheel_delta.y * 400.0 + wheel_delta.x * 40.0 + middle_drag_x * 2.0;
+                if horiz_delta.abs() > 0.1 {
+                    ui.scroll_with_delta(Vec2::new(horiz_delta, 0.0));
+                }
+            ui.horizontal(|ui| {
+                for idx in vis {
+                    let item = &self.filmstrip[idx];
+                    let selected = self.selected_idx == Some(idx);
+
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                    if selected && self.scroll_filmstrip_to_selected {
+                        ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center));
+                        self.scroll_filmstrip_to_selected = false;
+                    }
+                    if ui.is_rect_visible(rect) {
+                        if !self.thumb_textures.contains_key(&item.path) {
+                            self.thumb_textures.insert(item.path.clone(), None);
+                            let _ = self.thumb_tx.send((thumb_gen, item.path.clone()));
+                        }
+
+                        let fill = if selected {
+                            Color32::from_rgb(45, 74, 112)
+                        } else if resp.hovered() {
+                            Color32::from_rgb(48, 50, 56)
+                        } else {
+                            Color32::from_rgb(34, 36, 40)
+                        };
+                        let border = if selected {
+                            Stroke::new(2.0, Color32::from_rgb(96, 165, 250))
+                        } else {
+                            Stroke::new(1.0, Color32::from_rgb(55, 58, 66))
+                        };
+                        ui.painter()
+                            .rect(rect, CornerRadius::same(6), fill, border, egui::StrokeKind::Inside);
+
+                        let label_h = 18.0;
+                        let thumb_area = Rect::from_min_max(
+                            rect.min + Vec2::new(4.0, 4.0),
+                            Pos2::new(rect.max.x - 4.0, rect.max.y - label_h - 2.0),
+                        );
+
+                        if let Some(Some(tex)) = self.thumb_textures.get(&item.path) {
+                            let tex_size = tex.size_vec2();
+                            let scale = (thumb_area.width() / tex_size.x.max(1.0))
+                                .min(thumb_area.height() / tex_size.y.max(1.0));
+                            let draw_size = tex_size * scale;
+                            let draw_rect = Rect::from_center_size(thumb_area.center(), draw_size);
+                            ui.painter().image(
+                                tex.id(),
+                                draw_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_filled(
+                                thumb_area,
+                                CornerRadius::same(4),
+                                Color32::from_rgb(24, 26, 30),
+                            );
+                        }
+
+                        let badge = match item.pick_flag {
+                            PickFlag::Picked => "✓",
+                            PickFlag::Rejected => "✕",
+                            PickFlag::Unmarked => "○",
+                        };
+                        let stars = if item.rating > 0 {
+                            format!(" {}*", item.rating)
+                        } else {
+                            String::new()
+                        };
+                        let edit_dot = if item.has_edits { " ●" } else { "" };
+                        let text = format!("{badge} {}{stars}{edit_dot}", item.filename);
+
+                        let label_rect = Rect::from_min_max(
+                            Pos2::new(rect.min.x + 5.0, rect.max.y - label_h),
+                            Pos2::new(rect.max.x - 5.0, rect.max.y - 2.0),
+                        );
+                        if item.export_status != ExportStatus::None {
+                            let (exp_txt, exp_bg) = match item.export_status {
+                                ExportStatus::Exported => ("EXP", Color32::from_rgba_unmultiplied(16, 120, 72, 220)),
+                                ExportStatus::Stale => ("EXP*", Color32::from_rgba_unmultiplied(168, 108, 12, 220)),
+                                ExportStatus::None => ("", Color32::TRANSPARENT),
+                            };
+                            let pill_rect = Rect::from_min_size(
+                                Pos2::new(rect.max.x - 38.0, rect.min.y + 6.0),
+                                Vec2::new(32.0, 15.0),
+                            );
+                            ui.painter().rect_filled(pill_rect, CornerRadius::same(3), exp_bg);
+                            ui.painter().text(
+                                pill_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                exp_txt,
+                                egui::FontId::proportional(9.5),
+                                Color32::WHITE,
+                            );
+                        }
+                        ui.painter().with_clip_rect(label_rect).text(
+                            Pos2::new(label_rect.min.x, label_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            text,
+                            egui::FontId::proportional(11.0),
+                            if selected {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(205, 210, 218)
+                            },
+                        );
+                    }
+
+                    let item_name = item.filename.clone();
+                    let item_path = item.path.clone();
+                    let has_clip = self.clipboard_develop.is_some();
+                    resp.context_menu(|ui| {
+                        ui.label(RichText::new(&item_name).strong().size(12.0));
+                        ui.separator();
+                        if ui.button("Copy Develop Settings").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "copy"));
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(has_clip, egui::Button::new("Paste Develop Settings"))
+                            .clicked()
+                        {
+                            ctx_action = Some((idx, item_path.clone(), "paste"));
+                            ui.close();
+                        }
+                        if ui.button("Reset Develop Edits").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "reset"));
+                            ui.close();
+                        }
+                        if ui.button("Save Sidecar").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "save"));
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui.button("📂 Open Containing Folder").clicked() {
+                            ctx_action = Some((idx, item_path.clone(), "reveal"));
+                            ui.close();
+                        }
+                    });
+
+                    if resp.on_hover_text(&item.filename).clicked() {
+                        clicked_idx = Some(idx);
+                    }
+                }
+            });
+        });
+
+        if let Some(idx) = clicked_idx {
+            self.select_index(idx);
+        }
+        if let Some((idx, path, op)) = ctx_action {
+            match op {
+                "copy" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.clipboard_develop = Some(self.doc.develop.clone());
+                    self.show_toast("Copied develop settings", false);
+                }
+                "paste" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    if let Some(clip) = self.clipboard_develop.clone() {
+                        self.doc.develop = clip;
+                        self.mark_dirty_and_push_history(None);
+                        self.show_toast("Pasted develop settings", false);
+                    }
+                }
+                "reset" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.doc.develop = DevelopParams::default();
+                    self.doc.crop = CropParams::default();
+                    self.doc.tone_mapper = self.settings.default_tone_mapper;
+                    self.mark_dirty_and_push_history(None);
+                }
+                "save" => {
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.save_current_sidecars();
+                }
+                "reveal" => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = std::process::Command::new("explorer")
+                            .arg(format!("/select,{}", path.display()))
+                            .spawn();
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = std::process::Command::new("open")
+                            .args(["-R", &path.to_string_lossy()])
+                            .spawn();
+                    }
+                    #[cfg(all(unix, not(target_os = "macos")))]
+                    {
+                        if let Some(parent) = path.parent() {
+                            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn render_splash_overlay(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let elapsed = self.splash_started_at.elapsed();
+        ctx.request_repaint_after(Duration::from_millis(16));
+
+        let progress = (elapsed.as_secs_f32() / SPLASH_MIN_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        let stage = if progress < 0.35 {
+            "Initializing wgpu compute pipeline..."
+        } else if progress < 0.72 {
+            "Preparing scene-referred color & tile engine..."
+        } else if self.is_loading {
+            "Decoding initial RAW proxy..."
+        } else {
+            "Ready — launching darkroom workspace"
+        };
+
+        let dismiss_key = ctx.input(|i| {
+            i.key_pressed(egui::Key::Space)
+                || i.key_pressed(egui::Key::Enter)
+                || i.key_pressed(egui::Key::Escape)
+                || i.pointer.any_pressed()
+        });
+        if dismiss_key {
+            self.show_splash = false;
+            return;
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::from_rgb(0x12, 0x14, 0x1B)))
+            .show(ui, |ui| {
+                let avail = ui.available_rect_before_wrap();
+                let center = avail.center();
+
+                // Subtle warm-amber ambient glow behind splash card
+                ui.painter().circle_filled(
+                    center - Vec2::new(0.0, 42.0),
+                    155.0,
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 20),
+                );
+
+                let card_rect = Rect::from_center_size(center, Vec2::new(470.0, 345.0));
+                ui.painter().rect_filled(
+                    card_rect,
+                    CornerRadius::same(18),
+                    Color32::from_rgb(0x1B, 0x1E, 0x28),
+                );
+                ui.painter().rect_stroke(
+                    card_rect,
+                    CornerRadius::same(18),
+                    Stroke::new(1.2, Color32::from_rgb(0x33, 0x3A, 0x4C)),
+                    egui::StrokeKind::Inside,
+                );
+
+                ui.scope_builder(egui::UiBuilder::new().max_rect(card_rect.shrink(26.0)), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(4.0);
+                        if let Some(tex) = &self.splash_logo {
+                            ui.image((tex.id(), Vec2::splat(104.0)));
+                        }
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("RawSuite: Develop")
+                                .size(30.0)
+                                .strong()
+                                .color(Color32::from_rgb(244, 244, 248)),
+                        );
+                        ui.label(
+                            RichText::new("Scene-Referred GPU RAW Photo Editor")
+                                .size(13.5)
+                                .color(Color32::from_rgb(160, 168, 184)),
+                        );
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new(format!("GPU: {}", self.gpu_summary))
+                                .size(11.5)
+                                .color(Color32::from_rgb(251, 191, 36)),
+                        );
+                        ui.add_space(18.0);
+                        let bar = egui::ProgressBar::new(if self.is_loading {
+                            progress.min(0.88)
+                        } else {
+                            progress
+                        })
+                        .desired_width(360.0)
+                        .fill(Color32::from_rgb(245, 158, 11));
+                        ui.add(bar);
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(stage)
+                                .size(12.0)
+                                .color(Color32::from_rgb(156, 163, 175)),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Click or press Space to continue immediately")
+                                .size(11.0)
+                                .color(Color32::from_rgb(107, 114, 128)),
+                        );
+                    });
+                });
+            });
+    }
+}

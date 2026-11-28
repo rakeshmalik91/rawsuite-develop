@@ -1,0 +1,361 @@
+use super::*;
+
+impl RawSuiteDevelopApp {
+    pub(super) fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
+        let mut open_in_active: Option<PathBuf> = None;
+        let mut open_in_new_tab: Option<PathBuf> = None;
+
+        // Roots: current folder's drive/root + common Windows drives or "/"
+        let mut roots: Vec<PathBuf> = Vec::new();
+        #[cfg(target_os = "windows")]
+        {
+            for letter in b'C'..=b'Z' {
+                let p = PathBuf::from(format!("{}:\\", letter as char));
+                if p.exists() {
+                    roots.push(p);
+                }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            roots.push(PathBuf::from("/"));
+        }
+
+        let cur_canon = self
+            .current_folder
+            .as_ref()
+            .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
+
+        let tree_h = self.ui_state.folder_tree_height.clamp(100.0, 600.0);
+        egui::ScrollArea::both()
+            .id_salt("br_folder_tree_scroll")
+            .min_scrolled_height(tree_h)
+            .max_height(tree_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for root in roots {
+                    self.render_dir_node(
+                        ui,
+                        &root,
+                        cur_canon.as_deref(),
+                        &mut open_in_active,
+                        &mut open_in_new_tab,
+                        0,
+                    );
+                }
+            });
+
+        let (sep_rect, sep_resp) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), 8.0),
+            Sense::click_and_drag(),
+        );
+        if sep_resp.hovered() || sep_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        let line_color = if sep_resp.hovered() || sep_resp.dragged() {
+            Color32::from_rgb(96, 165, 250)
+        } else {
+            Color32::from_rgb(60, 64, 72)
+        };
+        ui.painter().line_segment(
+            [
+                Pos2::new(sep_rect.left() + 6.0, sep_rect.center().y),
+                Pos2::new(sep_rect.right() - 6.0, sep_rect.center().y),
+            ],
+            Stroke::new(2.0, line_color),
+        );
+        if sep_resp.dragged() {
+            self.ui_state.folder_tree_height =
+                (self.ui_state.folder_tree_height + sep_resp.drag_delta().y).clamp(100.0, 600.0);
+            self.ui_state_dirty = true;
+        }
+
+        if let Some(folder) = open_in_active {
+            self.open_folder(&folder, None);
+        }
+        if let Some(folder) = open_in_new_tab {
+            self.open_folder_tab(&folder, None, true);
+        }
+        self.scroll_folder_tree_to_active = false;
+    }
+
+    pub(super) fn cached_dir_info(&mut self, dir: &Path) -> (Vec<PathBuf>, usize) {
+        if let Some(cached) = self.dir_tree_cache.get(dir) {
+            return cached.clone();
+        }
+        let mut sub = Vec::new();
+        let mut photo_count = 0usize;
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_dir() {
+                    if sub.len() < 200 {
+                        let hidden = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with('.') || n.starts_with('$'));
+                        if !hidden {
+                            sub.push(p);
+                        }
+                    }
+                } else if ft.is_file() && is_supported_image(&p) {
+                    photo_count += 1;
+                }
+            }
+        }
+        sub.sort();
+        let info = (sub, photo_count);
+        self.dir_tree_cache.insert(dir.to_path_buf(), info.clone());
+        info
+    }
+
+    pub(super) fn render_dir_node(
+        &mut self,
+        ui: &mut egui::Ui,
+        dir: &Path,
+        cur_canon: Option<&Path>,
+        open_in_active: &mut Option<PathBuf>,
+        open_in_new_tab: &mut Option<PathBuf>,
+        depth: usize,
+    ) {
+        if depth > 6 {
+            return;
+        }
+        let dir_canon = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let is_current = cur_canon == Some(dir_canon.as_path());
+        let is_ancestor = cur_canon.is_some_and(|c| c.starts_with(&dir_canon) && c != dir_canon);
+
+        let label = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| dir.to_string_lossy().to_string());
+        let (children, photo_count) = self.cached_dir_info(dir);
+        let display_label = if photo_count > 0 {
+            format!("{label} ({photo_count})")
+        } else {
+            label
+        };
+
+        let id = ui.make_persistent_id(("br_dir_tree", dir));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            id,
+            is_ancestor,
+        );
+        if is_ancestor && !state.is_open() {
+            state.set_open(true);
+        }
+
+        let header_res = state.show_header(ui, |ui| {
+            let txt = if is_current {
+                RichText::new(&display_label)
+                    .strong()
+                    .color(Color32::from_rgb(96, 165, 250))
+            } else {
+                RichText::new(&display_label)
+            };
+            let btn = ui.selectable_label(is_current, txt);
+            if is_current && self.scroll_folder_tree_to_active {
+                btn.scroll_to_me(Some(egui::Align::Center));
+            }
+            if btn.clicked() {
+                *open_in_active = Some(dir.to_path_buf());
+            }
+            if btn.middle_clicked() {
+                *open_in_new_tab = Some(dir.to_path_buf());
+            }
+            btn.context_menu(|ui| {
+                if ui.button("Open in Active Tab").clicked() {
+                    *open_in_active = Some(dir.to_path_buf());
+                    ui.close();
+                }
+                if ui.button("Open in New Tab").clicked() {
+                    *open_in_new_tab = Some(dir.to_path_buf());
+                    ui.close();
+                }
+            });
+        });
+
+        header_res.body(|ui| {
+            for child in children {
+                self.render_dir_node(
+                    ui,
+                    &child,
+                    cur_canon,
+                    open_in_active,
+                    open_in_new_tab,
+                    depth + 1,
+                );
+            }
+        });
+    }
+
+    pub(super) fn render_left_drawer(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let hdr_folders = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_folders"),
+                self.ui_state.folders_open,
+            )
+            .show_header(ui, |ui| ui.strong("Folders"));
+            if hdr_folders.is_open() != self.ui_state.folders_open {
+                self.ui_state.folders_open = hdr_folders.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_folders.body(|ui| {
+                self.render_folder_hierarchy_tree(ui);
+            });
+
+            ui.add_space(8.0);
+            ui.strong("Copy / Paste");
+            ui.horizontal(|ui| {
+                if ui.button("Copy Settings").clicked() {
+                    self.clipboard_develop = Some(self.doc.develop.clone());
+                    self.show_toast("Copied develop settings", false);
+                }
+                let can_paste = self.clipboard_develop.is_some();
+                if ui
+                    .add_enabled(can_paste, egui::Button::new("Paste"))
+                    .clicked()
+                {
+                    if let Some(clip) = self.clipboard_develop.clone() {
+                        self.doc.develop = clip;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                }
+            });
+
+            ui.add_space(8.0);
+            let hdr_snaps = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_snapshots"),
+                self.ui_state.snapshots_open,
+            )
+            .show_header(ui, |ui| ui.strong("Snapshots"));
+            if hdr_snaps.is_open() != self.ui_state.snapshots_open {
+                self.ui_state.snapshots_open = hdr_snaps.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_snaps.body(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.snapshot_name_buf)
+                            .hint_text("Snapshot name")
+                            .desired_width(110.0),
+                    );
+                    if ui.button("+ Save").clicked() {
+                        let name = if self.snapshot_name_buf.trim().is_empty() {
+                            format!("Snapshot {}", self.doc.snapshots.len() + 1)
+                        } else {
+                            self.snapshot_name_buf.trim().to_string()
+                        };
+                        self.doc.snapshots.push(Snapshot {
+                            name,
+                            created_at: Utc::now(),
+                            develop: self.doc.develop.clone(),
+                            crop: self.doc.crop.clone(),
+                            tone_mapper: self.doc.tone_mapper,
+                        });
+                        self.snapshot_name_buf.clear();
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+                let mut apply_snap: Option<Snapshot> = None;
+                for snap in &self.doc.snapshots {
+                    if ui.button(format!("Apply: {}", snap.name)).clicked() {
+                        apply_snap = Some(snap.clone());
+                    }
+                }
+                if let Some(s) = apply_snap {
+                    self.doc.develop = s.develop;
+                    self.doc.crop = s.crop;
+                    self.doc.tone_mapper = s.tone_mapper;
+                    self.mark_dirty_and_push_history(None);
+                }
+            });
+
+            ui.add_space(8.0);
+            let hdr_hist = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_history"),
+                self.ui_state.history_open,
+            )
+            .show_header(ui, |ui| ui.strong("History"));
+            if hdr_hist.is_open() != self.ui_state.history_open {
+                self.ui_state.history_open = hdr_hist.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_hist.body(|ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
+                        .clicked()
+                    {
+                        self.undo();
+                    }
+                    if ui
+                        .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
+                        .clicked()
+                    {
+                        self.redo();
+                    }
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "State {} / {}",
+                        self.history.current_index() + 1,
+                        self.history.len()
+                    ))
+                    .weak()
+                    .size(11.0),
+                );
+                ui.add_space(4.0);
+                let cur_idx = self.history.current_index();
+                let labels = self.history.labels().to_vec();
+                let mut jump_idx: Option<usize> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("br_history_list")
+                    .max_height(150.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (idx, lbl) in labels.iter().enumerate().rev() {
+                            let is_cur = idx == cur_idx;
+                            let is_future = idx > cur_idx;
+                            let text = if is_cur {
+                                RichText::new(format!("• {lbl}"))
+                                    .strong()
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(96, 165, 250))
+                            } else if is_future {
+                                RichText::new(format!("  {lbl}"))
+                                    .size(11.5)
+                                    .color(Color32::from_gray(115))
+                            } else {
+                                RichText::new(format!("  {lbl}")).size(11.5)
+                            };
+                            if ui.selectable_label(is_cur, text).clicked() {
+                                jump_idx = Some(idx);
+                            }
+                        }
+                    });
+                if let Some(idx) = jump_idx {
+                    self.end_drag_if_any();
+                    if self.history.jump_to(idx) {
+                        self.doc = self.history.current_state().clone();
+                        self.doc_dirty = true;
+                        self.update_active_filmstrip_status();
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+}

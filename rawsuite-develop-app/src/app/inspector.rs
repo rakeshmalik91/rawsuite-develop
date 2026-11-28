@@ -1,0 +1,822 @@
+use super::*;
+
+impl RawSuiteDevelopApp {
+    pub(super) fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().slider_width = (ui.available_width() - 185.0).clamp(75.0, 420.0);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            // Histogram
+            ui.heading("Histogram");
+            if let Some(loaded) = &self.loaded {
+                draw_histogram(ui, &loaded.histogram);
+            } else {
+                ui.label(RichText::new("No image loaded").weak());
+            }
+
+            ui.add_space(6.0);
+            // EXIF & Performance telemetry
+            if let Some(loaded) = &self.loaded {
+                let m = &loaded.raw.metadata;
+                let cam = format!("{} {}", m.camera_make, m.camera_model).trim().to_string();
+                ui.label(RichText::new(if cam.is_empty() { "Unknown Camera".into() } else { cam }).strong().size(12.0));
+                if let Some(lens) = &m.lens {
+                    ui.label(RichText::new(lens).weak().size(11.0));
+                }
+                ui.label(
+                    RichText::new(format!(
+                        "{}×{} (proxy {}×{}) | ISO {} · {} · {}",
+                        loaded.raw.width,
+                        loaded.raw.height,
+                        loaded.proxy_w,
+                        loaded.proxy_h,
+                        m.iso.map_or("-".into(), |v| v.to_string()),
+                        m.shutter_speed.as_deref().unwrap_or("-"),
+                        m.aperture.map_or("-".into(), |v| format!("f/{v:.1}")),
+                    ))
+                    .weak()
+                    .size(11.0),
+                );
+                if let (Some(dec), Some(gpu)) = (self.last_decode_ms, self.last_gpu_ms) {
+                    ui.label(
+                        RichText::new(format!("Decode: {dec:.1} ms | GPU pass: {gpu:.2} ms"))
+                            .weak()
+                            .size(11.0),
+                    );
+                }
+            }
+
+            ui.separator();
+            if ui.button("Reset All Develop").clicked() {
+                self.doc.develop = DevelopParams::default();
+                self.doc.crop = CropParams::default();
+                self.doc.tone_mapper = self.settings.default_tone_mapper;
+                self.mark_dirty_and_push_history(None);
+            }
+
+            let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_presets"),
+                self.ui_state.presets_open,
+            )
+            .show_header(ui, |ui| ui.strong("Presets"));
+            if hdr_presets.is_open() != self.ui_state.presets_open {
+                self.ui_state.presets_open = hdr_presets.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_presets.body(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, preset) in builtin_presets() {
+                        if ui.button(name).clicked() {
+                            self.doc.develop = preset;
+                            self.mark_dirty_and_push_history(None);
+                        }
+                    }
+                });
+            });
+
+            let hdr_wb = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_wb"),
+                self.ui_state.wb_open,
+            )
+            .show_header(ui, |ui| ui.strong("White Balance"));
+            if hdr_wb.is_open() != self.ui_state.wb_open {
+                self.ui_state.wb_open = hdr_wb.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_wb.body(|ui| {
+                self.slider_f32(ui, "Temp (K)", "wb_temp", 2000.0..=12000.0, 5500.0, |d| {
+                    &mut d.white_balance.temperature
+                });
+                self.slider_f32(ui, "Tint", "wb_tint", -150.0..=150.0, 0.0, |d| {
+                    &mut d.white_balance.tint
+                });
+            });
+
+            let hdr_light = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_light"),
+                self.ui_state.light_open,
+            )
+            .show_header(ui, |ui| ui.strong("Light"));
+            if hdr_light.is_open() != self.ui_state.light_open {
+                self.ui_state.light_open = hdr_light.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_light.body(|ui| {
+                self.slider_f32(ui, "Exposure (EV)", "exposure", -5.0..=5.0, 0.0, |d| {
+                    &mut d.exposure
+                });
+                self.slider_f32(ui, "Contrast", "contrast", -100.0..=100.0, 0.0, |d| {
+                    &mut d.contrast
+                });
+                self.slider_f32(ui, "Highlights", "highlights", -100.0..=100.0, 0.0, |d| {
+                    &mut d.highlights
+                });
+                self.slider_f32(ui, "Shadows", "shadows", -100.0..=100.0, 0.0, |d| {
+                    &mut d.shadows
+                });
+                self.slider_f32(ui, "Whites", "whites", -100.0..=100.0, 0.0, |d| {
+                    &mut d.whites
+                });
+                self.slider_f32(ui, "Blacks", "blacks", -100.0..=100.0, 0.0, |d| {
+                    &mut d.blacks
+                });
+            });
+
+            let hdr_color = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_color"),
+                self.ui_state.color_open,
+            )
+            .show_header(ui, |ui| ui.strong("Color & Tone Mapping"));
+            if hdr_color.is_open() != self.ui_state.color_open {
+                self.ui_state.color_open = hdr_color.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_color.body(|ui| {
+                self.slider_f32(ui, "Saturation", "saturation", -100.0..=100.0, 0.0, |d| {
+                    &mut d.saturation
+                });
+                self.slider_f32(ui, "Vibrance", "vibrance", -100.0..=100.0, 0.0, |d| {
+                    &mut d.vibrance
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label("Tone Mapper:");
+                    let prev = self.doc.tone_mapper;
+                    egui::ComboBox::from_id_salt("tone_mapper_combo")
+                        .selected_text(format!("{:?}", self.doc.tone_mapper))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.doc.tone_mapper, ToneMapperChoice::AgX, "AgX");
+                            ui.selectable_value(
+                                &mut self.doc.tone_mapper,
+                                ToneMapperChoice::Sigmoid,
+                                "Sigmoid",
+                            );
+                            ui.selectable_value(
+                                &mut self.doc.tone_mapper,
+                                ToneMapperChoice::Neutral,
+                                "Neutral",
+                            );
+                        });
+                    if self.doc.tone_mapper != prev {
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label("Working Space:");
+                    let prev_ws = self.settings.working_space;
+                    egui::ComboBox::from_id_salt("working_space_combo")
+                        .selected_text(format!("{:?}", self.settings.working_space))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.settings.working_space,
+                                WorkingColorSpace::LinearRec2020,
+                                "Linear Rec.2020",
+                            );
+                            ui.selectable_value(
+                                &mut self.settings.working_space,
+                                WorkingColorSpace::ACEScg,
+                                "ACEScg",
+                            );
+                        });
+                    if self.settings.working_space != prev_ws {
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                    }
+                });
+            });
+
+            let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_detail"),
+                self.ui_state.detail_open,
+            )
+            .show_header(ui, |ui| ui.strong("Presence & Detail"));
+            if hdr_detail.is_open() != self.ui_state.detail_open {
+                self.ui_state.detail_open = hdr_detail.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_detail.body(|ui| {
+                self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
+                    &mut d.clarity
+                });
+                self.slider_f32(ui, "Dehaze", "dehaze", -100.0..=100.0, 0.0, |d| {
+                    &mut d.dehaze
+                });
+                self.slider_f32(ui, "Sharpen", "sharpen", 0.0..=100.0, 0.0, |d| {
+                    &mut d.sharpen
+                });
+                self.slider_f32(ui, "Denoise", "denoise", 0.0..=100.0, 0.0, |d| {
+                    &mut d.denoise
+                });
+            });
+
+            let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_curve"),
+                self.ui_state.curve_open,
+            )
+            .show_header(ui, |ui| ui.strong("Tone Curve"));
+            if hdr_curve.is_open() != self.ui_state.curve_open {
+                self.ui_state.curve_open = hdr_curve.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_curve.body(|ui| {
+                self.render_tone_curve_editor(ui);
+            });
+
+            let hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_crop"),
+                self.ui_state.crop_open,
+            )
+            .show_header(ui, |ui| ui.strong("Crop & Rotate"));
+            if hdr_crop.is_open() != self.ui_state.crop_open {
+                self.ui_state.crop_open = hdr_crop.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_crop.body(|ui| {
+                ui.horizontal(|ui| {
+                    let label = if self.crop_mode {
+                        "✓ Done Cropping"
+                    } else {
+                        "✂ Interactive Crop"
+                    };
+                    if ui.selectable_label(self.crop_mode, label).clicked() {
+                        self.crop_mode = !self.crop_mode;
+                        self.crop_drag = None;
+                        self.crop_drag_aspect = None;
+                        if self.crop_mode && self.doc.crop.region.is_none() {
+                            self.doc.crop.region = Some(rawsuite_develop_core::CropRegion::default());
+                        }
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                    if ui.button("Reset").clicked() {
+                        self.doc.crop = CropParams::default();
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Rotate:");
+                    if ui.button("↺ -90°").clicked() {
+                        self.doc.crop.rotation_degrees -= 90.0;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                    if ui.button("↻ +90°").clicked() {
+                        self.doc.crop.rotation_degrees += 90.0;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
+                let mut rot = self.doc.crop.rotation_degrees;
+                let resp = ui.add(
+                    egui::Slider::new(&mut rot, -180.0..=180.0)
+                        .text("Angle °")
+                        .step_by(0.1),
+                );
+                if resp.double_clicked() {
+                    self.doc.crop.rotation_degrees = 0.0;
+                    self.mark_dirty_and_push_history(None);
+                } else if resp.changed() {
+                    self.doc.crop.rotation_degrees = rot;
+                    self.mark_dirty_and_push_history(Some("rotation"));
+                }
+                if resp.drag_stopped() {
+                    self.end_drag_if_any();
+                }
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Aspect:");
+                    for (name, ratio) in [
+                        ("Free", None),
+                        ("1:1", Some((1, 1))),
+                        ("3:2", Some((3, 2))),
+                        ("4:3", Some((4, 3))),
+                        ("16:9", Some((16, 9))),
+                        ("5:4", Some((5, 4))),
+                    ] {
+                        let active = self.doc.crop.aspect_ratio == ratio;
+                        if ui.selectable_label(active, name).clicked() {
+                            self.doc.crop.aspect_ratio = ratio;
+                            if let Some((rw, rh)) = ratio {
+                                let img_aspect = self
+                                    .loaded
+                                    .as_ref()
+                                    .map(|l| l.proxy_w as f32 / l.proxy_h.max(1) as f32)
+                                    .unwrap_or(1.5);
+                                let target_norm_ratio = (rw as f32 / rh as f32) / img_aspect;
+                                let mut r = self.doc.crop.region.clone().unwrap_or_default();
+                                let cx = r.x + r.width * 0.5;
+                                let cy = r.y + r.height * 0.5;
+                                let mut w = r.width;
+                                let mut h = w / target_norm_ratio;
+                                if h > 1.0 {
+                                    h = 1.0;
+                                    w = h * target_norm_ratio;
+                                }
+                                if w > 1.0 {
+                                    w = 1.0;
+                                    h = w / target_norm_ratio;
+                                }
+                                r.width = w.clamp(0.05, 1.0);
+                                r.height = h.clamp(0.05, 1.0);
+                                r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                                r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                                self.doc.crop.region = Some(r);
+                                self.mark_dirty_and_push_history(None);
+                            }
+                        }
+                    }
+                    if ui
+                        .small_button("⇄")
+                        .on_hover_text("Swap crop orientation (Landscape / Portrait)")
+                        .clicked()
+                    {
+                        if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                            self.doc.crop.aspect_ratio = Some((rh, rw));
+                        }
+                        let img_aspect = self
+                            .loaded
+                            .as_ref()
+                            .map(|l| l.proxy_w as f32 / l.proxy_h.max(1) as f32)
+                            .unwrap_or(1.5);
+                        let mut r = self.doc.crop.region.clone().unwrap_or_default();
+                        let cx = r.x + r.width * 0.5;
+                        let cy = r.y + r.height * 0.5;
+                        let cur_px_aspect = (r.width * img_aspect) / r.height.max(1e-4);
+                        let new_norm_ratio = (1.0 / cur_px_aspect) / img_aspect;
+                        let mut w = r.height;
+                        let mut h = w / new_norm_ratio;
+                        if h > 1.0 {
+                            h = 1.0;
+                            w = h * new_norm_ratio;
+                        }
+                        if w > 1.0 {
+                            w = 1.0;
+                            h = w / new_norm_ratio;
+                        }
+                        r.width = w.clamp(0.05, 1.0);
+                        r.height = h.clamp(0.05, 1.0);
+                        r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                        r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                        self.doc.crop.region = Some(r);
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
+                let mut region = self.doc.crop.region.clone().unwrap_or_default();
+                let mut crop_changed = false;
+                let mut crop_stopped = false;
+                for (label, val, range) in [
+                    ("Crop Left", &mut region.x, 0.0..=0.8),
+                    ("Crop Top", &mut region.y, 0.0..=0.8),
+                    ("Crop Width", &mut region.width, 0.1..=1.0),
+                    ("Crop Height", &mut region.height, 0.1..=1.0),
+                ] {
+                    let r = ui.add(egui::Slider::new(val, range).text(label));
+                    if r.changed() {
+                        crop_changed = true;
+                    }
+                    if r.drag_stopped() {
+                        crop_stopped = true;
+                    }
+                }
+                if crop_changed {
+                    region.width = region.width.min(1.0 - region.x).max(0.05);
+                    region.height = region.height.min(1.0 - region.y).max(0.05);
+                    self.doc.crop.region = Some(region);
+                    self.mark_dirty_and_push_history(Some("crop"));
+                }
+                if crop_stopped {
+                    self.end_drag_if_any();
+                }
+            });
+
+            let hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_export"),
+                self.ui_state.export_open,
+            )
+            .show_header(ui, |ui| ui.strong("Export"));
+            if hdr_export.is_open() != self.ui_state.export_open {
+                self.ui_state.export_open = hdr_export.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_export.body(|ui| {
+                let has_image = self.loaded.is_some();
+                if has_image {
+                    match self.doc.last_exported_at {
+                        None => {
+                            ui.label(
+                                RichText::new("○ Not yet exported")
+                                    .size(11.5)
+                                    .weak(),
+                            );
+                        }
+                        Some(_) if self.doc.modified_at > self.doc.last_exported_at.unwrap() => {
+                            ui.label(
+                                RichText::new("● Edited since last export")
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(251, 191, 36)),
+                            );
+                        }
+                        Some(_) => {
+                            ui.label(
+                                RichText::new("✓ Exported (up to date)")
+                                    .size(11.5)
+                                    .color(Color32::from_rgb(52, 211, 153)),
+                            );
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Export... [Ctrl+Shift+E]")
+                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.show_export_modal = true;
+                }
+                ui.add_space(4.0);
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Quick Export JPEG (92%)")
+                            .min_size(Vec2::new(ui.available_width(), 26.0)),
+                    )
+                    .clicked()
+                {
+                    self.export_current_full_res(ExportFormat::Jpeg { quality: 92 });
+                }
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Button::new("Export PNG")
+                            .min_size(Vec2::new(ui.available_width(), 28.0)),
+                    )
+                    .clicked()
+                {
+                    self.export_current_full_res(ExportFormat::Png);
+                }
+                    if ui
+                        .add_enabled(
+                            has_image,
+                            egui::Button::new("Export TIFF16")
+                                .min_size(Vec2::new(ui.available_width(), 28.0)),
+                        )
+                        .clicked()
+                    {
+                        self.export_current_full_res(ExportFormat::Tiff16);
+                    }
+                });
+
+            ui.separator();
+            ui.label(RichText::new("Memory / GPU & Load Stats").strong().size(12.0));
+
+            let vis_count = self.visible_filmstrip_indices().len();
+            let thumbs_done = self
+                .thumb_textures
+                .values()
+                .filter(|v| v.is_some())
+                .count()
+                .min(vis_count);
+            let thumb_frac = if vis_count > 0 {
+                thumbs_done as f32 / vis_count as f32
+            } else {
+                0.0
+            };
+            ui.add(
+                egui::ProgressBar::new(thumb_frac)
+                    .desired_height(14.0)
+                    .text(format!("Thumbs {thumbs_done}/{vis_count}")),
+            );
+
+            let (decode_frac, decode_txt) = if self.is_loading {
+                let elapsed = self.decode_started_at.elapsed().as_secs_f32() * 1000.0;
+                let pulse = (0.25 + (elapsed / 600.0).fract() * 0.65).clamp(0.15, 0.95);
+                (pulse, format!("Decoding RAW... {elapsed:.0} ms"))
+            } else if self.loaded.is_some() {
+                let d_ms = self.last_decode_ms.unwrap_or(0.0);
+                let g_ms = self.last_gpu_ms.unwrap_or(0.0);
+                (1.0, format!("Decode: {d_ms:.1} ms · GPU: {g_ms:.1} ms"))
+            } else {
+                (0.0, "Image: idle".to_string())
+            };
+            ui.add(
+                egui::ProgressBar::new(decode_frac)
+                    .desired_height(14.0)
+                    .animate(self.is_loading)
+                    .text(decode_txt),
+            );
+
+            if self.is_exporting {
+                let elapsed = self.export_started_at.elapsed().as_secs_f32();
+                let pulse = (0.2 + (elapsed * 0.9).fract() * 0.7).clamp(0.15, 0.95);
+                ui.add(
+                    egui::ProgressBar::new(pulse)
+                        .desired_height(14.0)
+                        .animate(true)
+                        .text(format!("Exporting full-res... {elapsed:.1}s")),
+                );
+            }
+
+            let cache_ram_bytes: usize = self
+                .proxy_cache
+                .iter()
+                .map(|(_, c)| c.raw.data.len() * 4 + c.proxy_xyz.len() * 4)
+                .sum();
+            let vram_bytes: usize = self
+                .loaded
+                .as_ref()
+                .map(|l| (l.proxy_w as usize) * (l.proxy_h as usize) * 4 * 3)
+                .unwrap_or(0);
+            ui.label(
+                RichText::new(format!(
+                    "RAM: {:.0} MB ({} cached) | VRAM: {:.0} MB | {} UI tex",
+                    cache_ram_bytes as f64 / (1024.0 * 1024.0),
+                    self.proxy_cache.len(),
+                    vram_bytes as f64 / (1024.0 * 1024.0),
+                    thumbs_done,
+                ))
+                .size(11.0)
+                .color(Color32::from_rgb(148, 163, 184)),
+            );
+            ui.label(
+                RichText::new(&self.gpu_summary)
+                    .size(10.5)
+                    .color(Color32::from_rgb(120, 130, 145)),
+            );
+        });
+    }
+
+    pub(super) fn render_tone_curve_editor(&mut self, ui: &mut egui::Ui) {
+        let w = (ui.available_width() - 24.0).clamp(160.0, 480.0);
+        let size = Vec2::new(w, (w * 0.65).clamp(140.0, 280.0));
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            Color32::from_rgb(22, 24, 28),
+            Stroke::new(1.0, Color32::from_rgb(55, 58, 66)),
+            egui::StrokeKind::Inside,
+        );
+
+        // 4x4 grid
+        let grid_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+        for i in 1..4 {
+            let t = i as f32 / 4.0;
+            let gx = rect.left() + rect.width() * t;
+            let gy = rect.top() + rect.height() * t;
+            painter.line_segment([Pos2::new(gx, rect.top()), Pos2::new(gx, rect.bottom())], grid_stroke);
+            painter.line_segment([Pos2::new(rect.left(), gy), Pos2::new(rect.right(), gy)], grid_stroke);
+        }
+
+        // Diagonal identity reference
+        painter.line_segment(
+            [rect.left_bottom(), rect.right_top()],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 40)),
+        );
+
+        // Background luminance histogram + under/overexposure clipping highlight
+        if let Some(loaded) = &self.loaded {
+            let luma = &loaded.histogram.luma;
+            let total: u64 = luma.iter().map(|&v| v as u64).sum();
+            let peak = luma[4..252].iter().copied().max().unwrap_or(1).max(1) as f32;
+            let bin_w = rect.width() / 256.0;
+            for (b, &cnt) in luma.iter().enumerate() {
+                if cnt == 0 {
+                    continue;
+                }
+                let h = ((cnt as f32 / peak).min(1.0)) * rect.height() * 0.88;
+                let x0 = rect.left() + b as f32 * bin_w;
+                let color = if b <= 2 {
+                    Color32::from_rgba_unmultiplied(64, 140, 255, 130)
+                } else if b >= 253 {
+                    Color32::from_rgba_unmultiplied(255, 72, 72, 130)
+                } else {
+                    Color32::from_rgba_unmultiplied(170, 180, 195, 48)
+                };
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(x0, rect.bottom() - h),
+                        Pos2::new((x0 + bin_w).max(x0 + 1.0), rect.bottom()),
+                    ),
+                    0.0,
+                    color,
+                );
+            }
+            if total > 0 {
+                let under_pct = (luma[0..=2].iter().map(|&v| v as u64).sum::<u64>() as f32
+                    / total as f32)
+                    * 100.0;
+                let over_pct = (luma[253..=255].iter().map(|&v| v as u64).sum::<u64>() as f32
+                    / total as f32)
+                    * 100.0;
+                if under_pct > 0.05 {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            rect.left_top(),
+                            Pos2::new(rect.left() + 4.0, rect.bottom()),
+                        ),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(64, 140, 255, 160),
+                    );
+                    painter.text(
+                        Pos2::new(rect.left() + 7.0, rect.bottom() - 4.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        format!("▼ {under_pct:.1}%"),
+                        egui::FontId::proportional(10.0),
+                        Color32::from_rgb(110, 175, 255),
+                    );
+                }
+                if over_pct > 0.05 {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(rect.right() - 4.0, rect.top()),
+                            rect.right_bottom(),
+                        ),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(255, 72, 72, 160),
+                    );
+                    painter.text(
+                        Pos2::new(rect.right() - 7.0, rect.top() + 4.0),
+                        egui::Align2::RIGHT_TOP,
+                        format!("▲ {over_pct:.1}%"),
+                        egui::FontId::proportional(10.0),
+                        Color32::from_rgb(255, 110, 110),
+                    );
+                }
+            }
+        }
+
+        if self.doc.develop.tone_curve.len() < 2 {
+            self.doc.develop.tone_curve = default_tone_curve();
+        }
+        self.doc
+            .develop
+            .tone_curve
+            .sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
+
+        let to_screen = |pt: [f32; 2]| -> Pos2 {
+            Pos2::new(
+                rect.left() + pt[0].clamp(0.0, 1.0) * rect.width(),
+                rect.bottom() - pt[1].clamp(0.0, 1.0) * rect.height(),
+            )
+        };
+        let to_norm = |pos: Pos2| -> [f32; 2] {
+            [
+                ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0),
+                ((rect.bottom() - pos.y) / rect.height().max(1.0)).clamp(0.0, 1.0),
+            ]
+        };
+
+        // Curve polyline
+        let mut line_pts = Vec::with_capacity(65);
+        for i in 0..=64 {
+            let x = i as f32 / 64.0;
+            let y = eval_tone_curve(&self.doc.develop.tone_curve, x);
+            line_pts.push(to_screen([x, y]));
+        }
+        painter.add(egui::Shape::line(
+            line_pts,
+            Stroke::new(2.0, Color32::from_rgb(235, 240, 248)),
+        ));
+
+        // Handle pointer interaction
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let hit = self
+                    .doc
+                    .develop
+                    .tone_curve
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        let da = to_screen(**a).distance(pos);
+                        let db = to_screen(**b).distance(pos);
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .filter(|(_, pt)| to_screen(**pt).distance(pos) < 12.0)
+                    .map(|(i, _)| i);
+
+                if let Some(idx) = hit {
+                    self.active_curve_point = Some(idx);
+                } else {
+                    let norm = to_norm(pos);
+                    self.doc.develop.tone_curve.push(norm);
+                    self.doc.develop.tone_curve.sort_by(|a, b| {
+                        a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    self.active_curve_point = self
+                        .doc
+                        .develop
+                        .tone_curve
+                        .iter()
+                        .position(|p| (p[0] - norm[0]).abs() < 1e-4 && (p[1] - norm[1]).abs() < 1e-4);
+                    self.mark_dirty_and_push_history(Some("tone_curve"));
+                }
+            }
+        } else if resp.dragged_by(egui::PointerButton::Primary) {
+            if let (Some(idx), Some(pos)) = (self.active_curve_point, resp.interact_pointer_pos()) {
+                let len = self.doc.develop.tone_curve.len();
+                if idx < len {
+                    let mut norm = to_norm(pos);
+                    if idx == 0 {
+                        norm[0] = 0.0;
+                    } else if idx + 1 == len {
+                        norm[0] = 1.0;
+                    } else {
+                        let min_x = self.doc.develop.tone_curve[idx - 1][0] + 0.02;
+                        let max_x = self.doc.develop.tone_curve[idx + 1][0] - 0.02;
+                        norm[0] = norm[0].clamp(min_x, max_x);
+                    }
+                    self.doc.develop.tone_curve[idx] = norm;
+                    self.mark_dirty_and_push_history(Some("tone_curve"));
+                }
+            }
+        } else if resp.drag_stopped() {
+            self.active_curve_point = None;
+            self.end_drag_if_any();
+        } else if resp.secondary_clicked() || resp.double_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let len = self.doc.develop.tone_curve.len();
+                if len > 2 {
+                    if let Some((idx, _)) = self
+                        .doc
+                        .develop
+                        .tone_curve
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i > 0 && *i + 1 < len)
+                        .find(|(_, pt)| to_screen(**pt).distance(pos) < 12.0)
+                    {
+                        self.doc.develop.tone_curve.remove(idx);
+                        self.mark_dirty_and_push_history(None);
+                    }
+                }
+            }
+        }
+
+        // Draw control points
+        for (i, pt) in self.doc.develop.tone_curve.iter().enumerate() {
+            let p = to_screen(*pt);
+            let active = self.active_curve_point == Some(i);
+            painter.circle(
+                p,
+                if active { 5.5 } else { 4.2 },
+                if active {
+                    Color32::from_rgb(96, 165, 250)
+                } else {
+                    Color32::WHITE
+                },
+                Stroke::new(1.5, Color32::from_rgb(20, 24, 32)),
+            );
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Click/drag to add, right-click to remove").weak().size(10.5));
+            if ui.small_button("Reset").clicked() {
+                self.doc.develop.tone_curve = default_tone_curve();
+                self.mark_dirty_and_push_history(None);
+            }
+        });
+    }
+
+    pub(super) fn slider_f32(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        group: &str,
+        range: std::ops::RangeInclusive<f32>,
+        default_val: f32,
+        accessor: impl Fn(&mut DevelopParams) -> &mut f32,
+    ) {
+        let mut val = *accessor(&mut self.doc.develop);
+        let resp = ui.add(egui::Slider::new(&mut val, range).text(label));
+        if resp.double_clicked() {
+            val = default_val;
+            *accessor(&mut self.doc.develop) = val;
+            self.mark_dirty_and_push_history(None);
+        } else if resp.changed() {
+            *accessor(&mut self.doc.develop) = val;
+            self.mark_dirty_and_push_history(Some(group));
+        }
+        if resp.drag_stopped() {
+            self.end_drag_if_any();
+        }
+    }
+
+}

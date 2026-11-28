@@ -1,0 +1,553 @@
+use super::*;
+
+impl RawSuiteDevelopApp {
+    pub(super) fn render_viewport(&mut self, ui: &mut egui::Ui) {
+        let avail = ui.available_rect_before_wrap();
+        let response = ui.allocate_rect(avail, Sense::click_and_drag());
+
+        if self.is_folder_scanning || self.is_loading {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+            let card_rect = Rect::from_center_size(avail.center(), Vec2::new(340.0, 92.0));
+            ui.painter().rect(
+                card_rect,
+                CornerRadius::same(10),
+                Color32::from_rgba_unmultiplied(24, 27, 34, 235),
+                Stroke::new(1.0, Color32::from_rgb(56, 62, 74)),
+                egui::StrokeKind::Inside,
+            );
+
+            let (title, subtitle) = if self.is_folder_scanning {
+                (
+                    "Scanning folder & reading sidecars...".to_string(),
+                    self.scanning_folder_name
+                        .clone()
+                        .unwrap_or_else(|| "Loading image list".to_string()),
+                )
+            } else {
+                let active_name = self
+                    .selected_idx
+                    .and_then(|i| self.filmstrip.get(i))
+                    .map(|it| it.filename.clone())
+                    .unwrap_or_else(|| "RAW image".to_string());
+                ("Decoding & demosaicing RAW...".to_string(), active_name)
+            };
+
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card_rect.shrink(14.0)));
+            child.centered_and_justified(|ui| {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(22.0));
+                    ui.add_space(10.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).size(13.5).strong().color(Color32::WHITE));
+                        ui.label(
+                            RichText::new(subtitle)
+                                .size(11.5)
+                                .color(Color32::from_rgb(160, 170, 185)),
+                        );
+                    });
+                });
+            });
+            return;
+        }
+
+        let Some(loaded) = &self.loaded else {
+            ui.painter().text(
+                avail.center() - Vec2::new(0.0, 14.0),
+                egui::Align2::CENTER_CENTER,
+                "Open a RAW / image file or folder to start",
+                egui::FontId::proportional(16.0),
+                Color32::from_gray(180),
+            );
+            return;
+        };
+
+        let Some(tex_id) = loaded.egui_tex_id else {
+            ui.painter().text(
+                avail.center(),
+                egui::Align2::CENTER_CENTER,
+                "wgpu renderer unavailable",
+                egui::FontId::proportional(16.0),
+                Color32::LIGHT_RED,
+            );
+            return;
+        };
+
+        // Zoom & Pan interactions
+        if response.double_clicked() {
+            self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;
+            if !self.ui_state.fit_to_screen {
+                self.ui_state.zoom = 1.0;
+            }
+            self.pan = Vec2::ZERO;
+            self.ui_state_dirty = true;
+        }
+
+        if response.hovered() {
+            let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll_y.abs() > 0.1 {
+                if self.ui_state.fit_to_screen {
+                    let fit_z = compute_fit_zoom(avail.size(), loaded.proxy_w, loaded.proxy_h);
+                    self.ui_state.zoom = fit_z;
+                    self.ui_state.fit_to_screen = false;
+                }
+                let factor = (1.0 + scroll_y * 0.0025).clamp(0.5, 2.0);
+                self.ui_state.zoom = (self.ui_state.zoom * factor).clamp(0.05, 8.0);
+                self.ui_state_dirty = true;
+            }
+        }
+
+        if !self.crop_mode {
+            let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
+            let near_split = self.ui_state.view_mode == ViewMode::SplitCompare
+                && response
+                    .hover_pos()
+                    .or_else(|| response.interact_pointer_pos())
+                    .is_some_and(|p| (p.x - split_x).abs() < 24.0);
+            if near_split || self.dragging_split {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                self.dragging_split = near_split;
+            }
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if self.dragging_split && self.ui_state.view_mode == ViewMode::SplitCompare {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        self.ui_state.split_pos =
+                            ((pos.x - avail.left()) / avail.width().max(1.0)).clamp(0.02, 0.98);
+                        self.ui_state_dirty = true;
+                    }
+                } else {
+                    self.pan += response.drag_delta();
+                }
+            }
+            if response.drag_stopped() {
+                self.dragging_split = false;
+            }
+        } else {
+            self.dragging_split = false;
+        }
+
+        // Compute display dimensions: when not in crop_mode, respect the cropped aspect ratio
+        // so cropped images are never stretched to the uncropped frame.
+        let (disp_w, disp_h) = if !self.crop_mode {
+            if let Some(r) = &self.doc.crop.region {
+                (
+                    ((loaded.proxy_w as f32) * r.width.max(0.01)).round().max(1.0) as u32,
+                    ((loaded.proxy_h as f32) * r.height.max(0.01)).round().max(1.0) as u32,
+                )
+            } else {
+                (loaded.proxy_w, loaded.proxy_h)
+            }
+        } else {
+            (loaded.proxy_w, loaded.proxy_h)
+        };
+
+        let effective_zoom = if self.ui_state.fit_to_screen {
+            compute_fit_zoom(avail.size(), disp_w, disp_h)
+        } else {
+            self.ui_state.zoom
+        };
+
+        let img_size = Vec2::new(
+            disp_w as f32 * effective_zoom,
+            disp_h as f32 * effective_zoom,
+        );
+        let center = avail.center() + self.pan;
+        let img_rect = Rect::from_center_size(center, img_size);
+
+        let painter = ui.painter_at(avail);
+
+        match self.ui_state.view_mode {
+            ViewMode::Develop => {
+                painter.image(
+                    tex_id,
+                    img_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            ViewMode::SplitCompare => {
+                let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
+                if let Some(before_id) = loaded.egui_before_tex_id {
+                    let left_clip = Rect::from_min_max(avail.min, Pos2::new(split_x, avail.max.y));
+                    ui.painter().with_clip_rect(left_clip).image(
+                        before_id,
+                        img_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                let right_clip = Rect::from_min_max(Pos2::new(split_x, avail.min.y), avail.max);
+                ui.painter().with_clip_rect(right_clip).image(
+                    tex_id,
+                    img_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+
+                painter.line_segment(
+                    [Pos2::new(split_x, avail.top()), Pos2::new(split_x, avail.bottom())],
+                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(240, 240, 240, 220)),
+                );
+                let handle_center = Pos2::new(split_x, avail.center().y);
+                painter.circle_filled(handle_center, 11.0, Color32::from_rgba_unmultiplied(25, 32, 46, 220));
+                painter.circle_stroke(handle_center, 11.0, Stroke::new(1.5, Color32::from_rgb(220, 230, 245)));
+                painter.text(
+                    handle_center,
+                    egui::Align2::CENTER_CENTER,
+                    "⇔",
+                    egui::FontId::proportional(11.0),
+                    Color32::WHITE,
+                );
+                painter.text(
+                    Pos2::new(avail.left() + 12.0, avail.top() + 12.0),
+                    egui::Align2::LEFT_TOP,
+                    "BEFORE",
+                    egui::FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+                painter.text(
+                    Pos2::new(avail.right() - 12.0, avail.top() + 12.0),
+                    egui::Align2::RIGHT_TOP,
+                    "AFTER",
+                    egui::FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+
+        if self.ui_state.show_focus_point && !self.crop_mode {
+            if let Some(fp) = &loaded.raw.metadata.focus_point {
+                let (u, v, bw, bh) = if let Some(cr) = &self.doc.crop.region {
+                    (
+                        (fp.norm_x - cr.x) / cr.width.max(1e-4),
+                        (fp.norm_y - cr.y) / cr.height.max(1e-4),
+                        fp.box_w.unwrap_or(0.035) / cr.width.max(1e-4),
+                        fp.box_h.unwrap_or(0.035) / cr.height.max(1e-4),
+                    )
+                } else {
+                    (
+                        fp.norm_x,
+                        fp.norm_y,
+                        fp.box_w.unwrap_or(0.035),
+                        fp.box_h.unwrap_or(0.035),
+                    )
+                };
+                if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
+                    let fx = img_rect.left() + u * img_rect.width();
+                    let fy = img_rect.top() + v * img_rect.height();
+                    let fw = (bw * img_rect.width()).max(18.0);
+                    let fh = (bh * img_rect.height()).max(18.0);
+                    let fp_rect = Rect::from_center_size(Pos2::new(fx, fy), Vec2::new(fw, fh));
+                    painter.rect_stroke(
+                        fp_rect,
+                        2.0,
+                        Stroke::new(1.8, Color32::from_rgb(56, 232, 140)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+        }
+
+        if self.crop_mode {
+            self.render_crop_overlay(ui, &painter, img_rect, &response);
+        }
+    }
+
+    pub(super) fn render_crop_overlay(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        response: &egui::Response,
+    ) {
+        let mut r = self.doc.crop.region.clone().unwrap_or_default();
+        let crop_rect = Rect::from_min_size(
+            Pos2::new(
+                img_rect.left() + r.x * img_rect.width(),
+                img_rect.top() + r.y * img_rect.height(),
+            ),
+            Vec2::new(r.width * img_rect.width(), r.height * img_rect.height()),
+        );
+
+        let hit_kind = |pos: Pos2, cr: Rect| -> Option<CropDragKind> {
+            let tol = 14.0;
+            let near_l = (pos.x - cr.left()).abs() < tol;
+            let near_r = (pos.x - cr.right()).abs() < tol;
+            let near_t = (pos.y - cr.top()).abs() < tol;
+            let near_b = (pos.y - cr.bottom()).abs() < tol;
+            if near_l && near_t {
+                Some(CropDragKind::TopLeft)
+            } else if near_r && near_t {
+                Some(CropDragKind::TopRight)
+            } else if near_l && near_b {
+                Some(CropDragKind::BottomLeft)
+            } else if near_r && near_b {
+                Some(CropDragKind::BottomRight)
+            } else if near_t && pos.x >= cr.left() && pos.x <= cr.right() {
+                Some(CropDragKind::Top)
+            } else if near_b && pos.x >= cr.left() && pos.x <= cr.right() {
+                Some(CropDragKind::Bottom)
+            } else if near_l && pos.y >= cr.top() && pos.y <= cr.bottom() {
+                Some(CropDragKind::Left)
+            } else if near_r && pos.y >= cr.top() && pos.y <= cr.bottom() {
+                Some(CropDragKind::Right)
+            } else if cr.contains(pos) {
+                Some(CropDragKind::Move)
+            } else {
+                None
+            }
+        };
+
+        if let Some(hover_pos) = response.hover_pos() {
+            let icon = match self.crop_drag.or_else(|| hit_kind(hover_pos, crop_rect)) {
+                Some(CropDragKind::TopLeft | CropDragKind::BottomRight) => Some(egui::CursorIcon::ResizeNwSe),
+                Some(CropDragKind::TopRight | CropDragKind::BottomLeft) => Some(egui::CursorIcon::ResizeNeSw),
+                Some(CropDragKind::Left | CropDragKind::Right) => Some(egui::CursorIcon::ResizeHorizontal),
+                Some(CropDragKind::Top | CropDragKind::Bottom) => Some(egui::CursorIcon::ResizeVertical),
+                Some(CropDragKind::Move) => Some(egui::CursorIcon::Grab),
+                None => None,
+            };
+            if let Some(ic) = icon {
+                ui.ctx().set_cursor_icon(ic);
+            }
+        }
+
+        // Handle drag start / move / stop
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.crop_drag = hit_kind(pos, crop_rect);
+                let img_aspect = img_rect.width() / img_rect.height().max(1.0);
+                self.crop_drag_aspect = if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                    Some((rw as f32 / rh as f32) / img_aspect)
+                } else {
+                    Some(r.width / r.height.max(1e-4))
+                };
+            }
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            if let Some(kind) = self.crop_drag {
+                let d = response.drag_delta();
+                let dx = d.x / img_rect.width().max(1.0);
+                let dy = d.y / img_rect.height().max(1.0);
+                let min_sz = 0.05_f32;
+                let mod_constrain = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl);
+                let locked_ratio = if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
+                    let img_aspect = img_rect.width() / img_rect.height().max(1.0);
+                    Some((rw as f32 / rh as f32) / img_aspect)
+                } else if mod_constrain {
+                    self.crop_drag_aspect
+                } else {
+                    None
+                };
+
+                let right_edge = r.x + r.width;
+                let bottom_edge = r.y + r.height;
+
+                match kind {
+                    CropDragKind::Move => {
+                        r.x = (r.x + dx).clamp(0.0, 1.0 - r.width);
+                        r.y = (r.y + dy).clamp(0.0, 1.0 - r.height);
+                    }
+                    CropDragKind::Left => {
+                        let new_x = (r.x + dx).clamp(0.0, right_edge - min_sz);
+                        r.width = right_edge - new_x;
+                        r.x = new_x;
+                        if let Some(ratio) = locked_ratio {
+                            let cy = r.y + r.height * 0.5;
+                            let mut h = (r.width / ratio).clamp(min_sz, 1.0);
+                            if h * ratio > right_edge {
+                                h = right_edge / ratio;
+                            }
+                            r.height = h;
+                            r.width = h * ratio;
+                            r.x = right_edge - r.width;
+                            r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                        }
+                    }
+                    CropDragKind::Right => {
+                        r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                        if let Some(ratio) = locked_ratio {
+                            let cy = r.y + r.height * 0.5;
+                            let h = (r.width / ratio).clamp(min_sz, 1.0);
+                            r.height = h;
+                            r.width = (h * ratio).min(1.0 - r.x);
+                            r.height = r.width / ratio;
+                            r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
+                        }
+                    }
+                    CropDragKind::Top => {
+                        let new_y = (r.y + dy).clamp(0.0, bottom_edge - min_sz);
+                        r.height = bottom_edge - new_y;
+                        r.y = new_y;
+                        if let Some(ratio) = locked_ratio {
+                            let cx = r.x + r.width * 0.5;
+                            let w = (r.height * ratio).clamp(min_sz, 1.0);
+                            r.width = w;
+                            r.height = (w / ratio).min(bottom_edge);
+                            r.width = r.height * ratio;
+                            r.y = bottom_edge - r.height;
+                            r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                        }
+                    }
+                    CropDragKind::Bottom => {
+                        r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                        if let Some(ratio) = locked_ratio {
+                            let cx = r.x + r.width * 0.5;
+                            let w = (r.height * ratio).clamp(min_sz, 1.0);
+                            r.width = w;
+                            r.height = (w / ratio).min(1.0 - r.y);
+                            r.width = r.height * ratio;
+                            r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
+                        }
+                    }
+                    CropDragKind::TopLeft => {
+                        let new_x = (r.x + dx).clamp(0.0, right_edge - min_sz);
+                        let new_y = (r.y + dy).clamp(0.0, bottom_edge - min_sz);
+                        r.width = right_edge - new_x;
+                        r.height = bottom_edge - new_y;
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = right_edge.min(bottom_edge * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, bottom_edge);
+                            r.width = r.height * ratio;
+                        }
+                        r.x = right_edge - r.width;
+                        r.y = bottom_edge - r.height;
+                    }
+                    CropDragKind::TopRight => {
+                        let new_y = (r.y + dy).clamp(0.0, bottom_edge - min_sz);
+                        r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                        r.height = bottom_edge - new_y;
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = (1.0 - r.x).min(bottom_edge * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, bottom_edge);
+                            r.width = r.height * ratio;
+                        }
+                        r.y = bottom_edge - r.height;
+                    }
+                    CropDragKind::BottomLeft => {
+                        let new_x = (r.x + dx).clamp(0.0, right_edge - min_sz);
+                        r.width = right_edge - new_x;
+                        r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = right_edge.min((1.0 - r.y) * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, 1.0 - r.y);
+                            r.width = r.height * ratio;
+                        }
+                        r.x = right_edge - r.width;
+                    }
+                    CropDragKind::BottomRight => {
+                        r.width = (r.width + dx).clamp(min_sz, 1.0 - r.x);
+                        r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
+                        if let Some(ratio) = locked_ratio {
+                            let max_w = (1.0 - r.x).min((1.0 - r.y) * ratio);
+                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
+                                .clamp(min_sz, max_w);
+                            r.width = w;
+                            r.height = (w / ratio).clamp(min_sz, 1.0 - r.y);
+                            r.width = r.height * ratio;
+                        }
+                    }
+                }
+
+                self.doc.crop.region = Some(r.clone());
+                self.mark_dirty_and_push_history(Some("crop"));
+            } else {
+                // Dragging outside the crop box pans the view cleanly
+                self.pan += response.drag_delta();
+            }
+        } else if response.drag_stopped() {
+            if self.crop_drag.take().is_some() {
+                self.crop_drag_aspect = None;
+                self.end_drag_if_any();
+            }
+        }
+
+        // Recompute rect after drag
+        let crop_rect = Rect::from_min_size(
+            Pos2::new(
+                img_rect.left() + r.x * img_rect.width(),
+                img_rect.top() + r.y * img_rect.height(),
+            ),
+            Vec2::new(r.width * img_rect.width(), r.height * img_rect.height()),
+        );
+
+        // Darken outside crop region
+        let dim = Color32::from_rgba_unmultiplied(0, 0, 0, 145);
+        painter.rect_filled(
+            Rect::from_min_max(img_rect.min, Pos2::new(img_rect.right(), crop_rect.top())),
+            0.0,
+            dim,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(Pos2::new(img_rect.left(), crop_rect.bottom()), img_rect.max),
+            0.0,
+            dim,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(img_rect.left(), crop_rect.top()),
+                Pos2::new(crop_rect.left(), crop_rect.bottom()),
+            ),
+            0.0,
+            dim,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(crop_rect.right(), crop_rect.top()),
+                Pos2::new(img_rect.right(), crop_rect.bottom()),
+            ),
+            0.0,
+            dim,
+        );
+
+        // Rule of thirds grid
+        let third_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 95));
+        for i in 1..3 {
+            let t = i as f32 / 3.0;
+            let gx = crop_rect.left() + crop_rect.width() * t;
+            let gy = crop_rect.top() + crop_rect.height() * t;
+            painter.line_segment(
+                [Pos2::new(gx, crop_rect.top()), Pos2::new(gx, crop_rect.bottom())],
+                third_stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(crop_rect.left(), gy), Pos2::new(crop_rect.right(), gy)],
+                third_stroke,
+            );
+        }
+
+        // Crop border & handles
+        painter.rect_stroke(
+            crop_rect,
+            0.0,
+            Stroke::new(2.0, Color32::WHITE),
+            egui::StrokeKind::Inside,
+        );
+        for pt in [
+            crop_rect.left_top(),
+            crop_rect.right_top(),
+            crop_rect.left_bottom(),
+            crop_rect.right_bottom(),
+            Pos2::new(crop_rect.center().x, crop_rect.top()),
+            Pos2::new(crop_rect.center().x, crop_rect.bottom()),
+            Pos2::new(crop_rect.left(), crop_rect.center().y),
+            Pos2::new(crop_rect.right(), crop_rect.center().y),
+        ] {
+            painter.rect_filled(
+                Rect::from_center_size(pt, Vec2::splat(8.0)),
+                1.0,
+                Color32::WHITE,
+            );
+        }
+    }
+
+}

@@ -1,0 +1,280 @@
+use super::*;
+
+impl RawSuiteDevelopApp {
+    pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let mut undo_req = false;
+        let mut redo_req = false;
+        let mut step_delta: Option<isize> = None;
+
+        ctx.input(|i| {
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E) {
+                if self.loaded.is_some() {
+                    self.show_export_modal = true;
+                }
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
+                undo_req = true;
+            }
+            if i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
+                redo_req = true;
+            }
+            if i.key_pressed(egui::Key::F1) || (i.modifiers.shift && i.key_pressed(egui::Key::Slash)) {
+                self.show_help_modal = !self.show_help_modal;
+            }
+            if i.key_pressed(egui::Key::Escape) {
+                if self.crop_mode {
+                    self.crop_mode = false;
+                    self.crop_drag = None;
+                    self.crop_drag_aspect = None;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                } else {
+                    self.show_help_modal = false;
+                    self.show_settings_modal = false;
+                    self.show_about_modal = false;
+                }
+            }
+            if self.crop_mode && i.key_pressed(egui::Key::Enter) {
+                self.crop_mode = false;
+                self.crop_drag = None;
+                self.crop_drag_aspect = None;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if i.key_pressed(egui::Key::C) && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift {
+                self.crop_mode = !self.crop_mode;
+                self.crop_drag = None;
+                self.crop_drag_aspect = None;
+                if self.crop_mode && self.doc.crop.region.is_none() {
+                    self.doc.crop.region = Some(rawsuite_develop_core::CropRegion::default());
+                }
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if i.key_pressed(egui::Key::J) {
+                self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
+                self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if i.key_pressed(egui::Key::K) && !i.modifiers.ctrl {
+                self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
+                self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if i.key_pressed(egui::Key::F) && !i.modifiers.ctrl {
+                self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
+                self.ui_state_dirty = true;
+            }
+            if i.key_pressed(egui::Key::Backslash) {
+                self.ui_state.view_mode = match self.ui_state.view_mode {
+                    ViewMode::Develop => ViewMode::SplitCompare,
+                    ViewMode::SplitCompare => ViewMode::Develop,
+                };
+                self.ui_state_dirty = true;
+            }
+            if i.key_pressed(egui::Key::Z) && !i.modifiers.ctrl {
+                self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;
+                if !self.ui_state.fit_to_screen {
+                    self.ui_state.zoom = 1.0;
+                }
+                self.pan = Vec2::ZERO;
+                self.ui_state_dirty = true;
+            }
+            if i.key_pressed(egui::Key::ArrowRight) {
+                step_delta = Some(1);
+            } else if i.key_pressed(egui::Key::ArrowLeft) {
+                step_delta = Some(-1);
+            }
+        });
+
+        if undo_req {
+            self.undo();
+        }
+        if redo_req {
+            self.redo();
+        }
+        if let Some(d) = step_delta {
+            self.step_selection(d);
+        }
+    }
+
+    pub(super) fn render_top_bar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("RawSuite: Develop").strong().size(15.0));
+            ui.separator();
+
+            if ui.button("Open File...").clicked() {
+                if let Some(paths) = rfd::FileDialog::new()
+                    .add_filter(
+                        "Images & RAW",
+                        &[
+                            "arw", "cr2", "cr3", "dng", "nef", "raf", "orf", "rw2", "jpg", "jpeg",
+                            "png", "tif", "tiff",
+                        ],
+                    )
+                    .pick_files()
+                {
+                    if paths.len() == 1 {
+                        let path = &paths[0];
+                        if let Some(parent) = path.parent() {
+                            self.open_folder(parent, Some(path));
+                        }
+                    } else if !paths.is_empty() {
+                        self.open_file_list(paths, None);
+                    }
+                }
+            }
+
+            if ui.button("Open Folder...").clicked() {
+                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                    self.open_folder(&folder, None);
+                }
+            }
+
+            ui.separator();
+            ui.label("Panels:");
+            if ui
+                .selectable_label(self.ui_state.show_left_drawer, "Left")
+                .clicked()
+            {
+                self.ui_state.show_left_drawer = !self.ui_state.show_left_drawer;
+                self.ui_state_dirty = true;
+            }
+            if ui
+                .selectable_label(self.ui_state.show_right_inspector, "Inspector")
+                .clicked()
+            {
+                self.ui_state.show_right_inspector = !self.ui_state.show_right_inspector;
+                self.ui_state_dirty = true;
+            }
+            if ui
+                .selectable_label(self.ui_state.show_filmstrip, "Filmstrip")
+                .clicked()
+            {
+                self.ui_state.show_filmstrip = !self.ui_state.show_filmstrip;
+                self.ui_state_dirty = true;
+            }
+
+            ui.separator();
+            ui.label("Filter:");
+            let prev_filter = self.ui_state.filmstrip_filter;
+            ui.selectable_value(&mut self.ui_state.filmstrip_filter, FilmstripFilter::All, "All");
+            ui.selectable_value(
+                &mut self.ui_state.filmstrip_filter,
+                FilmstripFilter::Picked,
+                "✓ Picked",
+            );
+            ui.selectable_value(
+                &mut self.ui_state.filmstrip_filter,
+                FilmstripFilter::Rated1Plus,
+                "* 1+",
+            );
+            ui.selectable_value(
+                &mut self.ui_state.filmstrip_filter,
+                FilmstripFilter::Edited,
+                "✎ Edited",
+            );
+            if self.ui_state.filmstrip_filter != prev_filter {
+                self.ui_state_dirty = true;
+            }
+
+            ui.separator();
+            let prev_vm = self.ui_state.view_mode;
+            ui.selectable_value(&mut self.ui_state.view_mode, ViewMode::Develop, "Develop");
+            ui.selectable_value(
+                &mut self.ui_state.view_mode,
+                ViewMode::SplitCompare,
+                "Before / After [\\]",
+            );
+            if self.ui_state.view_mode != prev_vm {
+                self.ui_state_dirty = true;
+            }
+
+            ui.separator();
+            if ui.selectable_label(self.ui_state.fit_to_screen, "Fit").clicked() {
+                self.ui_state.fit_to_screen = true;
+                self.pan = Vec2::ZERO;
+                self.ui_state_dirty = true;
+            }
+            if ui
+                .selectable_label(
+                    !self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01,
+                    "1:1",
+                )
+                .clicked()
+            {
+                self.ui_state.fit_to_screen = false;
+                self.ui_state.zoom = 1.0;
+                self.pan = Vec2::ZERO;
+                self.ui_state_dirty = true;
+            }
+            if ui
+                .selectable_label(self.ui_state.clipping_overlay, "Clip [J]")
+                .clicked()
+            {
+                self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
+                self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if ui
+                .selectable_label(self.ui_state.focus_peaking, "Peak [K]")
+                .on_hover_text("Toggle GPU focus peaking overlay [K]")
+                .clicked()
+            {
+                self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
+                self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
+            }
+            if ui
+                .selectable_label(self.ui_state.show_focus_point, "Focus [F]")
+                .on_hover_text("Toggle camera AF focus point box [F]")
+                .clicked()
+            {
+                self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
+                self.ui_state_dirty = true;
+            }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .selectable_label(self.show_about_modal, "ℹ About")
+                    .on_hover_text("About RawSuite: Develop")
+                    .clicked()
+                {
+                    self.show_about_modal = !self.show_about_modal;
+                }
+                if ui
+                    .selectable_label(self.show_help_modal, "?")
+                    .on_hover_text("Keyboard Shortcuts [F1 / ?]")
+                    .clicked()
+                {
+                    self.show_help_modal = !self.show_help_modal;
+                }
+                if ui
+                    .selectable_label(self.show_settings_modal, "⚙ Settings")
+                    .on_hover_text("RawSuite: Develop Settings")
+                    .clicked()
+                {
+                    self.show_settings_modal = !self.show_settings_modal;
+                }
+                if ui.button("Save Sidecar").clicked() {
+                    self.save_current_sidecars();
+                }
+            });
+        });
+    }
+
+}
