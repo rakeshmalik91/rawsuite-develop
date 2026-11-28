@@ -94,7 +94,7 @@ impl RawImage {
         out
     }
 
-    /// Builds a bilinearly downscaled linear CIE XYZ `Rgba32Float` proxy capped at `max_edge`
+    /// Builds a Lanczos-2 downscaled linear CIE XYZ `Rgba32Float` proxy capped at `max_edge`
     /// on the longest side (`0` = full resolution, capped at 16384 GPU texture limit).
     pub fn build_linear_proxy_xyz(&self, max_edge: u32) -> (u32, u32, Vec<f32>) {
         let effective_max = if max_edge == 0 { 16384 } else { max_edge.min(16384) };
@@ -109,47 +109,101 @@ impl RawImage {
 
         let src_w = self.width as usize;
         let src_h = self.height as usize;
-        let m = self.color_matrix;
-        let mut out = vec![0.0_f32; (dst_w as usize) * (dst_h as usize) * 4];
+        let dw = dst_w as usize;
+        let dh = dst_h as usize;
 
-        out.par_chunks_exact_mut((dst_w as usize) * 4)
+        let x_taps = precompute_lanczos2_taps(src_w, dw);
+        let y_taps = precompute_lanczos2_taps(src_h, dh);
+
+        // Pass 1: Horizontal Lanczos-2 (src_w x src_h -> dw x src_h, linear RGB)
+        let mut horiz = vec![0.0_f32; dw * src_h * 3];
+        horiz
+            .par_chunks_exact_mut(dw * 3)
             .enumerate()
-            .for_each(|(dy, row)| {
-                let fy = ((dy as f64 + 0.5) * src_h as f64 / dst_h as f64) - 0.5;
-                let fy = fy.clamp(0.0, (src_h.saturating_sub(1)) as f64);
-                let y0 = fy.floor() as usize;
-                let y1 = (y0 + 1).min(src_h - 1);
-                let ty = (fy - y0 as f64) as f32;
-
-                for dx in 0..(dst_w as usize) {
-                    let fx = ((dx as f64 + 0.5) * src_w as f64 / dst_w as f64) - 0.5;
-                    let fx = fx.clamp(0.0, (src_w.saturating_sub(1)) as f64);
-                    let x0 = fx.floor() as usize;
-                    let x1 = (x0 + 1).min(src_w - 1);
-                    let tx = (fx - x0 as f64) as f32;
-
-                    let i00 = (y0 * src_w + x0) * 3;
-                    let i10 = (y0 * src_w + x1) * 3;
-                    let i01 = (y1 * src_w + x0) * 3;
-                    let i11 = (y1 * src_w + x1) * 3;
-
-                    let mut rgb = [0.0_f32; 3];
-                    for c in 0..3 {
-                        let top = self.data[i00 + c] * (1.0 - tx) + self.data[i10 + c] * tx;
-                        let bot = self.data[i01 + c] * (1.0 - tx) + self.data[i11 + c] * tx;
-                        rgb[c] = top * (1.0 - ty) + bot * ty;
+            .for_each(|(sy, dst_row)| {
+                let src_row = &self.data[(sy * src_w * 3)..((sy + 1) * src_w * 3)];
+                for (dx, &(start, end, ref weights)) in x_taps.iter().enumerate() {
+                    let mut r = 0.0_f32;
+                    let mut g = 0.0_f32;
+                    let mut b = 0.0_f32;
+                    for (k, sx) in (start..end).enumerate() {
+                        let w = weights[k];
+                        let s = sx * 3;
+                        r += src_row[s] * w;
+                        g += src_row[s + 1] * w;
+                        b += src_row[s + 2] * w;
                     }
+                    let o = dx * 3;
+                    dst_row[o] = r.max(0.0);
+                    dst_row[o + 1] = g.max(0.0);
+                    dst_row[o + 2] = b.max(0.0);
+                }
+            });
+
+        // Pass 2: Vertical Lanczos-2 (dw x src_h -> dw x dh, linear RGB -> CIE XYZ)
+        let m = self.color_matrix;
+        let mut out = vec![0.0_f32; dw * dh * 4];
+        out.par_chunks_exact_mut(dw * 4)
+            .enumerate()
+            .for_each(|(dy, out_row)| {
+                let (start, end, ref weights) = y_taps[dy];
+                for dx in 0..dw {
+                    let mut r = 0.0_f32;
+                    let mut g = 0.0_f32;
+                    let mut b = 0.0_f32;
+                    for (k, sy) in (start..end).enumerate() {
+                        let w = weights[k];
+                        let s = (sy * dw + dx) * 3;
+                        r += horiz[s] * w;
+                        g += horiz[s + 1] * w;
+                        b += horiz[s + 2] * w;
+                    }
+                    let rgb = [r.max(0.0), g.max(0.0), b.max(0.0)];
                     let xyz = mat3_transform(&m, &rgb);
                     let o = dx * 4;
-                    row[o] = xyz[0];
-                    row[o + 1] = xyz[1];
-                    row[o + 2] = xyz[2];
-                    row[o + 3] = 1.0;
+                    out_row[o] = xyz[0];
+                    out_row[o + 1] = xyz[1];
+                    out_row[o + 2] = xyz[2];
+                    out_row[o + 3] = 1.0;
                 }
             });
 
         (dst_w, dst_h, out)
     }
+}
+
+fn lanczos2_kernel(x: f64) -> f64 {
+    let ax = x.abs();
+    if ax < 1e-8 {
+        1.0
+    } else if ax >= 2.0 {
+        0.0
+    } else {
+        let px = std::f64::consts::PI * ax;
+        (px.sin() / px) * ((px * 0.5).sin() / (px * 0.5))
+    }
+}
+
+fn precompute_lanczos2_taps(src_len: usize, dst_len: usize) -> Vec<(usize, usize, Vec<f32>)> {
+    let ratio = (src_len as f64 / dst_len as f64).max(1.0);
+    let support = 2.0 * ratio;
+    (0..dst_len)
+        .map(|d| {
+            let center = ((d as f64 + 0.5) * src_len as f64 / dst_len as f64) - 0.5;
+            let start = (center - support).floor().max(0.0) as usize;
+            let end = ((center + support).ceil() as usize + 1).min(src_len);
+            let mut weights = Vec::with_capacity(end.saturating_sub(start));
+            let mut sum = 0.0_f64;
+            for s in start..end {
+                let w = lanczos2_kernel((s as f64 - center) / ratio);
+                weights.push(w);
+                sum += w;
+            }
+            let inv = if sum.abs() > 1e-12 { 1.0 / sum } else { 1.0 };
+            let weights_f32: Vec<f32> = weights.into_iter().map(|w| (w * inv) as f32).collect();
+            (start, end, weights_f32)
+        })
+        .collect()
 }
 
 /// Abstraction for RAW (and fallback image) decoding backends.
@@ -636,5 +690,47 @@ mod tests {
         assert!(is_supported_image(Path::new("photo.raf")));
         assert!(is_supported_image(Path::new("photo.jpg")));
         assert!(!is_supported_image(Path::new("notes.txt")));
+    }
+
+    #[test]
+    fn lanczos2_proxy_preserves_color_and_bounds() {
+        // Uniform linear RGB must downscale with zero color shift.
+        let uniform = RawImage {
+            width: 300,
+            height: 200,
+            data: vec![0.18, 0.35, 0.72].repeat(300 * 200),
+            color_matrix: LINEAR_SRGB_TO_XYZ,
+            wb_coeffs: [1.0, 1.0, 1.0],
+            preview_jpeg: None,
+            metadata: ImageMetadata::default(),
+        };
+        let (pw, ph, xyz) = uniform.build_linear_proxy_xyz(120);
+        assert_eq!((pw, ph), (120, 80));
+        let expected = mat3_transform(&LINEAR_SRGB_TO_XYZ, &[0.18, 0.35, 0.72]);
+        for px in xyz.chunks_exact(4) {
+            assert!((px[0] - expected[0]).abs() < 1e-4);
+            assert!((px[1] - expected[1]).abs() < 1e-4);
+            assert!((px[2] - expected[2]).abs() < 1e-4);
+            assert_eq!(px[3], 1.0);
+        }
+
+        // Sharp step edge must stay finite and non-negative.
+        let mut step_data = vec![0.0_f32; 300 * 100 * 3];
+        for y in 0..100 {
+            for x in 150..300 {
+                let i = (y * 300 + x) * 3;
+                step_data[i] = 1.0;
+                step_data[i + 1] = 1.0;
+                step_data[i + 2] = 1.0;
+            }
+        }
+        let step = RawImage {
+            width: 300,
+            height: 100,
+            data: step_data,
+            ..uniform
+        };
+        let (_, _, step_xyz) = step.build_linear_proxy_xyz(100);
+        assert!(step_xyz.iter().all(|v| v.is_finite() && *v >= 0.0));
     }
 }

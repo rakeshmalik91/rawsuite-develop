@@ -224,15 +224,20 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         xyz = acc / wsum;
     }
 
-    // Unsharp mask sharpening in scene-linear XYZ
-    if (u.sharpen > 0.001) {
+    // Luminance-only capture + user sharpening in scene-linear XYZ (preserves exact hue/chroma)
+    let total_sharpen = 0.35 + u.sharpen * 1.6;
+    if (total_sharpen > 0.001) {
         let n0 = sample_xyz_offset(gid.x, gid.y, -1.0,  0.0);
         let n1 = sample_xyz_offset(gid.x, gid.y,  1.0,  0.0);
         let n2 = sample_xyz_offset(gid.x, gid.y,  0.0, -1.0);
         let n3 = sample_xyz_offset(gid.x, gid.y,  0.0,  1.0);
-        let blur = (n0 + n1 + n2 + n3) * 0.25;
-        let detail = xyz - blur;
-        xyz = max(xyz + detail * (u.sharpen * 1.6), vec3<f32>(0.0));
+        let blur_y = (n0.y + n1.y + n2.y + n3.y) * 0.25;
+        let y = xyz.y;
+        if (y > 1e-5) {
+            let detail_y = y - blur_y;
+            let scale = max((y + detail_y * total_sharpen) / y, 0.0);
+            xyz = max(xyz * scale, vec3<f32>(0.0));
+        }
     }
 
     // Stage 5: Fused CAT16 White Balance + Working Space (Linear Rec.2020 or ACEScg)

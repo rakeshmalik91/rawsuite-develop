@@ -721,6 +721,14 @@ impl RawSuiteDevelopApp {
             .is_some_and(|p| p == folder || p.canonicalize().ok() == Some(canon.clone()));
         if active_matches {
             if activate {
+                if let Some(pref) = preferred_file {
+                    if !self.is_folder_scanning {
+                        if let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
+                            self.select_index(idx);
+                            return;
+                        }
+                    }
+                }
                 self.open_folder(folder, preferred_file);
             }
             return;
@@ -738,6 +746,12 @@ impl RawSuiteDevelopApp {
             if activate {
                 self.activate_tab(existing_idx);
                 if let Some(pref) = preferred_file {
+                    if !self.is_folder_scanning {
+                        if let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
+                            self.select_index(idx);
+                            return;
+                        }
+                    }
                     self.open_folder(folder, Some(pref));
                 }
             }
@@ -857,7 +871,7 @@ impl RawSuiteDevelopApp {
         self.selected_idx = None;
         if !self.filmstrip.is_empty() {
             let idx = preferred_file
-                .and_then(|pref| self.filmstrip.iter().position(|it| it.path == pref))
+                .and_then(|pref| find_filmstrip_index(&self.filmstrip, pref))
                 .unwrap_or(0);
             self.select_index(idx);
         } else {
@@ -2636,6 +2650,24 @@ fn empty_doc(path: PathBuf) -> EditDocument {
     )
 }
 
+fn find_filmstrip_index(items: &[FilmstripItem], target: &Path) -> Option<usize> {
+    if let Some(pos) = items.iter().position(|it| it.path == target) {
+        return Some(pos);
+    }
+    if let Ok(target_canon) = target.canonicalize() {
+        if let Some(pos) = items
+            .iter()
+            .position(|it| it.path.canonicalize().ok().as_ref() == Some(&target_canon))
+        {
+            return Some(pos);
+        }
+    }
+    let target_name = target.file_name()?.to_string_lossy();
+    items
+        .iter()
+        .position(|it| it.filename.eq_ignore_ascii_case(&target_name))
+}
+
 fn compute_fit_zoom(avail: Vec2, img_w: u32, img_h: u32) -> f32 {
     if img_w == 0 || img_h == 0 {
         return 1.0;
@@ -2779,5 +2811,39 @@ mod tests {
         let icon = eframe::icon_data::from_png_bytes(APP_ICON_512).expect("valid 512px PNG");
         assert_eq!(icon.width, 512);
         assert_eq!(icon.height, 512);
+    }
+
+    #[test]
+    fn find_filmstrip_index_matches_case_and_path_variants() {
+        let items = vec![
+            FilmstripItem {
+                path: PathBuf::from(r"P:\Photos\DSC00001.ARW"),
+                filename: "DSC00001.ARW".to_string(),
+                has_edits: false,
+                pick_flag: PickFlag::Unmarked,
+                rating: 0,
+                export_status: ExportStatus::None,
+            },
+            FilmstripItem {
+                path: PathBuf::from(r"P:\Photos\DSC04392.ARW"),
+                filename: "DSC04392.ARW".to_string(),
+                has_edits: false,
+                pick_flag: PickFlag::Unmarked,
+                rating: 0,
+                export_status: ExportStatus::None,
+            },
+        ];
+        assert_eq!(
+            find_filmstrip_index(&items, Path::new(r"P:\Photos\DSC04392.ARW")),
+            Some(1)
+        );
+        assert_eq!(
+            find_filmstrip_index(&items, Path::new(r"p:/photos/dsc04392.arw")),
+            Some(1)
+        );
+        assert_eq!(
+            find_filmstrip_index(&items, Path::new(r"P:\Photos\MISSING.ARW")),
+            None
+        );
     }
 }
