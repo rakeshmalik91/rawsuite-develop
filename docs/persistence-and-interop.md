@@ -15,8 +15,8 @@ Defined in [RawSuite: Develop-core/src/document.rs](../RawSuite: Develop-core/sr
 | `rating` | `u8` | Star rating `0..=5` (synced with `xmp:Rating`). |
 | `pick_flag` | `PickFlag` | `Picked`, `Unmarked`, or `Rejected` (synced with `lr:pick`). |
 | `color_label` | `Option<ColorLabel>` | `Red`, `Yellow`, `Green`, `Blue`, `Purple` (synced with `xmp:Label`). |
-| `develop` | `DevelopParams` | White Balance (`temperature`, `tint`), `exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance`. |
-| `crop` | `CropParams` | Optional `aspect_ratio`, `rotation_degrees`, and normalized `CropRegion` (`x`, `y`, `width`, `height`). |
+| `develop` | `DevelopParams` | White Balance (`temperature`, `tint`), `exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance`, `texture`, `structure`, `grain`, `vignette`, `clarity`, `dehaze`, `sharpen`, and `denoise`. |
+| `crop` | `CropParams` | Optional `aspect_ratio`, `rotation_degrees`, normalized `CropRegion` (`x`, `y`, `width`, `height`), and crop-centered `scale_x`, `scale_y`, `shear_x`, `shear_y`. |
 | `tone_mapper` | `ToneMapperChoice` | `AgX`, `Sigmoid`, or `Neutral`. |
 | `masks` | `Vec<MaskLayer>` | Local adjustment layer schema (`Brush`, `LinearGradient`, `RadialGradient`, `LuminanceRange`, `HueRange`). |
 | `snapshots` | `Vec<Snapshot>` | Named checkpoints capturing `develop`, `crop`, and `tone_mapper`. |

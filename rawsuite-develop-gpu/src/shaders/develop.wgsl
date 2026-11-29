@@ -33,6 +33,18 @@ struct DevelopUniforms {
     rot_center_x: f32,
     rot_center_y: f32,
     focus_peaking: u32,
+    texture: f32,
+    structure: f32,
+    grain: f32,
+    vignette: f32,
+    scale_x: f32,
+    scale_y: f32,
+    shear_x: f32,
+    shear_y: f32,
+    grain_offset_x: u32,
+    grain_offset_y: u32,
+    render_width: u32,
+    render_height: u32,
     _pad_u0: u32,
     _pad_u1: u32,
     _pad_u2: u32,
@@ -114,19 +126,17 @@ fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
 
-    // Blacks / Whites endpoint scaling
-    let black_lift = u.blacks * 0.03;
-    let white_scale = 1.0 + u.whites * 0.45;
-    rgb = max(rgb * white_scale + vec3<f32>(black_lift), vec3<f32>(0.0));
+    // Blacks affect only the toe; Shadows have a softer, broader low-mid range.
+    let black_weight = 1.0 - smoothstep(0.0, 0.075, luma);
+    rgb = max(rgb + vec3<f32>(u.blacks * 0.025 * black_weight), vec3<f32>(0.0));
 
-    // Shadows (targets low luminance) & Highlights (targets high luminance)
-    let luma_norm = clamp(luma / (luma + 0.25), 0.0, 1.0);
-    let shadow_weight = pow(1.0 - luma_norm, 2.0);
-    let highlight_weight = pow(luma_norm, 2.0);
+    let shadow_weight = 1.0 - smoothstep(0.035, 0.65, luma);
+    let highlight_weight = smoothstep(0.35, 1.8, luma);
+    rgb *= exp2(u.shadows * 0.75 * shadow_weight);
+    rgb *= exp2(u.highlights * 0.75 * highlight_weight);
 
-    let shadow_gain = exp2(u.shadows * 1.4 * shadow_weight);
-    let highlight_gain = exp2(u.highlights * 1.4 * highlight_weight);
-    rgb *= shadow_gain * highlight_gain;
+    let white_weight = smoothstep(0.8, 2.5, luma);
+    rgb *= 1.0 + u.whites * 0.35 * white_weight;
 
     // Scene-linear contrast around 0.18 mid-grey in log domain
     if (abs(u.contrast) > 1e-4) {
@@ -170,6 +180,19 @@ fn sample_xyz_at(px: u32, py: u32, dx: f32, dy: f32) -> vec4<f32> {
         uv = vec2<f32>(r.x / aspect, r.y) + center;
     }
 
+    let center = vec2<f32>(u.rot_center_x, u.rot_center_y);
+    if (abs(u.scale_x - 1.0) > 1e-5 || abs(u.scale_y - 1.0) > 1e-5
+        || abs(u.shear_x) > 1e-5 || abs(u.shear_y) > 1e-5) {
+        let aspect = f32(u.full_width) / f32(max(u.full_height, 1u));
+        let p = vec2<f32>((uv.x - center.x) * aspect, uv.y - center.y);
+        let det = max(u.scale_x * u.scale_y - u.shear_x * u.shear_y, 0.05);
+        let source = vec2<f32>(
+            (u.scale_y * p.x - u.shear_x * p.y) / det,
+            (-u.shear_y * p.x + u.scale_x * p.y) / det
+        );
+        uv = vec2<f32>(source.x / aspect, source.y) + center;
+    }
+
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
@@ -194,6 +217,14 @@ fn eval_curve_lut(x: f32) -> f32 {
     let v0 = u.tone_curve_lut[idx0 >> 2u][idx0 & 3u];
     let v1 = u.tone_curve_lut[idx1 >> 2u][idx1 & 3u];
     return mix(v0, v1, frac);
+}
+
+fn grain_hash(x: u32, y: u32) -> f32 {
+    var n = x * 1664525u + y * 1013904223u + 374761393u;
+    n = (n ^ (n >> 16u)) * 2246822519u;
+    n = (n ^ (n >> 13u)) * 3266489917u;
+    n = n ^ (n >> 16u);
+    return f32(n & 0x00ffffffu) / 16777215.0;
 }
 
 @compute @workgroup_size(16, 16, 1)
@@ -253,6 +284,37 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Stage 7: Exposure
     working *= u.exposure_mul;
 
+    // Texture: fine detail contrast. Structure: broader local contrast.
+    if (abs(u.texture) > 0.001 || abs(u.structure) > 0.001) {
+        let luma_c = dot(working, vec3<f32>(0.2627, 0.6780, 0.0593));
+        if (luma_c > 1e-5) {
+            if (abs(u.texture) > 0.001) {
+                let f0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -1.0, 0.0) * u.exposure_mul;
+                let f1 = wb_mat * sample_xyz_offset(gid.x, gid.y, 1.0, 0.0) * u.exposure_mul;
+                let f2 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -1.0) * u.exposure_mul;
+                let f3 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, 1.0) * u.exposure_mul;
+                let fine_avg = (dot(f0, vec3<f32>(0.2627, 0.6780, 0.0593))
+                    + dot(f1, vec3<f32>(0.2627, 0.6780, 0.0593))
+                    + dot(f2, vec3<f32>(0.2627, 0.6780, 0.0593))
+                    + dot(f3, vec3<f32>(0.2627, 0.6780, 0.0593))) * 0.25;
+                let delta = (luma_c - fine_avg) * u.texture * 1.2;
+                working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
+            }
+            if (abs(u.structure) > 0.001) {
+                let f0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -6.0, 0.0) * u.exposure_mul;
+                let f1 = wb_mat * sample_xyz_offset(gid.x, gid.y, 6.0, 0.0) * u.exposure_mul;
+                let f2 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -6.0) * u.exposure_mul;
+                let f3 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, 6.0) * u.exposure_mul;
+                let broad_avg = (dot(f0, vec3<f32>(0.2627, 0.6780, 0.0593))
+                    + dot(f1, vec3<f32>(0.2627, 0.6780, 0.0593))
+                    + dot(f2, vec3<f32>(0.2627, 0.6780, 0.0593))
+                    + dot(f3, vec3<f32>(0.2627, 0.6780, 0.0593))) * 0.25;
+                let delta = (luma_c - broad_avg) * u.structure * 0.8;
+                working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
+            }
+        }
+    }
+
     // Clarity: local midtone contrast via wider neighborhood luminance
     if (abs(u.clarity) > 0.001) {
         let s0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -2.5, -2.5) * u.exposure_mul;
@@ -301,6 +363,13 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         display_lin = clamp(lin_srgb, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
+    let output_uv = (vec2<f32>(
+        f32(u.grain_offset_x + gid.x),
+        f32(u.grain_offset_y + gid.y)
+    ) + vec2<f32>(0.5)) / vec2<f32>(f32(u.render_width), f32(u.render_height));
+    let vignette_edge = smoothstep(0.25, 1.0, length((output_uv - vec2<f32>(0.5)) * 2.0));
+    display_lin *= exp2(u.vignette * 0.8 * vignette_edge);
+
     // Stage 11: sRGB OETF -> Tone Curve -> Rgba8Unorm
     var srgb = srgb_oetf_vec3(display_lin);
     if (u.has_tone_curve != 0u) {
@@ -309,6 +378,10 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             eval_curve_lut(srgb.y),
             eval_curve_lut(srgb.z)
         );
+    }
+    if (u.grain > 0.001) {
+        let noise = grain_hash(u.grain_offset_x + gid.x, u.grain_offset_y + gid.y) - 0.5;
+        srgb = clamp(srgb + vec3<f32>(noise * u.grain * 0.07), vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
     // Optional focus peaking ('K' shortcut): highlight high-frequency edges in bright green

@@ -16,8 +16,8 @@ flowchart LR
     subgraph GPU["GPU Compute Stage (RawSuite: Develop-gpu / develop.wgsl)"]
         G1["Sample XYZ + Crop/Rotate<br/>(Rgba16Float Bilinear)"]
         G2["Fused 3x3 WB + Working Space<br/>(CAT16 -> Rec.2020 / ACEScg)"]
-        G3["Exposure (2^EV) +<br/>Whites/Blacks/Highlights/Shadows"]
-        G4["Log-Domain Contrast (0.18 Pivot)<br/>+ Vibrance & Saturation"]
+        G3["Exposure (2^EV) +<br/>Range-Weighted Tone Controls"]
+        G4["Texture / Structure / Clarity<br/>+ Contrast, Vibrance & Saturation"]
         G5["Working Space -> Linear sRGB"]
         G6["Tone Mapper<br/>(AgX / Sigmoid / Neutral)"]
         G7["Clipping Overlay + sRGB OETF<br/>-> Rgba8Unorm"]
@@ -54,10 +54,13 @@ Implemented in [RawSuite: Develop-gpu/src/shaders/develop.wgsl](../RawSuite: Dev
 2. **Fused White Balance + Working Space:** Transforms CIE XYZ to linear `Rec.2020` or `ACEScg`.
 3. **EV Exposure:** Multiplies linear RGB by `2.0^exposure`.
 4. **Tone Shaping (`apply_tone_shaping`):**
-   - `whites` / `blacks`: endpoint gain and lift in linear space.
-   - `shadows` / `highlights`: smooth luminance-weighted exponential gains using `luma / (luma + 0.25)`.
+   - `blacks`: localized toe lift/crush; `whites`: highlight-weighted gain.
+   - `shadows` / `highlights`: smooth, separately weighted low-mid and highlight gains, distinct from global EV exposure.
    - `contrast`: log-domain power curve pivoted around `0.18` mid-grey.
+   - `texture` / `structure` / `clarity`: fine, broad, and midtone-local contrast scales.
    - `saturation` & `vibrance`: saturation-adaptive chroma scaling around Rec.2020 luminance.
+   - `vignette` and deterministic monochromatic `grain` are applied to the display output with image-global coordinates across tiles.
+   - Crop-centered scale and shear are inverse-mapped with crop/rotation for interactive preview; full-resolution export applies the geometry in linear XYZ before tiled development.
 5. **Display Tone Mapping (`ToneMapperChoice`):**
    - `AgX` (`0`): Applies the AgX inset matrix, log2 EV normalization (`[-12.47393, +4.026069]`), 6th-order polynomial contrast curve, AgX outset matrix, and `pow(val, 2.2)` linearization prior to Stage 11 sRGB encoding.
    - `Sigmoid` (`1`): Smooth power-ratio curve (`x^1.15 / (x^1.15 + 0.28^1.15)`).

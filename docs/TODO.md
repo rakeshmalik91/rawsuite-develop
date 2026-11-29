@@ -10,9 +10,9 @@
 ### 28-11-2026
 
 - [ ] photo edit settings: 
-  - [ ] shadow and blacks is increasing lights part too much, doesnt feel very different from exposure
-  - [ ] texture, structure, grain, vignette
-  - [ ] transform (freehand scale, shear etc)
+  - [x] shadow and blacks is increasing lights part too much, doesnt feel very different from exposure
+  - [x] texture, structure, grain, vignette
+  - [x] transform (freehand scale, shear etc)
   - [x] improve crop and rotate ui for usability and bugfixes
     - [x] crop centre is using original image centre
     - [x] compare mode should apply any crop/transform on before to (should make it configurable or have both with/without crop/transform, both might be useful)

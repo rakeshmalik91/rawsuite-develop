@@ -46,6 +46,18 @@ pub struct DevelopUniforms {
     pub rot_center_x: f32,
     pub rot_center_y: f32,
     pub focus_peaking: u32,
+    pub texture: f32,
+    pub structure: f32,
+    pub grain: f32,
+    pub vignette: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub shear_x: f32,
+    pub shear_y: f32,
+    pub grain_offset_x: u32,
+    pub grain_offset_y: u32,
+    pub render_width: u32,
+    pub render_height: u32,
     pub _pad_u0: u32,
     pub _pad_u1: u32,
     pub _pad_u2: u32,
@@ -147,6 +159,18 @@ impl DevelopUniforms {
             rot_center_x: crop_rect[0] + crop_rect[2] * 0.5,
             rot_center_y: crop_rect[1] + crop_rect[3] * 0.5,
             focus_peaking: 0,
+            texture: (develop.texture / 100.0).clamp(-1.0, 1.0),
+            structure: (develop.structure / 100.0).clamp(-1.0, 1.0),
+            grain: (develop.grain / 100.0).clamp(0.0, 1.0),
+            vignette: (develop.vignette / 100.0).clamp(-1.0, 1.0),
+            scale_x: crop.scale_x.clamp(0.5, 2.0),
+            scale_y: crop.scale_y.clamp(0.5, 2.0),
+            shear_x: crop.shear_x.clamp(-0.5, 0.5),
+            shear_y: crop.shear_y.clamp(-0.5, 0.5),
+            grain_offset_x: 0,
+            grain_offset_y: 0,
+            render_width: out_width,
+            render_height: out_height,
             _pad_u0: 0,
             _pad_u1: 0,
             _pad_u2: 0,
@@ -381,11 +405,21 @@ impl<'a> TiledPipeline<'a> {
             tile_uniforms.full_height = apron_tile.height;
             tile_uniforms.tile_offset_x = 0;
             tile_uniforms.tile_offset_y = 0;
+            tile_uniforms.grain_offset_x = apron_tile.x;
+            tile_uniforms.grain_offset_y = apron_tile.y;
+            tile_uniforms.render_width = width;
+            tile_uniforms.render_height = height;
             // Note: full-image crop/rotation requires global UV mapping; keep crop applied in proxy
             // or full-res when single-tile. Here for multi-tile we preserve per-pixel full-res fidelity.
             if layout.tiles().len() > 1 {
                 tile_uniforms.crop_rect = [0.0, 0.0, 1.0, 1.0];
                 tile_uniforms.rotation_rad = 0.0;
+                tile_uniforms.rot_center_x = 0.5;
+                tile_uniforms.rot_center_y = 0.5;
+                tile_uniforms.scale_x = 1.0;
+                tile_uniforms.scale_y = 1.0;
+                tile_uniforms.shear_x = 0.0;
+                tile_uniforms.shear_y = 0.0;
             }
 
             // Per-tile submit for WDDM 2s TDR safety
@@ -420,6 +454,9 @@ impl<'a> TiledPipeline<'a> {
         tile_size: u32,
         uniforms: &DevelopUniforms,
     ) -> Result<RenderedImage, GpuError> {
+        if width == 0 || height == 0 {
+            return Err(GpuError::InvalidDimensions { width, height });
+        }
         let (cropped_xyz, out_width, out_height) = crop_rotate_xyz_rgba32(
             xyz_rgba_f32,
             width,
@@ -427,12 +464,22 @@ impl<'a> TiledPipeline<'a> {
             uniforms.crop_rect,
             uniforms.rotation_rad,
             [uniforms.rot_center_x, uniforms.rot_center_y],
+            [
+                uniforms.scale_x,
+                uniforms.scale_y,
+                uniforms.shear_x,
+                uniforms.shear_y,
+            ],
         );
         let mut color_uniforms = *uniforms;
         color_uniforms.crop_rect = [0.0, 0.0, 1.0, 1.0];
         color_uniforms.rotation_rad = 0.0;
         color_uniforms.rot_center_x = 0.5;
         color_uniforms.rot_center_y = 0.5;
+        color_uniforms.scale_x = 1.0;
+        color_uniforms.scale_y = 1.0;
+        color_uniforms.shear_x = 0.0;
+        color_uniforms.shear_y = 0.0;
         let developed = self.render_full_res_rgba8(
             ctx,
             &cropped_xyz,
@@ -456,6 +503,7 @@ fn crop_rotate_xyz_rgba32(
     crop_rect: [f32; 4],
     rotation_rad: f32,
     rotation_center: [f32; 2],
+    transform: [f32; 4],
 ) -> (Vec<f32>, u32, u32) {
     let x = crop_rect[0].clamp(0.0, 0.99);
     let y = crop_rect[1].clamp(0.0, 0.99);
@@ -464,11 +512,16 @@ fn crop_rotate_xyz_rgba32(
     let out_width = ((width as f32 * crop_width).round() as u32).clamp(1, width);
     let out_height = ((height as f32 * crop_height).round() as u32).clamp(1, height);
 
+    let [scale_x, scale_y, shear_x, shear_y] = transform;
     if x == 0.0
         && y == 0.0
         && crop_width == 1.0
         && crop_height == 1.0
         && rotation_rad.abs() <= 1e-5
+        && (scale_x - 1.0).abs() <= 1e-5
+        && (scale_y - 1.0).abs() <= 1e-5
+        && shear_x.abs() <= 1e-5
+        && shear_y.abs() <= 1e-5
     {
         return (source, width, height);
     }
@@ -487,6 +540,19 @@ fn crop_rotate_xyz_rgba32(
                 let py = v - center_y;
                 u = (px * cos - py * sin) / aspect + center_x;
                 v = px * sin + py * cos + center_y;
+            }
+            if (scale_x - 1.0).abs() > 1e-5
+                || (scale_y - 1.0).abs() > 1e-5
+                || shear_x.abs() > 1e-5
+                || shear_y.abs() > 1e-5
+            {
+                let px = (u - center_x) * aspect;
+                let py = v - center_y;
+                let det = (scale_x * scale_y - shear_x * shear_y).max(0.05);
+                let source_x = (scale_y * px - shear_x * py) / det;
+                let source_y = (-shear_y * px + scale_x * py) / det;
+                u = source_x / aspect + center_x;
+                v = source_y + center_y;
             }
 
             let dst = ((oy as usize * out_width as usize) + ox as usize) * 4;
@@ -899,6 +965,10 @@ mod tests {
         dev.dehaze = -20.0;
         dev.sharpen = 50.0;
         dev.denoise = 30.0;
+        dev.texture = 25.0;
+        dev.structure = -35.0;
+        dev.grain = 45.0;
+        dev.vignette = -20.0;
 
         let uncropped = DevelopUniforms::from_params(
             &dev,
@@ -915,6 +985,10 @@ mod tests {
         assert!((uncropped.dehaze - (-0.2)).abs() < 1e-5);
         assert!((uncropped.sharpen - 0.5).abs() < 1e-5);
         assert!((uncropped.denoise - 0.3).abs() < 1e-5);
+        assert!((uncropped.texture - 0.25).abs() < 1e-5);
+        assert!((uncropped.structure - (-0.35)).abs() < 1e-5);
+        assert!((uncropped.grain - 0.45).abs() < 1e-5);
+        assert!((uncropped.vignette - (-0.2)).abs() < 1e-5);
 
         dev.tone_curve = vec![[0.0, 0.05], [0.5, 0.6], [1.0, 1.0]];
         let crop = CropParams {
@@ -926,6 +1000,7 @@ mod tests {
                 width: 0.6,
                 height: 0.4,
             }),
+            ..CropParams::default()
         };
         let cropped = DevelopUniforms::from_params(
             &dev,
@@ -950,8 +1025,15 @@ mod tests {
             }
         }
 
-        let (cropped, width, height) =
-            crop_rotate_xyz_rgba32(source.clone(), 5, 5, [0.2, 0.2, 0.6, 0.6], 0.0, [0.5, 0.5]);
+        let (cropped, width, height) = crop_rotate_xyz_rgba32(
+            source.clone(),
+            5,
+            5,
+            [0.2, 0.2, 0.6, 0.6],
+            0.0,
+            [0.5, 0.5],
+            [1.0, 1.0, 0.0, 0.0],
+        );
         assert_eq!((width, height), (3, 3));
         assert_eq!(&cropped[..4], &[11.0, 11.0, 11.0, 1.0]);
 
@@ -962,9 +1044,112 @@ mod tests {
             [0.4, 0.2, 0.4, 0.6],
             std::f32::consts::FRAC_PI_2,
             [0.6, 0.5],
+            [1.0, 1.0, 0.0, 0.0],
         );
         assert_eq!((width, height), (2, 3));
         assert!((rotated[0] - 18.5).abs() < 1e-4);
+
+        let (scaled, width, height) = crop_rotate_xyz_rgba32(
+            source_for_transform_test(),
+            5,
+            5,
+            [0.0, 0.0, 1.0, 1.0],
+            0.0,
+            [0.5, 0.5],
+            [2.0, 1.0, 0.0, 0.0],
+        );
+        assert_eq!((width, height), (5, 5));
+        assert!((scaled[0] - 1.0).abs() < 1e-4);
+    }
+
+    fn source_for_transform_test() -> Vec<f32> {
+        let mut source = Vec::new();
+        for y in 0..5_u8 {
+            for x in 0..5_u8 {
+                let value = (y * 10 + x) as f32;
+                source.extend_from_slice(&[value, value, value, 1.0]);
+            }
+        }
+        source
+    }
+
+    #[test]
+    fn full_res_export_applies_transform_once() {
+        let Ok(ctx) = GpuContext::new_blocking() else {
+            return;
+        };
+        let width = 8;
+        let height = 8;
+        let mut xyz = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let value = 0.05 + (x + y) as f32 * 0.025;
+                xyz.extend_from_slice(&[value * 0.95047, value, value * 1.08883, 1.0]);
+            }
+        }
+
+        let crop = CropParams {
+            scale_x: 1.4,
+            scale_y: 0.9,
+            shear_x: 0.12,
+            ..CropParams::default()
+        };
+        let uniforms = DevelopUniforms::from_params(
+            &DevelopParams::default(),
+            &crop,
+            ToneMapperChoice::Neutral,
+            WorkingColorSpace::LinearRec2020,
+            width as u32,
+            height as u32,
+        );
+        let proxy = ProxyPipeline::new(&ctx);
+        let pipeline = TiledPipeline::new(&proxy);
+        let exported = pipeline
+            .render_full_res_export_rgba8(
+                &ctx,
+                xyz.clone(),
+                width as u32,
+                height as u32,
+                128,
+                &uniforms,
+            )
+            .expect("transformed export");
+
+        let (transformed_xyz, transformed_width, transformed_height) = crop_rotate_xyz_rgba32(
+            xyz,
+            width as u32,
+            height as u32,
+            uniforms.crop_rect,
+            uniforms.rotation_rad,
+            [uniforms.rot_center_x, uniforms.rot_center_y],
+            [
+                uniforms.scale_x,
+                uniforms.scale_y,
+                uniforms.shear_x,
+                uniforms.shear_y,
+            ],
+        );
+        let mut color_uniforms = uniforms;
+        color_uniforms.crop_rect = [0.0, 0.0, 1.0, 1.0];
+        color_uniforms.rotation_rad = 0.0;
+        color_uniforms.rot_center_x = 0.5;
+        color_uniforms.rot_center_y = 0.5;
+        color_uniforms.scale_x = 1.0;
+        color_uniforms.scale_y = 1.0;
+        color_uniforms.shear_x = 0.0;
+        color_uniforms.shear_y = 0.0;
+        let expected = pipeline
+            .render_full_res_rgba8(
+                &ctx,
+                &transformed_xyz,
+                transformed_width,
+                transformed_height,
+                128,
+                &color_uniforms,
+            )
+            .expect("render transformed pixels");
+
+        assert_eq!(exported.rgba8, expected);
     }
 
     #[test]
@@ -1004,6 +1189,7 @@ mod tests {
                 width: 0.8,
                 height: 0.8,
             }),
+            ..CropParams::default()
         };
         let uniforms = DevelopUniforms::from_params(
             &dev,
@@ -1017,6 +1203,52 @@ mod tests {
         let out = readback_rgba8(&ctx, &out_tex, w, h).expect("readback");
         assert_eq!(out.len(), (w * h * 4) as usize);
         assert!(out[0] > 0 && out[3] == 255);
+    }
+
+    #[test]
+    fn blacks_slider_only_lifts_deep_tones() {
+        let Ok(ctx) = GpuContext::new_blocking() else {
+            return;
+        };
+        let levels = [0.02_f32, 0.2, 0.5, 0.8];
+        let mut xyz = Vec::with_capacity(levels.len() * 4);
+        for y in levels {
+            xyz.extend_from_slice(&[y * 0.95047, y, y * 1.08883, 1.0]);
+        }
+
+        let input = upload_xyz_rgba16f(&ctx, &xyz, 4, 1).expect("upload");
+        let output = create_output_texture(&ctx, 4, 1);
+        let pipeline = ProxyPipeline::new(&ctx);
+        let render = |develop: &DevelopParams| {
+            let uniforms = DevelopUniforms::from_params(
+                develop,
+                &CropParams::default(),
+                ToneMapperChoice::Neutral,
+                WorkingColorSpace::LinearRec2020,
+                4,
+                1,
+            );
+            pipeline.execute(&ctx, &input, &output, &uniforms);
+            readback_rgba8(&ctx, &output, 4, 1).expect("readback")
+        };
+
+        let neutral_develop = DevelopParams::default();
+        let neutral = render(&neutral_develop);
+        let black_develop = DevelopParams {
+            blacks: 100.0,
+            ..DevelopParams::default()
+        };
+        let lifted_blacks = render(&black_develop);
+        assert!(lifted_blacks[0] > neutral[0]);
+        assert_eq!(&lifted_blacks[8..12], &neutral[8..12]);
+
+        let shadow_develop = DevelopParams {
+            shadows: 100.0,
+            ..DevelopParams::default()
+        };
+        let lifted_shadows = render(&shadow_develop);
+        assert!(lifted_shadows[4] > neutral[4]);
+        assert_eq!(&lifted_shadows[12..16], &neutral[12..16]);
     }
 
     #[test]

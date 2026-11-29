@@ -213,6 +213,18 @@ impl RawSuiteDevelopApp {
                 self.slider_f32(ui, "Denoise", "denoise", 0.0..=100.0, 0.0, |d| {
                     &mut d.denoise
                 });
+                self.slider_f32(ui, "Texture", "texture", -100.0..=100.0, 0.0, |d| {
+                    &mut d.texture
+                });
+                self.slider_f32(ui, "Structure", "structure", -100.0..=100.0, 0.0, |d| {
+                    &mut d.structure
+                });
+                self.slider_f32(ui, "Grain", "grain", 0.0..=100.0, 0.0, |d| {
+                    &mut d.grain
+                });
+                self.slider_f32(ui, "Vignette", "vignette", -100.0..=100.0, 0.0, |d| {
+                    &mut d.vignette
+                });
             });
 
             let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -278,6 +290,20 @@ impl RawSuiteDevelopApp {
                         self.doc.crop = CropParams::default();
                         self.mark_dirty_and_push_history(None);
                     }
+                });
+
+                ui.label(RichText::new("Transform").strong().size(11.5));
+                self.crop_slider_f32(ui, "Scale X", "transform_scale_x", 0.5..=2.0, 1.0, |c| {
+                    &mut c.scale_x
+                });
+                self.crop_slider_f32(ui, "Scale Y", "transform_scale_y", 0.5..=2.0, 1.0, |c| {
+                    &mut c.scale_y
+                });
+                self.crop_slider_f32(ui, "Shear X", "transform_shear_x", -0.5..=0.5, 0.0, |c| {
+                    &mut c.shear_x
+                });
+                self.crop_slider_f32(ui, "Shear Y", "transform_shear_y", -0.5..=0.5, 0.0, |c| {
+                    &mut c.shear_y
                 });
 
                 ui.add_space(4.0);
@@ -836,4 +862,26 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn crop_slider_f32(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        group: &str,
+        range: std::ops::RangeInclusive<f32>,
+        default_val: f32,
+        accessor: impl Fn(&mut CropParams) -> &mut f32,
+    ) {
+        let mut val = *accessor(&mut self.doc.crop);
+        let response = ui.add(egui::Slider::new(&mut val, range).text(label));
+        if response.double_clicked() {
+            *accessor(&mut self.doc.crop) = default_val;
+            self.mark_dirty_and_push_history(None);
+        } else if response.changed() {
+            *accessor(&mut self.doc.crop) = val;
+            self.mark_dirty_and_push_history(Some(group));
+        }
+        if response.drag_stopped() {
+            self.end_drag_if_any();
+        }
+    }
 }

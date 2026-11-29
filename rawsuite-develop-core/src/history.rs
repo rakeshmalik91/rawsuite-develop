@@ -65,6 +65,18 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if (d0.denoise - d1.denoise).abs() > 1e-3 {
         changes.push(format!("Denoise: {:.0}", d1.denoise));
     }
+    if (d0.texture - d1.texture).abs() > 1e-3 {
+        changes.push(format!("Texture: {:+.0}", d1.texture));
+    }
+    if (d0.structure - d1.structure).abs() > 1e-3 {
+        changes.push(format!("Structure: {:+.0}", d1.structure));
+    }
+    if (d0.grain - d1.grain).abs() > 1e-3 {
+        changes.push(format!("Grain: {:.0}", d1.grain));
+    }
+    if (d0.vignette - d1.vignette).abs() > 1e-3 {
+        changes.push(format!("Vignette: {:+.0}", d1.vignette));
+    }
     if d0.tone_curve != d1.tone_curve {
         changes.push("Tone Curve".to_string());
     }

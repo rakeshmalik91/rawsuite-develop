@@ -116,6 +116,18 @@ pub struct DevelopParams {
     /// Edge-preserving noise reduction (0..=100).
     #[serde(default)]
     pub denoise: f32,
+    /// Fine-scale local detail contrast (-100..=100).
+    #[serde(default)]
+    pub texture: f32,
+    /// Medium-scale local contrast (-100..=100).
+    #[serde(default)]
+    pub structure: f32,
+    /// Monochromatic film grain amount (0..=100).
+    #[serde(default)]
+    pub grain: f32,
+    /// Edge-weighted vignette amount (-100..=100); negative darkens.
+    #[serde(default)]
+    pub vignette: f32,
     /// Display-referred tone curve control points in `[0..1, 0..1]`.
     #[serde(default = "default_tone_curve")]
     pub tone_curve: Vec<[f32; 2]>,
@@ -137,6 +149,10 @@ impl Default for DevelopParams {
             dehaze: 0.0,
             sharpen: 0.0,
             denoise: 0.0,
+            texture: 0.0,
+            structure: 0.0,
+            grain: 0.0,
+            vignette: 0.0,
             tone_curve: default_tone_curve(),
         }
     }
@@ -171,6 +187,22 @@ pub struct CropParams {
     pub rotation_degrees: f32,
     /// Normalized crop rectangle. `None` = full frame.
     pub region: Option<CropRegion>,
+    /// Horizontal scale around the crop center (1.0 = unchanged).
+    #[serde(default = "default_transform_scale")]
+    pub scale_x: f32,
+    /// Vertical scale around the crop center (1.0 = unchanged).
+    #[serde(default = "default_transform_scale")]
+    pub scale_y: f32,
+    /// Horizontal shear in image-space units.
+    #[serde(default)]
+    pub shear_x: f32,
+    /// Vertical shear in image-space units.
+    #[serde(default)]
+    pub shear_y: f32,
+}
+
+fn default_transform_scale() -> f32 {
+    1.0
 }
 
 impl Default for CropParams {
@@ -179,6 +211,10 @@ impl Default for CropParams {
             aspect_ratio: None,
             rotation_degrees: 0.0,
             region: None,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            shear_x: 0.0,
+            shear_y: 0.0,
         }
     }
 }
@@ -596,7 +632,30 @@ mod tests {
         assert_eq!(parsed.dehaze, 0.0);
         assert_eq!(parsed.sharpen, 0.0);
         assert_eq!(parsed.denoise, 0.0);
+        assert_eq!(parsed.texture, 0.0);
+        assert_eq!(parsed.structure, 0.0);
+        assert_eq!(parsed.grain, 0.0);
+        assert_eq!(parsed.vignette, 0.0);
         assert_eq!(parsed.tone_curve, default_tone_curve());
+
+        let legacy_crop: CropParams =
+            serde_json::from_str(r#"{"aspect_ratio":null,"rotation_degrees":0.0,"region":null}"#)
+                .expect("legacy crop params");
+        assert_eq!(legacy_crop.scale_x, 1.0);
+        assert_eq!(legacy_crop.scale_y, 1.0);
+        assert_eq!(legacy_crop.shear_x, 0.0);
+        assert_eq!(legacy_crop.shear_y, 0.0);
+
+        let edited = DevelopParams {
+            texture: 22.0,
+            structure: -18.0,
+            grain: 12.0,
+            vignette: -30.0,
+            ..DevelopParams::default()
+        };
+        let restored: DevelopParams =
+            serde_json::from_str(&serde_json::to_string(&edited).unwrap()).unwrap();
+        assert_eq!(restored, edited);
     }
 
     #[test]
