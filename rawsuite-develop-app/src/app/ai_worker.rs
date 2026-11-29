@@ -6,12 +6,21 @@ use std::time::Instant;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use rawsuite_develop_io::RawImage;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PreviewRegion {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub(super) enum Request {
     Denoise {
         generation: u64,
         path: PathBuf,
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
+        region: PreviewRegion,
         strength: f32,
         cancel: Arc<AtomicBool>,
     },
@@ -48,6 +57,7 @@ pub(super) fn spawn_worker(
                     path,
                     raw,
                     proxy_max_edge,
+                    region,
                     strength,
                     cancel,
                 } = request
@@ -61,15 +71,21 @@ pub(super) fn spawn_worker(
                 let started = Instant::now();
                 let result = (|| {
                     let model_path = model_path()?;
-                    let (width, height, linear_rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
-                    let linear_rgb = rawsuite_develop_ai::denoise_linear_rgb(
+                    let (width, height, mut linear_rgb) =
+                        raw.build_linear_proxy_rgb(proxy_max_edge);
+                    let region = region.clamp_to(width, height).ok_or_else(|| {
+                        "AI preview region is outside the source image".to_string()
+                    })?;
+                    let input_crop = crop_rgb(&linear_rgb, width, region);
+                    let denoised_crop = rawsuite_develop_ai::denoise_linear_rgb(
                         &model_path,
-                        &linear_rgb,
-                        width,
-                        height,
+                        &input_crop,
+                        region.width,
+                        region.height,
                         strength,
                         &cancel,
                     )?;
+                    paste_rgb(&mut linear_rgb, width, region, &denoised_crop);
                     Ok::<_, String>((width, height, linear_rgb))
                 })();
 
@@ -99,6 +115,41 @@ pub(super) fn spawn_worker(
     (request_tx, response_rx)
 }
 
+impl PreviewRegion {
+    pub(super) fn clamp_to(self, width: u32, height: u32) -> Option<Self> {
+        let x = self.x.min(width);
+        let y = self.y.min(height);
+        let right = self.x.saturating_add(self.width).min(width);
+        let bottom = self.y.saturating_add(self.height).min(height);
+        (right > x && bottom > y).then_some(Self {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        })
+    }
+}
+
+fn crop_rgb(rgb: &[f32], image_width: u32, region: PreviewRegion) -> Vec<f32> {
+    let mut crop = Vec::with_capacity(region.width as usize * region.height as usize * 3);
+    for y in region.y..region.y + region.height {
+        let start = (y as usize * image_width as usize + region.x as usize) * 3;
+        let end = start + region.width as usize * 3;
+        crop.extend_from_slice(&rgb[start..end]);
+    }
+    crop
+}
+
+fn paste_rgb(rgb: &mut [f32], image_width: u32, region: PreviewRegion, crop: &[f32]) {
+    for y in 0..region.height {
+        let image_start = ((region.y + y) as usize * image_width as usize + region.x as usize) * 3;
+        let crop_start = y as usize * region.width as usize * 3;
+        let row_len = region.width as usize * 3;
+        rgb[image_start..image_start + row_len]
+            .copy_from_slice(&crop[crop_start..crop_start + row_len]);
+    }
+}
+
 pub(super) fn model_path() -> Result<PathBuf, String> {
     let model_file = rawsuite_develop_ai::MODEL_FILE;
     let mut candidates = Vec::new();
@@ -107,6 +158,7 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
     {
         candidates.push(directory.join("resources").join("ai").join(model_file));
     }
+
     candidates.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("resources")
@@ -121,4 +173,31 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
                 "Pinned AI denoise model '{model_file}' was not found beside the app or in the app resources"
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_region_crop_and_paste_only_changes_requested_pixels() {
+        let mut image = (0..5 * 4 * 3).map(|value| value as f32).collect::<Vec<_>>();
+        let region = PreviewRegion {
+            x: 1,
+            y: 1,
+            width: 3,
+            height: 2,
+        };
+        let crop = crop_rgb(&image, 5, region);
+        assert_eq!(crop.len(), 18);
+
+        let processed = crop.iter().map(|value| value + 1000.0).collect::<Vec<_>>();
+        paste_rgb(&mut image, 5, region, &processed);
+        assert_eq!(&image[0..3], &[0.0, 1.0, 2.0]);
+        assert_eq!(
+            &image[(1 * 5 + 1) * 3..(1 * 5 + 1) * 3 + 3],
+            &[1018.0, 1019.0, 1020.0]
+        );
+        assert_eq!(&image[(3 * 5 + 4) * 3..], &[57.0, 58.0, 59.0]);
+    }
 }

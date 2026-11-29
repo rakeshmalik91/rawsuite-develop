@@ -32,7 +32,7 @@ pub const AI_DENOISE_MODEL_ID: &str =
 #[serde(default)]
 pub struct AiDenoiseParams {
     pub enabled: bool,
-    /// Blend strength from 0.0 (unchanged) to 1.0 (full model output).
+    /// Blend strength from 0.0 (unchanged) to 2.0 (200% extrapolation of the model output).
     pub strength: f32,
     /// Pinned model revision used to produce this edit.
     pub model_id: String,

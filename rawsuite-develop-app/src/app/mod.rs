@@ -16,10 +16,10 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
 use rawsuite_develop_core::{
-    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams,
-    EditDocument, ExportFormatKind, ExportTargetDirMode, ExportWindowParams, HistoryStack,
-    PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode,
-    WorkingColorSpace, default_tone_curve, eval_tone_curve,
+    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, ColorLabel, CropParams, CropRegion, DevelopParams,
+    EditDocument, ExportFormatKind, ExportTargetDirMode, ExportWindowParams, HistoryStack, PickFlag,
+    Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace,
+    default_tone_curve, eval_tone_curve,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -115,6 +115,7 @@ struct AiPreviewKey {
     enabled: bool,
     strength_bits: u32,
     model_id: String,
+    region: Option<ai_worker::PreviewRegion>,
 }
 
 enum DecodeRequest {
@@ -318,6 +319,8 @@ pub struct RawSuiteDevelopApp {
     active_ai_cancel: Option<Arc<AtomicBool>>,
     last_ai_key: Option<AiPreviewKey>,
     ai_preview_processing: bool,
+    ai_preview_cancelled: bool,
+    ai_view_region: Option<ai_worker::PreviewRegion>,
     ai_preview_error: Option<String>,
     last_ai_ms: Option<f32>,
     decode_started_at: Instant,
@@ -535,6 +538,8 @@ impl RawSuiteDevelopApp {
             active_ai_cancel: None,
             last_ai_key: None,
             ai_preview_processing: false,
+            ai_preview_cancelled: false,
+            ai_view_region: None,
             ai_preview_error: None,
             last_ai_ms: None,
             decode_started_at: Instant::now(),
@@ -1373,6 +1378,20 @@ impl RawSuiteDevelopApp {
         self.ai_generation.fetch_add(1, Ordering::SeqCst) + 1
     }
 
+    fn cancel_ai_preview(&mut self) {
+        if self.active_ai_cancel.is_none() {
+            return;
+        }
+        self.invalidate_ai_preview();
+        self.ai_preview_cancelled = true;
+        self.ai_preview_error = None;
+        self.last_ai_ms = None;
+        if let Some(loaded) = &mut self.loaded {
+            loaded.ai_input_tex = None;
+            loaded.dirty_gpu = true;
+        }
+    }
+
     fn sync_ai_preview(&mut self) {
         let Some((path, raw, proxy_max_edge)) = self.loaded.as_ref().map(|loaded| {
             (
@@ -1405,12 +1424,18 @@ impl RawSuiteDevelopApp {
             enabled: params.enabled,
             strength_bits: params.strength.to_bits(),
             model_id: params.model_id.clone(),
+            region: if params.enabled {
+                self.ai_view_region
+            } else {
+                None
+            },
         };
         if self.last_ai_key.as_ref() == Some(&key) {
             return;
         }
         self.last_ai_key = Some(key);
         let generation = self.invalidate_ai_preview();
+        self.ai_preview_cancelled = false;
         self.ai_preview_error = None;
         self.last_ai_ms = None;
         if let Some(loaded) = &mut self.loaded {
@@ -1431,10 +1456,13 @@ impl RawSuiteDevelopApp {
             ));
             return;
         }
-        if !params.strength.is_finite() || !(0.0..=1.0).contains(&params.strength) {
-            self.ai_preview_error = Some("AI Denoise strength must be between 0 and 100%.".into());
+        if !params.strength.is_finite() || !(0.0..=2.0).contains(&params.strength) {
+            self.ai_preview_error = Some("AI Denoise strength must be between 0 and 200%.".into());
             return;
         }
+        let Some(region) = self.ai_view_region else {
+            return;
+        };
 
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_ai_cancel = Some(Arc::clone(&cancel));
@@ -1444,6 +1472,7 @@ impl RawSuiteDevelopApp {
             path,
             raw,
             proxy_max_edge,
+            region,
             strength: params.strength,
             cancel,
         };
@@ -1548,7 +1577,6 @@ impl RawSuiteDevelopApp {
     }
 
     fn run_gpu_if_dirty(&mut self) {
-        self.sync_ai_preview();
         let (Some(ctx), Some(pipe), Some(loaded)) =
             (&self.gpu_ctx, &self.proxy_pipeline, &mut self.loaded)
         else {
@@ -1763,6 +1791,13 @@ impl RawSuiteDevelopApp {
             self.show_toast("No image loaded to export", true);
             return false;
         };
+        if self.doc.masks.iter().any(|mask| mask.enabled) {
+            self.show_toast(
+                "Export is unavailable because enabled local adjustment masks are not yet supported by the renderer.",
+                true,
+            );
+            return false;
+        }
 
         let gpu_ctx = ctx.clone();
         let raw = Arc::clone(&loaded.raw);
@@ -2198,6 +2233,28 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
+        if self.is_exporting {
+            egui::Panel::bottom("export_progress_footer")
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(0x20, 0x20, 0x20))
+                        .inner_margin(egui::Margin::symmetric(12, 4)),
+                )
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new(format!(
+                                "Exporting full-resolution image… {:.1}s",
+                                self.export_started_at.elapsed().as_secs_f32()
+                            ))
+                            .weak(),
+                        );
+                    });
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                });
+        }
+
         if !self.is_fullscreen && self.ui_state.show_filmstrip {
             let resp = egui::Panel::bottom("bottom_filmstrip")
                 .resizable(true)
@@ -2229,6 +2286,7 @@ impl eframe::App for RawSuiteDevelopApp {
             .show(ui, |ui| {
                 self.render_viewport(ui);
             });
+        self.sync_ai_preview();
 
         if self.is_fullscreen {
             self.render_fullscreen_overlays(&ctx);

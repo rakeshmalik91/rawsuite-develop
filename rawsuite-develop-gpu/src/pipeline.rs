@@ -1088,14 +1088,31 @@ mod tests {
             }
         }
 
+        let develop = DevelopParams {
+            exposure: 0.6,
+            contrast: 18.0,
+            shadows: 12.0,
+            saturation: 10.0,
+            denoise: 24.0,
+            sharpen: 18.0,
+            tone_curve: vec![[0.0, 0.02], [0.5, 0.58], [1.0, 0.98]],
+            ..DevelopParams::default()
+        };
         let crop = CropParams {
+            region: Some(rawsuite_develop_core::CropRegion {
+                x: 0.125,
+                y: 0.125,
+                width: 0.75,
+                height: 0.75,
+            }),
+            rotation_degrees: 8.0,
             scale_x: 1.4,
             scale_y: 0.9,
             shear_x: 0.12,
             ..CropParams::default()
         };
         let uniforms = DevelopUniforms::from_params(
-            &DevelopParams::default(),
+            &develop,
             &crop,
             ToneMapperChoice::Neutral,
             WorkingColorSpace::LinearRec2020,
@@ -1114,9 +1131,10 @@ mod tests {
                 &uniforms,
             )
             .expect("transformed export");
+        assert_eq!((exported.width, exported.height), (6, 6));
 
         let (transformed_xyz, transformed_width, transformed_height) = crop_rotate_xyz_rgba32(
-            xyz,
+            xyz.clone(),
             width as u32,
             height as u32,
             uniforms.crop_rect,
@@ -1150,6 +1168,26 @@ mod tests {
             .expect("render transformed pixels");
 
         assert_eq!(exported.rgba8, expected);
+
+        let default_uniforms = DevelopUniforms::from_params(
+            &DevelopParams::default(),
+            &CropParams::default(),
+            ToneMapperChoice::Neutral,
+            WorkingColorSpace::LinearRec2020,
+            width as u32,
+            height as u32,
+        );
+        let unedited = pipeline
+            .render_full_res_export_rgba8(
+                &ctx,
+                xyz,
+                width as u32,
+                height as u32,
+                128,
+                &default_uniforms,
+            )
+            .expect("unedited export");
+        assert_ne!(exported.rgba8, unedited.rgba8);
     }
 
     #[test]

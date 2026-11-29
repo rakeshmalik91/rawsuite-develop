@@ -51,6 +51,7 @@ impl RawSuiteDevelopApp {
         }
 
         let Some(loaded) = &self.loaded else {
+            self.ai_view_region = None;
             ui.painter().text(
                 avail.center() - Vec2::new(0.0, 14.0),
                 egui::Align2::CENTER_CENTER,
@@ -62,6 +63,7 @@ impl RawSuiteDevelopApp {
         };
 
         let Some(tex_id) = loaded.egui_tex_id else {
+            self.ai_view_region = None;
             ui.painter().text(
                 avail.center(),
                 egui::Align2::CENTER_CENTER,
@@ -182,6 +184,18 @@ impl RawSuiteDevelopApp {
         );
         let center = avail.center() + self.pan;
         let img_rect = Rect::from_center_size(center, img_size);
+        self.ai_view_region = viewport_ai_preview_region(
+            avail,
+            img_rect,
+            loaded.proxy_w,
+            loaded.proxy_h,
+            if self.crop_mode {
+                None
+            } else {
+                self.doc.crop.region.as_ref()
+            },
+            &self.doc.crop,
+        );
         let before_img_rect = if self.ui_state.view_mode == ViewMode::SplitCompare
             && !self.ui_state.compare_match_crop
         {
@@ -600,6 +614,61 @@ impl RawSuiteDevelopApp {
     }
 }
 
+fn viewport_ai_preview_region(
+    viewport: Rect,
+    image: Rect,
+    image_width: u32,
+    image_height: u32,
+    crop: Option<&CropRegion>,
+    transform: &CropParams,
+) -> Option<ai_worker::PreviewRegion> {
+    let visible = viewport.intersect(image);
+    if !visible.is_positive() || image.width() <= 0.0 || image.height() <= 0.0 {
+        return None;
+    }
+
+    let has_transform = transform.rotation_degrees.abs() > 0.01
+        || (transform.scale_x - 1.0).abs() > 0.01
+        || (transform.scale_y - 1.0).abs() > 0.01
+        || transform.shear_x.abs() > 0.01
+        || transform.shear_y.abs() > 0.01;
+    let bounds = if has_transform {
+        CropRegion::default()
+    } else {
+        crop.cloned().unwrap_or_default()
+    };
+    let (left, top, right, bottom) = if has_transform {
+        (0.0, 0.0, 1.0, 1.0)
+    } else {
+        (
+            ((visible.left() - image.left()) / image.width()).clamp(0.0, 1.0),
+            ((visible.top() - image.top()) / image.height()).clamp(0.0, 1.0),
+            ((visible.right() - image.left()) / image.width()).clamp(0.0, 1.0),
+            ((visible.bottom() - image.top()) / image.height()).clamp(0.0, 1.0),
+        )
+    };
+    let source_left = bounds.x + left * bounds.width;
+    let source_top = bounds.y + top * bounds.height;
+    let source_right = bounds.x + right * bounds.width;
+    let source_bottom = bounds.y + bottom * bounds.height;
+    const CONTEXT: u32 = 96;
+    let x = ((source_left * image_width as f32).floor() as u32).saturating_sub(CONTEXT);
+    let y = ((source_top * image_height as f32).floor() as u32).saturating_sub(CONTEXT);
+    let right = ((source_right * image_width as f32).ceil() as u32)
+        .saturating_add(CONTEXT)
+        .min(image_width);
+    let bottom = ((source_bottom * image_height as f32).ceil() as u32)
+        .saturating_add(CONTEXT)
+        .min(image_height);
+
+    (right > x && bottom > y).then_some(ai_worker::PreviewRegion {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
+}
+
 fn apply_zoom_at_anchor(
     zoom: &mut f32,
     pan: &mut Vec2,
@@ -626,6 +695,64 @@ fn apply_zoom_at_anchor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_preview_region_tracks_visible_viewport_with_context() {
+        let region = viewport_ai_preview_region(
+            Rect::from_min_max(Pos2::new(500.0, 250.0), Pos2::new(1500.0, 750.0)),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(2000.0, 1000.0)),
+            2000,
+            1000,
+            None,
+            &CropParams::default(),
+        )
+        .expect("visible viewport region");
+
+        assert_eq!(
+            region,
+            ai_worker::PreviewRegion {
+                x: 404,
+                y: 154,
+                width: 1192,
+                height: 692,
+            }
+        );
+        assert!(region.width < 2000);
+        assert!(region.height < 1000);
+    }
+
+    #[test]
+    fn ai_preview_includes_pixels_outside_crop_when_transforming() {
+        let crop = CropRegion {
+            x: 0.25,
+            y: 0.25,
+            width: 0.5,
+            height: 0.5,
+        };
+        let region = viewport_ai_preview_region(
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)),
+            1000,
+            1000,
+            Some(&crop),
+            &CropParams {
+                rotation_degrees: 30.0,
+                region: Some(crop.clone()),
+                ..CropParams::default()
+            },
+        )
+        .expect("transformed viewport region");
+
+        assert_eq!(
+            region,
+            ai_worker::PreviewRegion {
+                x: 0,
+                y: 0,
+                width: 1000,
+                height: 1000,
+            }
+        );
+    }
 
     #[test]
     fn pinch_zoom_keeps_the_image_point_under_the_gesture_center() {

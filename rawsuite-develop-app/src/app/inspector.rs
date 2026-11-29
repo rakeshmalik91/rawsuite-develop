@@ -263,7 +263,7 @@ impl RawSuiteDevelopApp {
                 let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
                 let response = ui.add_enabled(
                     has_image && enabled && is_raw,
-                    egui::Slider::new(&mut strength, 0.0..=100.0).text("Strength (%)"),
+                    egui::Slider::new(&mut strength, 0.0..=200.0).text("Strength (%)"),
                 );
                 if response.double_clicked() {
                     self.doc.develop.ai_denoise.strength = 1.0;
@@ -274,6 +274,10 @@ impl RawSuiteDevelopApp {
                 }
                 if response.drag_stopped() {
                     self.end_drag_if_any();
+                }
+
+                if self.ai_preview_processing && ui.button("Cancel preview").clicked() {
+                    self.cancel_ai_preview();
                 }
 
                 if !has_image {
@@ -288,8 +292,10 @@ impl RawSuiteDevelopApp {
                 } else if self.ai_preview_processing {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Building AI preview…");
+                        ui.label("Building viewport preview…");
                     });
+                } else if self.ai_preview_cancelled {
+                    ui.label(RichText::new("Preview cancelled.").weak());
                 } else if enabled {
                     if let Some(elapsed_ms) = self.last_ai_ms {
                         ui.label(
@@ -636,17 +642,6 @@ impl RawSuiteDevelopApp {
                     .animate(self.is_loading)
                     .text(decode_txt),
             );
-
-            if self.is_exporting {
-                let elapsed = self.export_started_at.elapsed().as_secs_f32();
-                let pulse = (0.2 + (elapsed * 0.9).fract() * 0.7).clamp(0.15, 0.95);
-                ui.add(
-                    egui::ProgressBar::new(pulse)
-                        .desired_height(14.0)
-                        .animate(true)
-                        .text(format!("Exporting full-res... {elapsed:.1}s")),
-                );
-            }
 
             let cache_ram_bytes: usize = self
                 .proxy_cache

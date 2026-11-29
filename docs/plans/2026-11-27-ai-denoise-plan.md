@@ -8,9 +8,11 @@
 
 The app now has a separate, disabled-by-default **AI Denoise** inspector section. Its settings
 are persisted with the develop parameters and remain separate from the existing shader denoiser.
-Preview inference runs on a background worker; export runs the same model at source resolution.
-Both paths use demosaiced linear RGB before the existing XYZ/GPU develop pipeline. Raster images
-are explicitly unsupported.
+Preview inference runs on a background worker and is limited to the visible viewport region with
+surrounding context; users can cancel an active preview. With geometric crop transforms active,
+preview inference uses the whole crop region to avoid omitting transformed pixels. Export runs the
+same model at source resolution. Both paths use demosaiced linear RGB before the existing XYZ/GPU
+develop pipeline. Raster images are explicitly unsupported.
 
 - **Model:** `IvmeLabs/Ivme-Denoise-v1`, pinned to
   `a24c28a30e65cee740c65f86166326bf724838cc`; Apache-2.0 weights, SHA-256
@@ -19,6 +21,8 @@ are explicitly unsupported.
   The model is checksum-verified; there is no startup download or silent model fallback.
 - **Input adaptation:** scene-linear RGB is exposure-normalized and converted to gamma-encoded
   sRGB for inference, then converted back while retaining scene-linear residuals.
+- **Strength:** 0–100% blends from original to model output; 100–200% extrapolates beyond the
+  model output, which can increase artifacts and should be used with visual inspection.
 - **Tiling:** inference uses overlapping 896-pixel tiles with 96-pixel overlap. Full-resolution
   inference still allocates full-frame intermediate/accumulation buffers; peak-memory behavior
   on high-resolution RAW files needs measurement and improvement before the release gate.

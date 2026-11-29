@@ -100,7 +100,9 @@ impl Denoiser {
             return Err("AI denoise input contains non-finite pixel values".to_string());
         }
 
-        let strength = strength.clamp(0.0, 1.0);
+        if !(0.0..=2.0).contains(&strength) {
+            return Err("AI denoise strength must be between 0 and 200%".to_string());
+        }
         if strength == 0.0 {
             return Ok(rgb.to_vec());
         }
@@ -213,12 +215,16 @@ impl Denoiser {
                 let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
                     + (original_scaled - model_input);
                 let denoised = denoised_scaled * exposure_scale;
-                pixel[channel] = original + (denoised - original) * strength;
+                pixel[channel] = blend_denoised_value(original, denoised, strength);
             }
         }
 
         Ok(accumulated)
     }
+}
+
+fn blend_denoised_value(original: f32, denoised: f32, strength: f32) -> f32 {
+    original + (denoised - original) * strength
 }
 
 static DENOISER: OnceLock<Mutex<Option<Denoiser>>> = OnceLock::new();
@@ -471,6 +477,11 @@ mod tests {
             let restored = srgb_to_linear(linear_to_srgb(value));
             assert!((restored - value).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn strength_above_one_extrapolates_the_denoised_result() {
+        assert_eq!(blend_denoised_value(10.0, 6.0, 1.5), 4.0);
     }
 
     #[test]
