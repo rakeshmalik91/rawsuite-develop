@@ -35,6 +35,7 @@ use lru::LruCache;
 
 mod filmstrip;
 mod folder_tree;
+mod fullscreen;
 mod inspector;
 mod shortcuts;
 mod viewport;
@@ -286,6 +287,9 @@ pub struct RawSuiteDevelopApp {
     // Viewport interaction state (non-persisted transient pan)
     pan: Vec2,
     dragging_split: bool,
+    is_fullscreen: bool,
+    fullscreen_changed_this_frame: bool,
+    fullscreen_panels: fullscreen::FullscreenPanelState,
     crop_mode: bool,
     crop_drag: Option<CropDragKind>,
     crop_drag_aspect: Option<f32>,
@@ -493,6 +497,9 @@ impl RawSuiteDevelopApp {
             snapshot_name_buf: String::new(),
             pan: Vec2::ZERO,
             dragging_split: false,
+            is_fullscreen: false,
+            fullscreen_changed_this_frame: false,
+            fullscreen_panels: fullscreen::FullscreenPanelState::default(),
             crop_mode: false,
             crop_drag: None,
             crop_drag_aspect: None,
@@ -1876,27 +1883,29 @@ impl eframe::App for RawSuiteDevelopApp {
         self.handle_shortcuts(&ctx);
         self.run_gpu_if_dirty();
 
-        egui::Panel::top("rawsuite_develop_tab_strip")
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(0x13, 0x13, 0x15))
-                    .inner_margin(egui::Margin::symmetric(10, 4)),
-            )
-            .show(ui, |ui| {
-                self.render_tab_strip(ui);
-            });
+        if !self.is_fullscreen {
+            egui::Panel::top("rawsuite_develop_tab_strip")
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(0x13, 0x13, 0x15))
+                        .inner_margin(egui::Margin::symmetric(10, 4)),
+                )
+                .show(ui, |ui| {
+                    self.render_tab_strip(ui);
+                });
 
-        egui::Panel::top("top_bar")
-            .frame(
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(0x18, 0x18, 0x18))
-                    .inner_margin(egui::Margin::symmetric(10, 6)),
-            )
-            .show(ui, |ui| {
-                self.render_top_bar(ui, &ctx);
-            });
+            egui::Panel::top("top_bar")
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(0x18, 0x18, 0x18))
+                        .inner_margin(egui::Margin::symmetric(10, 6)),
+                )
+                .show(ui, |ui| {
+                    self.render_top_bar(ui, &ctx);
+                });
+        }
 
-        if self.ui_state.show_left_drawer {
+        if !self.is_fullscreen && self.ui_state.show_left_drawer {
             let resp = egui::Panel::left("left_drawer")
                 .resizable(true)
                 .default_size(self.ui_state.left_drawer_width)
@@ -1917,7 +1926,7 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
-        if self.ui_state.show_right_inspector {
+        if !self.is_fullscreen && self.ui_state.show_right_inspector {
             let resp = egui::Panel::right("right_inspector")
                 .resizable(true)
                 .default_size(self.ui_state.right_inspector_width)
@@ -1938,7 +1947,7 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
-        if self.ui_state.show_filmstrip {
+        if !self.is_fullscreen && self.ui_state.show_filmstrip {
             let resp = egui::Panel::bottom("bottom_filmstrip")
                 .resizable(true)
                 .default_size(self.ui_state.filmstrip_height)
@@ -1970,6 +1979,10 @@ impl eframe::App for RawSuiteDevelopApp {
                 self.render_viewport(ui);
             });
 
+        if self.is_fullscreen {
+            self.render_fullscreen_overlays(&ctx);
+        }
+
         let closing = ctx.input(|i| i.viewport().close_requested());
         if closing && self.doc_dirty {
             self.flush_current_doc_to_sidecar(false);
@@ -1999,6 +2012,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                 ("F", "Toggle Camera AF Focus Point box"),
                                 ("Ctrl + Z / Ctrl + Y", "Undo / Redo develop edit"),
                                 ("Ctrl + Shift + E", "Open Export dialog"),
+                                ("F11 / Esc", "Enter / exit fullscreen"),
                                 ("F1 / ?", "Toggle Keyboard Shortcuts"),
                             ] {
                                 ui.label(RichText::new(k).monospace().strong());
@@ -2602,20 +2616,23 @@ impl RawSuiteDevelopApp {
         next.export_params = self.export_dialog.clone();
         ctx.input(|i| {
             let vp = i.viewport();
-            if let Some(maximized) = vp.maximized {
-                next.maximized = maximized;
-            }
-            if !next.maximized {
-                if let Some(inner) = vp.inner_rect {
-                    if inner.width() >= 300.0 && inner.height() >= 200.0 {
-                        next.window_size = [inner.width(), inner.height()];
-                    }
+            if !self.is_fullscreen && !self.fullscreen_changed_this_frame {
+                if let Some(maximized) = vp.maximized {
+                    next.maximized = maximized;
                 }
-                if let Some(outer) = vp.outer_rect {
-                    next.window_pos = Some([outer.min.x, outer.min.y]);
+                if !next.maximized {
+                    if let Some(inner) = vp.inner_rect {
+                        if inner.width() >= 300.0 && inner.height() >= 200.0 {
+                            next.window_size = [inner.width(), inner.height()];
+                        }
+                    }
+                    if let Some(outer) = vp.outer_rect {
+                        next.window_pos = Some([outer.min.x, outer.min.y]);
+                    }
                 }
             }
         });
+        self.fullscreen_changed_this_frame = false;
 
         if next != self.ui_state {
             self.ui_state = next;
@@ -2626,6 +2643,16 @@ impl RawSuiteDevelopApp {
             self.ui_state_dirty = false;
             self.last_ui_save = Instant::now();
         }
+    }
+
+    fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
+        if self.is_fullscreen == fullscreen {
+            return;
+        }
+        self.is_fullscreen = fullscreen;
+        self.fullscreen_changed_this_frame = true;
+        self.fullscreen_panels = fullscreen::FullscreenPanelState::default();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
     }
 }
 

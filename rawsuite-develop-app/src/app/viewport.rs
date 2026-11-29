@@ -72,8 +72,26 @@ impl RawSuiteDevelopApp {
             return;
         };
 
+        let (disp_w, disp_h) = if !self.crop_mode {
+            if let Some(r) = &self.doc.crop.region {
+                (
+                    ((loaded.proxy_w as f32) * r.width.max(0.01)).round().max(1.0) as u32,
+                    ((loaded.proxy_h as f32) * r.height.max(0.01)).round().max(1.0) as u32,
+                )
+            } else {
+                (loaded.proxy_w, loaded.proxy_h)
+            }
+        } else {
+            (loaded.proxy_w, loaded.proxy_h)
+        };
+
+        let pinch = ui
+            .input(|i| i.multi_touch())
+            .filter(|touch| response.hovered() && avail.contains(touch.center_pos));
+        let is_pinching = pinch.is_some();
+
         // Zoom & Pan interactions
-        if response.double_clicked() {
+        if !is_pinching && response.double_clicked() {
             self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;
             if !self.ui_state.fit_to_screen {
                 self.ui_state.zoom = 1.0;
@@ -82,11 +100,11 @@ impl RawSuiteDevelopApp {
             self.ui_state_dirty = true;
         }
 
-        if response.hovered() {
+        if !is_pinching && response.hovered() {
             let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll_y.abs() > 0.1 {
                 if self.ui_state.fit_to_screen {
-                    let fit_z = compute_fit_zoom(avail.size(), loaded.proxy_w, loaded.proxy_h);
+                    let fit_z = compute_fit_zoom(avail.size(), disp_w, disp_h);
                     self.ui_state.zoom = fit_z;
                     self.ui_state.fit_to_screen = false;
                 }
@@ -96,7 +114,32 @@ impl RawSuiteDevelopApp {
             }
         }
 
-        if !self.crop_mode {
+        if let Some(touch) = &pinch {
+            let fit_zoom = compute_fit_zoom(avail.size(), disp_w, disp_h);
+            let mut zoom = if self.ui_state.fit_to_screen {
+                fit_zoom
+            } else {
+                self.ui_state.zoom
+            };
+            let mut pan = self.pan;
+            if apply_zoom_at_anchor(
+                &mut zoom,
+                &mut pan,
+                touch.center_pos - avail.center(),
+                touch.zoom_delta,
+                0.05,
+                8.0,
+            ) {
+                self.ui_state.zoom = zoom;
+                self.ui_state.fit_to_screen = false;
+                self.pan = pan;
+                self.ui_state_dirty = true;
+            }
+        }
+
+        if is_pinching {
+            self.dragging_split = false;
+        } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
             let near_split = self.ui_state.view_mode == ViewMode::SplitCompare
                 && response
@@ -126,21 +169,6 @@ impl RawSuiteDevelopApp {
         } else {
             self.dragging_split = false;
         }
-
-        // Compute display dimensions: when not in crop_mode, respect the cropped aspect ratio
-        // so cropped images are never stretched to the uncropped frame.
-        let (disp_w, disp_h) = if !self.crop_mode {
-            if let Some(r) = &self.doc.crop.region {
-                (
-                    ((loaded.proxy_w as f32) * r.width.max(0.01)).round().max(1.0) as u32,
-                    ((loaded.proxy_h as f32) * r.height.max(0.01)).round().max(1.0) as u32,
-                )
-            } else {
-                (loaded.proxy_w, loaded.proxy_h)
-            }
-        } else {
-            (loaded.proxy_w, loaded.proxy_h)
-        };
 
         let effective_zoom = if self.ui_state.fit_to_screen {
             compute_fit_zoom(avail.size(), disp_w, disp_h)
@@ -265,7 +293,7 @@ impl RawSuiteDevelopApp {
         }
 
         if self.crop_mode {
-            self.render_crop_overlay(ui, &painter, img_rect, &response);
+            self.render_crop_overlay(ui, &painter, img_rect, &response, !is_pinching);
         }
     }
 
@@ -275,6 +303,7 @@ impl RawSuiteDevelopApp {
         painter: &egui::Painter,
         img_rect: Rect,
         response: &egui::Response,
+        allow_drag: bool,
     ) {
         let mut r = self.doc.crop.region.clone().unwrap_or_default();
         let crop_rect = Rect::from_min_size(
@@ -329,7 +358,12 @@ impl RawSuiteDevelopApp {
         }
 
         // Handle drag start / move / stop
-        if response.drag_started_by(egui::PointerButton::Primary) {
+        if !allow_drag {
+            if self.crop_drag.take().is_some() {
+                self.end_drag_if_any();
+            }
+            self.crop_drag_aspect = None;
+        } else if response.drag_started_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 self.crop_drag = hit_kind(pos, crop_rect);
                 let img_aspect = img_rect.width() / img_rect.height().max(1.0);
@@ -564,5 +598,61 @@ impl RawSuiteDevelopApp {
             );
         }
     }
+}
 
+fn apply_zoom_at_anchor(
+    zoom: &mut f32,
+    pan: &mut Vec2,
+    anchor: Vec2,
+    zoom_delta: f32,
+    min_zoom: f32,
+    max_zoom: f32,
+) -> bool {
+    if !zoom_delta.is_finite() || zoom_delta <= 0.0 || !zoom.is_finite() || *zoom <= 0.0 {
+        return false;
+    }
+
+    let next_zoom = (*zoom * zoom_delta).clamp(min_zoom, max_zoom);
+    if (next_zoom - *zoom).abs() < f32::EPSILON {
+        return false;
+    }
+
+    let ratio = next_zoom / *zoom;
+    *pan = (*pan - anchor) * ratio + anchor;
+    *zoom = next_zoom;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinch_zoom_keeps_the_image_point_under_the_gesture_center() {
+        let anchor = Vec2::new(148.0, -72.0);
+        let mut zoom = 0.8;
+        let mut pan = Vec2::new(-24.0, 31.0);
+        let image_point = (anchor - pan) / zoom;
+
+        assert!(apply_zoom_at_anchor(
+            &mut zoom, &mut pan, anchor, 1.6, 0.05, 8.0
+        ));
+
+        assert!(((anchor - pan) / zoom - image_point).length() < 1e-3);
+    }
+
+    #[test]
+    fn pinch_zoom_clamps_to_viewport_limits() {
+        let mut zoom = 2.0;
+        let mut pan = Vec2::ZERO;
+        assert!(apply_zoom_at_anchor(
+            &mut zoom,
+            &mut pan,
+            Vec2::ZERO,
+            10.0,
+            0.05,
+            8.0
+        ));
+        assert_eq!(zoom, 8.0);
+    }
 }

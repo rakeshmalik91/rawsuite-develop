@@ -27,7 +27,7 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **History:** Live `Undo` / `Redo` buttons and state counter (`HistoryStack` with slider-drag coalescing).
 3. **Center GPU Viewport:**
    - Hardware-accelerated `wgpu` output texture displayed directly via `egui_wgpu::Renderer::register_native_texture`.
-   - Smooth scroll-wheel zoom, click-drag pan, double-click Fit ↔ 1:1 toggle, and draggable Before/After split divider.
+   - Smooth scroll-wheel and anchored pinch zoom, click-drag pan, double-click Fit ↔ 1:1 toggle, and draggable Before/After split divider.
 4. **Right Develop Inspector:**
    - **Live RGB + Luma Histogram:** 256-bin GPU-computed scope rendered above the EXIF metadata & decode/GPU timing readout.
    - **Rating & Pick Controls:** Accessible shape + text badges (`✓ Pick`, `○`, `✕ Reject`) and `0`–`5★` star buttons.
@@ -38,6 +38,7 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **Crop & Straighten:** Interactive crop, `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Export applies these transforms to the full-resolution image.
 5. **Bottom Filmstrip:**
    - Horizontal scrollable strip showing filename, pick shape (`✓`/`✕`/`○`), star rating (`N★`), and edited indicator dot (`●`).
+6. **Fullscreen (`F11`):** Hides the fixed workspace chrome and expands the viewport to the full screen. Large touch controls provide image navigation, Fit/1:1, Develop/Before-After, crop, and toggles for movable, resizable floating Folders, Inspector, Filmstrip, and Workspaces windows. Press `Esc` or use `Exit` to return to the regular layout.
 
 ## Keyboard & Mouse Shortcuts
 
@@ -50,7 +51,9 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
 | `\` | Toggle `Develop` / `Before / After` split view |
 | `Z` or Double-click viewport | Toggle `Fit` / `1:1` zoom |
 | Scroll wheel | Zoom in / out on viewport |
+| Pinch with two fingers | Zoom around the pinch center |
 | Left-drag viewport | Pan image (or drag split divider in Split mode) |
+| `F11` / `Esc` | Enter fullscreen / exit fullscreen |
 | Double-click slider | Reset individual develop slider to default |
 | `P` / `X` / `U` | Mark `Picked` / `Rejected` / `Unmarked` and save sidecar |
 | `0` – `5` | Set star rating `0..=5` and save sidecar |

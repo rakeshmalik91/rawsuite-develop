@@ -7,9 +7,14 @@ impl RawSuiteDevelopApp {
         }
         let mut undo_req = false;
         let mut redo_req = false;
+        let mut toggle_fullscreen = false;
+        let mut exit_fullscreen = false;
         let mut step_delta: Option<isize> = None;
 
         ctx.input(|i| {
+            if i.key_pressed(egui::Key::F11) {
+                toggle_fullscreen = true;
+            }
             if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E) {
                 if self.loaded.is_some() {
                     self.show_export_modal = true;
@@ -25,7 +30,9 @@ impl RawSuiteDevelopApp {
                 self.show_help_modal = !self.show_help_modal;
             }
             if i.key_pressed(egui::Key::Escape) {
-                if self.crop_mode {
+                if self.is_fullscreen {
+                    exit_fullscreen = true;
+                } else if self.crop_mode {
                     self.crop_mode = false;
                     self.crop_drag = None;
                     self.crop_drag_aspect = None;
@@ -106,12 +113,17 @@ impl RawSuiteDevelopApp {
         if redo_req {
             self.redo();
         }
+        if exit_fullscreen {
+            self.set_fullscreen(ctx, false);
+        } else if toggle_fullscreen {
+            self.set_fullscreen(ctx, !self.is_fullscreen);
+        }
         if let Some(d) = step_delta {
             self.step_selection(d);
         }
     }
 
-    pub(super) fn render_top_bar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
+    pub(super) fn render_top_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("RawSuite: Develop").strong().size(15.0));
             ui.separator();
@@ -252,6 +264,9 @@ impl RawSuiteDevelopApp {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Fullscreen [F11]").clicked() {
+                    self.set_fullscreen(ctx, true);
+                }
                 if ui
                     .selectable_label(self.show_about_modal, "ℹ About")
                     .on_hover_text("About RawSuite: Develop")
