@@ -3,9 +3,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::params::{
-    ColorLabel, CropParams, DevelopParams, MaskLayer, PickFlag, ToneMapperChoice,
-};
+use crate::params::{ColorLabel, CropParams, DevelopParams, MaskLayer, PickFlag, ToneMapperChoice};
 
 /// Fingerprint of the source image file (name + size + partial content hash).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,8 +119,31 @@ mod tests {
     }
 
     #[test]
-    fn serde_roundtrip() {
-        let doc = sample_document();
+    fn serde_roundtrip_preserves_develop_and_transform_parameters() {
+        let mut doc = sample_document();
+        doc.develop = DevelopParams {
+            exposure: -0.6,
+            shadows: 42.0,
+            blacks: 31.0,
+            texture: 24.0,
+            structure: -18.0,
+            grain: 12.0,
+            vignette: -30.0,
+            ..DevelopParams::default()
+        };
+        doc.crop = CropParams {
+            region: Some(crate::params::CropRegion {
+                x: 0.1,
+                y: 0.15,
+                width: 0.7,
+                height: 0.65,
+            }),
+            scale_x: 1.4,
+            scale_y: 0.9,
+            shear_x: 0.12,
+            shear_y: -0.08,
+            ..CropParams::default()
+        };
         let json = serde_json::to_string_pretty(&doc).expect("serialize");
         let restored: EditDocument = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(doc, restored);
