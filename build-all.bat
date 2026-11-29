@@ -36,6 +36,8 @@ if errorlevel 1 exit /b 1
 
 call :build_app "%RAWSUITE_DEVELOP_DIR%\Cargo.toml" "rawsuite-develop-app" "RawSuite: Develop"
 if errorlevel 1 exit /b 1
+call :copy_develop_ai_assets "%RAWSUITE_DEVELOP_DIR%"
+if errorlevel 1 exit /b 1
 
 call :build_app "%RAWSUITE_STARSTACKER_DIR%\Cargo.toml" "" "RawSuite - StarStacker"
 if errorlevel 1 exit /b 1
@@ -48,6 +50,32 @@ echo  - "%RAWSUITE_DEVELOP_DIR%\target\release\rawsuite-develop.exe"
 echo  - "%RAWSUITE_STARSTACKER_DIR%\target\release\rawsuite-starstacker.exe"
 echo  - "%RAWSUITE_STARSTACKER_DIR%\target\release\rawsuite-starstacker-cli.exe"
 echo ============================================
+exit /b 0
+
+:copy_develop_ai_assets
+set "AI_SOURCE=%~1\rawsuite-develop-app\resources\ai"
+set "AI_DEST=%~1\target\release\resources\ai"
+if not exist "%AI_SOURCE%\ivme-denoise-v1.onnx" (
+    echo [ERROR] AI Denoise model asset not found in "%AI_SOURCE%".
+    exit /b 1
+)
+if not exist "%AI_DEST%" mkdir "%AI_DEST%"
+if errorlevel 1 (
+    echo [ERROR] Could not create AI Denoise output directory "%AI_DEST%".
+    exit /b 1
+)
+for %%F in (ivme-denoise-v1.onnx onnxruntime.dll onnxruntime_providers_shared.dll ONNXRUNTIME-LICENSE.txt ONNXRUNTIME-THIRD-PARTY-NOTICES.txt MODEL-LICENSE-APACHE-2.0.txt MODEL-NOTICE.txt) do (
+    if not exist "%AI_SOURCE%\%%F" (
+        echo [ERROR] AI Denoise asset missing: "%AI_SOURCE%\%%F".
+        exit /b 1
+    )
+    copy /Y "%AI_SOURCE%\%%F" "%AI_DEST%\%%F" >nul
+    if errorlevel 1 (
+        echo [ERROR] Could not copy AI Denoise asset "%%F".
+        exit /b 1
+    )
+)
+echo AI Denoise model and CPU runtime copied to "%AI_DEST%".
 exit /b 0
 
 :build_app

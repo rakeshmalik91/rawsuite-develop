@@ -6,6 +6,7 @@ members = [
     "rawsuite-develop-gpu",
     "rawsuite-develop-cli",
     "rawsuite-develop-app",
+    "rawsuite-develop-ai",
 ]
 
 [profile.dev.package."*"]

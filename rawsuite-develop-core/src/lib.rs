@@ -16,9 +16,10 @@ pub use document::{EditDocument, ExportStatus, HistoryEntry, Snapshot, SourceId}
 pub use error::CoreError;
 pub use history::HistoryStack;
 pub use params::{
-    AppSettings, BackdropMode, ColorLabel, CropParams, CropRegion, DemosaicQuality, DevelopParams,
-    ExportFormatKind, ExportTargetDirMode, ExportWindowParams, FocusPoint, MaskKind, MaskLayer,
-    PickFlag, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WhiteBalance,
-    WorkingColorSpace, bake_tone_curve_lut, default_tone_curve, eval_tone_curve,
+    AI_DENOISE_MODEL_ID, AiDenoiseParams, AppSettings, BackdropMode, ColorLabel, CropParams,
+    CropRegion, DemosaicQuality, DevelopParams, ExportFormatKind, ExportTargetDirMode,
+    ExportWindowParams, FocusPoint, MaskKind, MaskLayer, PickFlag, ToneMapperChoice,
+    UiFilmstripFilter, UiState, UiViewMode, WhiteBalance, WorkingColorSpace, bake_tone_curve_lut,
+    default_tone_curve, eval_tone_curve,
 };
 pub use tile::{TileLayout, TileRect, compute_apron_px};

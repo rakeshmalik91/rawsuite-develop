@@ -79,11 +79,31 @@ impl RawImage {
     /// Converts the full-resolution linear RGB image into interleaved CIE XYZ `Rgba32Float`
     /// (`width * height * 4` floats) for tiled GPU upload or full-resolution processing.
     pub fn to_xyz_rgba_f32(&self) -> Vec<f32> {
-        let pixel_count = (self.width as usize) * (self.height as usize);
-        let mut out = vec![0.0_f32; pixel_count * 4];
+        self.linear_rgb_to_xyz_rgba_f32(&self.data)
+            .expect("decoded RGB buffer dimensions match image dimensions")
+    }
+
+    /// Converts interleaved linear RGB data with this image's color matrix into XYZ RGBA.
+    pub fn linear_rgb_to_xyz_rgba_f32(&self, rgb_data: &[f32]) -> Result<Vec<f32>, String> {
+        self.linear_rgb_to_xyz_rgba_f32_with_dimensions(rgb_data, self.width, self.height)
+    }
+
+    /// Converts interleaved linear RGB data with this image's color matrix into XYZ RGBA,
+    /// validating against the supplied buffer dimensions.
+    pub fn linear_rgb_to_xyz_rgba_f32_with_dimensions(
+        &self,
+        rgb_data: &[f32],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<f32>, String> {
+        let pixel_count = (width as usize) * (height as usize);
+        if rgb_data.len() != pixel_count.saturating_mul(3) {
+            return Err("Linear RGB buffer dimensions do not match the source image".to_string());
+        }
         let m = self.color_matrix;
+        let mut out = vec![0.0_f32; pixel_count * 4];
         out.par_chunks_exact_mut(4)
-            .zip(self.data.par_chunks_exact(3))
+            .zip(rgb_data.par_chunks_exact(3))
             .for_each(|(dst, src)| {
                 let xyz = mat3_transform(&m, &[src[0], src[1], src[2]]);
                 dst[0] = xyz[0];
@@ -91,26 +111,59 @@ impl RawImage {
                 dst[2] = xyz[2];
                 dst[3] = 1.0;
             });
-        out
+        Ok(out)
     }
 
     /// Builds a Lanczos-2 downscaled linear CIE XYZ `Rgba32Float` proxy capped at `max_edge`
     /// on the longest side (`0` = full resolution, capped at 16384 GPU texture limit).
     pub fn build_linear_proxy_xyz(&self, max_edge: u32) -> (u32, u32, Vec<f32>) {
-        let effective_max = if max_edge == 0 { 16384 } else { max_edge.min(16384) };
+        let m = self.color_matrix;
+        let (width, height, data) = self.build_linear_proxy(max_edge, move |rgb| {
+            let xyz = mat3_transform(&m, &rgb);
+            [xyz[0], xyz[1], xyz[2], 1.0]
+        });
+        (width, height, data)
+    }
+
+    /// Builds a Lanczos-2 downscaled scene-linear RGB proxy capped at `max_edge`.
+    pub fn build_linear_proxy_rgb(&self, max_edge: u32) -> (u32, u32, Vec<f32>) {
+        self.build_linear_proxy(max_edge, |rgb| rgb)
+    }
+
+    fn build_linear_proxy<const CHANNELS: usize>(
+        &self,
+        max_edge: u32,
+        transform: impl Fn([f32; 3]) -> [f32; CHANNELS] + Send + Sync,
+    ) -> (u32, u32, Vec<f32>) {
+        let effective_max = if max_edge == 0 {
+            16384
+        } else {
+            max_edge.min(16384)
+        };
         let long_edge = self.width.max(self.height).max(1);
-        if long_edge <= effective_max {
-            return (self.width, self.height, self.to_xyz_rgba_f32());
-        }
-
-        let scale = effective_max as f64 / long_edge as f64;
-        let dst_w = ((self.width as f64 * scale).round() as u32).max(1);
-        let dst_h = ((self.height as f64 * scale).round() as u32).max(1);
-
         let src_w = self.width as usize;
         let src_h = self.height as usize;
+        let (dst_w, dst_h) = if long_edge <= effective_max {
+            (self.width, self.height)
+        } else {
+            let scale = effective_max as f64 / long_edge as f64;
+            (
+                ((self.width as f64 * scale).round() as u32).max(1),
+                ((self.height as f64 * scale).round() as u32).max(1),
+            )
+        };
         let dw = dst_w as usize;
         let dh = dst_h as usize;
+
+        if long_edge <= effective_max {
+            let mut out = vec![0.0_f32; dw * dh * CHANNELS];
+            out.par_chunks_exact_mut(CHANNELS)
+                .zip(self.data.par_chunks_exact(3))
+                .for_each(|(dst, src)| {
+                    dst.copy_from_slice(&transform([src[0], src[1], src[2]]));
+                });
+            return (dst_w, dst_h, out);
+        }
 
         let x_taps = precompute_lanczos2_taps(src_w, dw);
         let y_taps = precompute_lanczos2_taps(src_h, dh);
@@ -140,10 +193,9 @@ impl RawImage {
                 }
             });
 
-        // Pass 2: Vertical Lanczos-2 (dw x src_h -> dw x dh, linear RGB -> CIE XYZ)
-        let m = self.color_matrix;
-        let mut out = vec![0.0_f32; dw * dh * 4];
-        out.par_chunks_exact_mut(dw * 4)
+        // Pass 2: vertical Lanczos-2 followed by the requested linear-RGB transform.
+        let mut out = vec![0.0_f32; dw * dh * CHANNELS];
+        out.par_chunks_exact_mut(dw * CHANNELS)
             .enumerate()
             .for_each(|(dy, out_row)| {
                 let (start, end, ref weights) = y_taps[dy];
@@ -159,12 +211,8 @@ impl RawImage {
                         b += horiz[s + 2] * w;
                     }
                     let rgb = [r.max(0.0), g.max(0.0), b.max(0.0)];
-                    let xyz = mat3_transform(&m, &rgb);
-                    let o = dx * 4;
-                    out_row[o] = xyz[0];
-                    out_row[o + 1] = xyz[1];
-                    out_row[o + 2] = xyz[2];
-                    out_row[o + 3] = 1.0;
+                    let start = dx * CHANNELS;
+                    out_row[start..start + CHANNELS].copy_from_slice(&transform(rgb));
                 }
             });
 
@@ -713,6 +761,21 @@ mod tests {
             assert!((px[2] - expected[2]).abs() < 1e-4);
             assert_eq!(px[3], 1.0);
         }
+        let (rgb_w, rgb_h, proxy_rgb) = uniform.build_linear_proxy_rgb(120);
+        assert_eq!((rgb_w, rgb_h), (pw, ph));
+        let transformed = uniform
+            .linear_rgb_to_xyz_rgba_f32_with_dimensions(&proxy_rgb, rgb_w, rgb_h)
+            .expect("transform RGB proxy");
+        assert_eq!(transformed, xyz);
+        assert!(
+            uniform
+                .linear_rgb_to_xyz_rgba_f32_with_dimensions(
+                    &proxy_rgb[..proxy_rgb.len() - 3],
+                    rgb_w,
+                    rgb_h,
+                )
+                .is_err()
+        );
 
         // Sharp step edge must stay finite and non-negative.
         let mut step_data = vec![0.0_f32; 300 * 100 * 3];

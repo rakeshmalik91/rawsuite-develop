@@ -1,0 +1,10 @@
+Ivme Denoise v1 ONNX model
+
+Source: https://huggingface.co/IvmeLabs/Ivme-Denoise-v1
+Pinned revision: a24c28a30e65cee740c65f86166326bf724838cc
+Model license: Apache License 2.0; see MODEL-LICENSE-APACHE-2.0.txt.
+Model SHA-256: 0968a4e2bd370488cbd8c3b912b001259db44caf967b002eb9cb7768b4513d24
+
+The model was converted to ONNX for local inference. Its upstream model card identifies the
+weights as sRGB gamma-encoded RGB in [0, 1]; see the AI Denoise section in the Develop
+documentation for the conversion used with scene-linear RAW data.

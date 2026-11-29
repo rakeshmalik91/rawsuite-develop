@@ -6,23 +6,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::single_instance::{IpcCommand, SingleInstanceGuard};
-use rawsuite_develop_core::{
-    AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams, EditDocument,
-    ExportFormatKind, ExportTargetDirMode, ExportWindowParams, HistoryStack, PickFlag, Snapshot,
-    SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace,
-    default_tone_curve, eval_tone_curve,
-};
-use rawsuite_develop_gpu::{
-    DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
-    create_output_texture, upload_xyz_rgba16f,
-};
-use rawsuite_develop_io::{
-    AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, compute_source_id,
-    copy_exif_from_source, decode_thumbnail_rgba, export_image, find_xmp_for_image,
-    is_supported_image, load_edit_document, load_settings, load_rawsuite_pick_culling_map,
-    read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_xmp_sidecar,
-    xmp_sidecar_path_for, XmpSidecar,
-};
 use chrono::Utc;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{
@@ -32,7 +15,25 @@ use eframe::egui::{
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
+use rawsuite_develop_core::{
+    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, ColorLabel, CropParams, DevelopParams,
+    EditDocument, ExportFormatKind, ExportTargetDirMode, ExportWindowParams, HistoryStack,
+    PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode,
+    WorkingColorSpace, default_tone_curve, eval_tone_curve,
+};
+use rawsuite_develop_gpu::{
+    DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
+    create_output_texture, upload_xyz_rgba16f,
+};
+use rawsuite_develop_io::{
+    AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
+    compute_source_id, copy_exif_from_source, decode_thumbnail_rgba, export_image,
+    find_xmp_for_image, is_raw_extension, is_supported_image, load_edit_document,
+    load_rawsuite_pick_culling_map, load_settings, read_xmp_sidecar, save_edit_document,
+    save_settings, save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for,
+};
 
+mod ai_worker;
 mod filmstrip;
 mod folder_tree;
 mod fullscreen;
@@ -99,12 +100,21 @@ struct LoadedImageState {
     proxy_w: u32,
     proxy_h: u32,
     input_tex: wgpu::Texture,
+    ai_input_tex: Option<wgpu::Texture>,
     output_tex: wgpu::Texture,
     _before_tex: Option<wgpu::Texture>,
     egui_tex_id: Option<TextureId>,
     egui_before_tex_id: Option<TextureId>,
     histogram: HistogramBins,
     dirty_gpu: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AiPreviewKey {
+    path: PathBuf,
+    enabled: bool,
+    strength_bits: u32,
+    model_id: String,
 }
 
 enum DecodeRequest {
@@ -302,6 +312,14 @@ pub struct RawSuiteDevelopApp {
     active_cancel: Option<Arc<AtomicBool>>,
     proxy_cache: LruCache<PathBuf, CachedProxy>,
     is_loading: bool,
+    ai_tx: Sender<ai_worker::Request>,
+    ai_rx: Receiver<ai_worker::Response>,
+    ai_generation: Arc<AtomicU64>,
+    active_ai_cancel: Option<Arc<AtomicBool>>,
+    last_ai_key: Option<AiPreviewKey>,
+    ai_preview_processing: bool,
+    ai_preview_error: Option<String>,
+    last_ai_ms: Option<f32>,
     decode_started_at: Instant,
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
@@ -381,6 +399,7 @@ impl RawSuiteDevelopApp {
         let (decode_tx, worker_rx) = unbounded::<DecodeRequest>();
         let (worker_tx, decode_rx) = unbounded::<DecodeResponse>();
         let (export_tx, export_rx) = unbounded::<ExportResult>();
+        let (ai_tx, ai_rx) = ai_worker::spawn_worker(cc.egui_ctx.clone());
         let egui_ctx = cc.egui_ctx.clone();
 
         std::thread::Builder::new()
@@ -510,6 +529,14 @@ impl RawSuiteDevelopApp {
             active_cancel: None,
             proxy_cache: LruCache::new(NonZeroUsize::new(6).expect("non-zero")),
             is_loading: false,
+            ai_tx,
+            ai_rx,
+            ai_generation: Arc::new(AtomicU64::new(1)),
+            active_ai_cancel: None,
+            last_ai_key: None,
+            ai_preview_processing: false,
+            ai_preview_error: None,
+            last_ai_ms: None,
             decode_started_at: Instant::now(),
             last_decode_ms: None,
             last_gpu_ms: None,
@@ -1328,6 +1355,7 @@ impl RawSuiteDevelopApp {
             proxy_w,
             proxy_h,
             input_tex,
+            ai_input_tex: None,
             output_tex,
             _before_tex: before_tex,
             egui_tex_id,
@@ -1337,7 +1365,190 @@ impl RawSuiteDevelopApp {
         });
     }
 
+    fn invalidate_ai_preview(&mut self) -> u64 {
+        if let Some(cancel) = self.active_ai_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.ai_preview_processing = false;
+        self.ai_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn sync_ai_preview(&mut self) {
+        let Some((path, raw, proxy_max_edge)) = self.loaded.as_ref().map(|loaded| {
+            (
+                loaded.path.clone(),
+                Arc::clone(&loaded.raw),
+                self.settings.proxy_max_edge,
+            )
+        }) else {
+            if self.last_ai_key.take().is_some() || self.active_ai_cancel.is_some() {
+                self.invalidate_ai_preview();
+                self.ai_preview_error = None;
+            }
+            return;
+        };
+        if path != self.doc.source_path {
+            if self.last_ai_key.take().is_some() || self.active_ai_cancel.is_some() {
+                self.invalidate_ai_preview();
+                self.ai_preview_error = None;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.ai_input_tex = None;
+                    loaded.dirty_gpu = true;
+                }
+            }
+            return;
+        }
+
+        let params = self.doc.develop.ai_denoise.clone();
+        let key = AiPreviewKey {
+            path: path.clone(),
+            enabled: params.enabled,
+            strength_bits: params.strength.to_bits(),
+            model_id: params.model_id.clone(),
+        };
+        if self.last_ai_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.last_ai_key = Some(key);
+        let generation = self.invalidate_ai_preview();
+        self.ai_preview_error = None;
+        self.last_ai_ms = None;
+        if let Some(loaded) = &mut self.loaded {
+            loaded.ai_input_tex = None;
+            loaded.dirty_gpu = true;
+        }
+        if !params.enabled {
+            return;
+        }
+        if !is_raw_extension(&path) {
+            self.ai_preview_error = Some("AI Denoise is available only for RAW files.".to_string());
+            return;
+        }
+        if params.model_id != AI_DENOISE_MODEL_ID {
+            self.ai_preview_error = Some(format!(
+                "This edit requires AI model '{}', which is not available in this app version.",
+                params.model_id
+            ));
+            return;
+        }
+        if !params.strength.is_finite() || !(0.0..=1.0).contains(&params.strength) {
+            self.ai_preview_error = Some("AI Denoise strength must be between 0 and 100%.".into());
+            return;
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_ai_cancel = Some(Arc::clone(&cancel));
+        self.ai_preview_processing = true;
+        let request = ai_worker::Request::Denoise {
+            generation,
+            path,
+            raw,
+            proxy_max_edge,
+            strength: params.strength,
+            cancel,
+        };
+        if let Err(error) = self.ai_tx.send(request) {
+            self.active_ai_cancel = None;
+            self.ai_preview_processing = false;
+            self.ai_preview_error = Some(format!("AI Denoise worker is unavailable: {error}"));
+        }
+    }
+
+    fn poll_ai_responses(&mut self) {
+        let current_generation = self.ai_generation.load(Ordering::SeqCst);
+        let gpu_ctx = self.gpu_ctx.clone();
+        while let Ok(response) = self.ai_rx.try_recv() {
+            match response {
+                ai_worker::Response::Complete {
+                    generation,
+                    path,
+                    width,
+                    height,
+                    linear_rgb,
+                    elapsed_ms,
+                } => {
+                    if generation != current_generation {
+                        continue;
+                    }
+                    let Some(loaded) = self.loaded.as_ref() else {
+                        continue;
+                    };
+                    if loaded.path != path {
+                        continue;
+                    }
+                    if loaded.proxy_w != width || loaded.proxy_h != height {
+                        let error = "AI Denoise preview dimensions did not match the source proxy";
+                        self.active_ai_cancel = None;
+                        self.ai_preview_processing = false;
+                        self.ai_preview_error = Some(error.to_string());
+                        self.show_toast(error, true);
+                        continue;
+                    }
+                    let xyz = match loaded.raw.linear_rgb_to_xyz_rgba_f32_with_dimensions(
+                        &linear_rgb,
+                        width,
+                        height,
+                    ) {
+                        Ok(xyz) => xyz,
+                        Err(error) => {
+                            self.active_ai_cancel = None;
+                            self.ai_preview_processing = false;
+                            self.ai_preview_error = Some(error.clone());
+                            self.show_toast(format!("AI Denoise preview failed: {error}"), true);
+                            continue;
+                        }
+                    };
+                    let Some(gpu_ctx) = gpu_ctx.as_ref() else {
+                        self.active_ai_cancel = None;
+                        self.ai_preview_processing = false;
+                        self.ai_preview_error =
+                            Some("AI Denoise preview requires a GPU renderer.".to_string());
+                        continue;
+                    };
+                    match upload_xyz_rgba16f(gpu_ctx, &xyz, width, height) {
+                        Ok(texture) => {
+                            if let Some(loaded) = &mut self.loaded {
+                                loaded.ai_input_tex = Some(texture);
+                                loaded.dirty_gpu = true;
+                            }
+                            self.active_ai_cancel = None;
+                            self.ai_preview_processing = false;
+                            self.ai_preview_error = None;
+                            self.last_ai_ms = Some(elapsed_ms);
+                        }
+                        Err(error) => {
+                            let error = error.to_string();
+                            self.active_ai_cancel = None;
+                            self.ai_preview_processing = false;
+                            self.ai_preview_error = Some(error.clone());
+                            self.show_toast(
+                                format!("AI Denoise preview upload failed: {error}"),
+                                true,
+                            );
+                        }
+                    }
+                }
+                ai_worker::Response::Failed {
+                    generation,
+                    path,
+                    error,
+                } => {
+                    if generation != current_generation
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    self.active_ai_cancel = None;
+                    self.ai_preview_processing = false;
+                    self.ai_preview_error = Some(error.clone());
+                    self.show_toast(format!("AI Denoise preview failed: {error}"), true);
+                }
+            }
+        }
+    }
+
     fn run_gpu_if_dirty(&mut self) {
+        self.sync_ai_preview();
         let (Some(ctx), Some(pipe), Some(loaded)) =
             (&self.gpu_ctx, &self.proxy_pipeline, &mut self.loaded)
         else {
@@ -1373,7 +1584,8 @@ impl RawSuiteDevelopApp {
         uniforms.clipping_overlay = u32::from(self.ui_state.clipping_overlay);
         uniforms.focus_peaking = u32::from(self.ui_state.focus_peaking);
 
-        pipe.execute(ctx, &loaded.input_tex, &loaded.output_tex, &uniforms);
+        let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
+        pipe.execute(ctx, develop_input, &loaded.output_tex, &uniforms);
 
         if self.ui_state.view_mode == UiViewMode::SplitCompare {
             if let Some(before_tex) = &loaded._before_tex {
@@ -1555,6 +1767,21 @@ impl RawSuiteDevelopApp {
         let gpu_ctx = ctx.clone();
         let raw = Arc::clone(&loaded.raw);
         let source_path = loaded.path.clone();
+        let ai_params = self.doc.develop.ai_denoise.clone();
+        if ai_params.enabled && !is_raw_extension(&source_path) {
+            self.show_toast("AI Denoise export is available only for RAW files.", true);
+            return false;
+        }
+        if ai_params.enabled && ai_params.model_id != AI_DENOISE_MODEL_ID {
+            self.show_toast(
+                format!(
+                    "This edit requires unavailable AI model '{}'.",
+                    ai_params.model_id
+                ),
+                true,
+            );
+            return false;
+        }
         let out_path_buf = out_path.to_path_buf();
         let tile_size = self.settings.export_tile_size;
         let uniforms = DevelopUniforms::from_params(
@@ -1575,43 +1802,63 @@ impl RawSuiteDevelopApp {
             false,
         );
 
-        std::thread::Builder::new()
+        let spawn_result = std::thread::Builder::new()
             .name("rawsuite-develop-export".into())
             .spawn(move || {
                 let t0 = Instant::now();
                 let pipe = ProxyPipeline::new(&gpu_ctx);
-                let xyz = raw.to_xyz_rgba_f32();
-                let tiled = TiledPipeline::new(&pipe);
-                let (width, height, error) = match tiled.render_full_res_export_rgba8(
-                    &gpu_ctx,
-                    xyz,
-                    raw.width,
-                    raw.height,
-                    tile_size,
-                    &uniforms,
-                ) {
-                    Ok(rendered) => match export_image(
-                        &rendered.rgba8,
-                        rendered.width,
-                        rendered.height,
-                        format,
-                        &out_path_buf,
-                    ) {
-                        Ok(()) => {
-                            let _ = copy_exif_from_source(&source_path, &out_path_buf);
-                            (rendered.width, rendered.height, None)
-                        }
-                        Err(e) => (
-                            rendered.width,
-                            rendered.height,
-                            Some(format!("Export failed: {e}")),
-                        ),
-                    },
-                    Err(err) => (
+                let xyz = if ai_params.enabled {
+                    (|| {
+                        let model_path = ai_worker::model_path()?;
+                        let cancel = AtomicBool::new(false);
+                        let linear_rgb = rawsuite_develop_ai::denoise_linear_rgb(
+                            &model_path,
+                            &raw.data,
+                            raw.width,
+                            raw.height,
+                            ai_params.strength,
+                            &cancel,
+                        )?;
+                        raw.linear_rgb_to_xyz_rgba_f32(&linear_rgb)
+                    })()
+                } else {
+                    Ok(raw.to_xyz_rgba_f32())
+                };
+                let (width, height, error) = match xyz {
+                    Err(error) => (
                         raw.width,
                         raw.height,
-                        Some(format!("GPU tiled render failed: {err}")),
+                        Some(format!("AI Denoise export failed: {error}")),
                     ),
+                    Ok(xyz) => {
+                        let tiled = TiledPipeline::new(&pipe);
+                        match tiled.render_full_res_export_rgba8(
+                            &gpu_ctx, xyz, raw.width, raw.height, tile_size, &uniforms,
+                        ) {
+                            Ok(rendered) => match export_image(
+                                &rendered.rgba8,
+                                rendered.width,
+                                rendered.height,
+                                format,
+                                &out_path_buf,
+                            ) {
+                                Ok(()) => {
+                                    let _ = copy_exif_from_source(&source_path, &out_path_buf);
+                                    (rendered.width, rendered.height, None)
+                                }
+                                Err(e) => (
+                                    rendered.width,
+                                    rendered.height,
+                                    Some(format!("Export failed: {e}")),
+                                ),
+                            },
+                            Err(err) => (
+                                raw.width,
+                                raw.height,
+                                Some(format!("GPU tiled render failed: {err}")),
+                            ),
+                        }
+                    }
                 };
                 let _ = tx.send(ExportResult {
                     source_path,
@@ -1623,8 +1870,12 @@ impl RawSuiteDevelopApp {
                     exported_at: Utc::now(),
                 });
                 egui_ctx.request_repaint();
-            })
-            .ok();
+            });
+        if let Err(error) = spawn_result {
+            self.is_exporting = false;
+            self.show_toast(format!("Unable to start export worker: {error}"), true);
+            return false;
+        }
         true
     }
 
@@ -1714,7 +1965,6 @@ impl RawSuiteDevelopApp {
         let next_pos = (cur_pos as isize + delta).clamp(0, vis.len() as isize - 1) as usize;
         self.select_index(vis[next_pos]);
     }
-
 }
 
 impl RawSuiteDevelopApp {
@@ -1848,6 +2098,7 @@ impl eframe::App for RawSuiteDevelopApp {
         self.poll_ipc_commands(&ctx);
         self.poll_folder_updates();
         self.poll_decode_responses();
+        self.poll_ai_responses();
         self.poll_export_responses();
         self.poll_thumb_responses(&ctx);
 
@@ -2638,7 +2889,8 @@ impl RawSuiteDevelopApp {
             self.ui_state = next;
             self.ui_state_dirty = true;
         }
-        if force_save || (self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1)) {
+        if force_save || (self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1))
+        {
             let _ = save_ui_state(&self.app_paths, &self.ui_state);
             self.ui_state_dirty = false;
             self.last_ui_save = Instant::now();
@@ -2658,7 +2910,11 @@ impl RawSuiteDevelopApp {
 
 impl Drop for RawSuiteDevelopApp {
     fn drop(&mut self) {
+        if let Some(cancel) = self.active_ai_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         let _ = save_ui_state(&self.app_paths, &self.ui_state);
+        let _ = self.ai_tx.send(ai_worker::Request::Shutdown);
         let _ = self.decode_tx.send(DecodeRequest::Shutdown);
         self.free_loaded_egui_textures();
     }

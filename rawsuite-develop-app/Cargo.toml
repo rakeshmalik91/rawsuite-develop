@@ -12,6 +12,7 @@ path = "src/main.rs"
 rawsuite-develop-core = { path = "../rawsuite-develop-core" }
 rawsuite-develop-io = { path = "../rawsuite-develop-io" }
 rawsuite-develop-gpu = { path = "../rawsuite-develop-gpu" }
+rawsuite-develop-ai = { path = "../rawsuite-develop-ai" }
 chrono = "0.4"
 crossbeam-channel = "0.5"
 eframe = { version = "0.37.0", default-features = false, features = [

@@ -65,6 +65,22 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if (d0.denoise - d1.denoise).abs() > 1e-3 {
         changes.push(format!("Denoise: {:.0}", d1.denoise));
     }
+    if d0.ai_denoise.enabled != d1.ai_denoise.enabled {
+        changes.push(if d1.ai_denoise.enabled {
+            "AI Denoise On".to_string()
+        } else {
+            "AI Denoise Off".to_string()
+        });
+    }
+    if (d0.ai_denoise.strength - d1.ai_denoise.strength).abs() > 1e-3 {
+        changes.push(format!(
+            "AI Denoise Strength: {:.0}",
+            d1.ai_denoise.strength * 100.0
+        ));
+    }
+    if d0.ai_denoise.model_id != d1.ai_denoise.model_id {
+        changes.push("AI Denoise Model".to_string());
+    }
     if (d0.texture - d1.texture).abs() > 1e-3 {
         changes.push(format!("Texture: {:+.0}", d1.texture));
     }

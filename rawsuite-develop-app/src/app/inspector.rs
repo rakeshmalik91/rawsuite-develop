@@ -227,6 +227,80 @@ impl RawSuiteDevelopApp {
                 });
             });
 
+            let hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_ai_denoise"),
+                self.ui_state.ai_denoise_open,
+            )
+            .show_header(ui, |ui| ui.strong("AI Denoise"));
+            if hdr_ai.is_open() != self.ui_state.ai_denoise_open {
+                self.ui_state.ai_denoise_open = hdr_ai.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_ai.body(|ui| {
+                ui.label("Pinned model: Ivme Denoise v1");
+                ui.label("Automatic noise estimate · CPU inference");
+                ui.label(
+                    RichText::new("RAW only · processed before the GPU color pipeline")
+                        .weak()
+                        .size(10.5),
+                );
+
+                let has_image = self.loaded.is_some();
+                let mut enabled = self.doc.develop.ai_denoise.enabled;
+                if ui
+                    .add_enabled(has_image, egui::Checkbox::new(&mut enabled, "Enable AI Denoise"))
+                    .changed()
+                {
+                    self.doc.develop.ai_denoise.enabled = enabled;
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                let is_raw = self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
+                let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
+                let response = ui.add_enabled(
+                    has_image && enabled && is_raw,
+                    egui::Slider::new(&mut strength, 0.0..=100.0).text("Strength (%)"),
+                );
+                if response.double_clicked() {
+                    self.doc.develop.ai_denoise.strength = 1.0;
+                    self.mark_dirty_and_push_history(None);
+                } else if response.changed() {
+                    self.doc.develop.ai_denoise.strength = strength / 100.0;
+                    self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
+                }
+                if response.drag_stopped() {
+                    self.end_drag_if_any();
+                }
+
+                if !has_image {
+                    ui.label(RichText::new("Open a RAW file to use AI Denoise.").weak());
+                } else if !is_raw {
+                    ui.label(
+                        RichText::new("AI Denoise is unavailable for raster images.")
+                            .color(Color32::LIGHT_RED),
+                    );
+                } else if let Some(error) = &self.ai_preview_error {
+                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                } else if self.ai_preview_processing {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Building AI preview…");
+                    });
+                } else if enabled {
+                    if let Some(elapsed_ms) = self.last_ai_ms {
+                        ui.label(
+                            RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak(),
+                        );
+                    } else {
+                        ui.label(RichText::new("AI preview will update shortly.").weak());
+                    }
+                }
+            });
+
             let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_curve"),

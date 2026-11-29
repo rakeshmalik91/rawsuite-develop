@@ -34,6 +34,7 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **White Balance:** `Temp (K)` (`2000–12000 K`), `Tint` (`-150..+150`).
    - **Light:** `Exposure (EV)` (`-5.0..+5.0`), `Contrast`, `Highlights`, `Shadows`, `Whites`, `Blacks`. Shadows shape the low-mid tones; Blacks target only the deepest tonal toe.
    - **Presence & Detail:** `Texture` (fine detail), `Structure` (broader local contrast), `Grain`, `Vignette`, plus `Clarity`, `Dehaze`, `Sharpen`, and `Denoise`.
+   - **AI Denoise:** Separate, opt-in CPU model for RAW files, with an independent strength control and preview/error status. It runs before the GPU color pipeline and does not change the existing `Denoise` control. Full-resolution export uses the pinned local model; raster images are unsupported.
    - **Color & Tone Mapping:** `Saturation`, `Vibrance`, `Tone Mapper` (`AgX`, `Sigmoid`, `Neutral`), and `Working Space` (`Linear Rec.2020`, `ACEScg`).
    - **Crop & Straighten:** Interactive crop, `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Export applies these transforms to the full-resolution image.
 5. **Bottom Filmstrip:**

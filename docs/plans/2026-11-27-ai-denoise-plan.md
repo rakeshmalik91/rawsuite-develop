@@ -1,8 +1,30 @@
 # AI Denoise Plan — RawSuite: Develop
 
 **Revised:** 2026-11-29
-**Status:** Research / planned; no model or inference runtime selected
-**Scope:** Optional, local RAW denoising; no implementation is specified by this document
+**Status:** Opt-in implementation in progress; quality release gate not passed
+**Scope:** Optional, local RAW denoising; research rationale, implementation status, and release criteria
+
+## Implementation Status
+
+The app now has a separate, disabled-by-default **AI Denoise** inspector section. Its settings
+are persisted with the develop parameters and remain separate from the existing shader denoiser.
+Preview inference runs on a background worker; export runs the same model at source resolution.
+Both paths use demosaiced linear RGB before the existing XYZ/GPU develop pipeline. Raster images
+are explicitly unsupported.
+
+- **Model:** `IvmeLabs/Ivme-Denoise-v1`, pinned to
+  `a24c28a30e65cee740c65f86166326bf724838cc`; Apache-2.0 weights, SHA-256
+  `0968a4e2bd370488cbd8c3b912b001259db44caf967b002eb9cb7768b4513d24`.
+- **Runtime:** bundled ONNX Runtime CPU DLLs, dynamically loaded from the app's AI resources.
+  The model is checksum-verified; there is no startup download or silent model fallback.
+- **Input adaptation:** scene-linear RGB is exposure-normalized and converted to gamma-encoded
+  sRGB for inference, then converted back while retaining scene-linear residuals.
+- **Tiling:** inference uses overlapping 896-pixel tiles with 96-pixel overlap. Full-resolution
+  inference still allocates full-frame intermediate/accumulation buffers; peak-memory behavior
+  on high-resolution RAW files needs measurement and improvement before the release gate.
+- **Quality gate:** the earlier feasibility pilot used Develop-rendered sRGB samples. It did not
+  validate this exact linear-RAW conversion across held-out cameras/scenes. Keep this feature
+  experimental and opt-in until that validation and tile-seam/detail review are complete.
 
 ## Recommendation
 
@@ -15,7 +37,7 @@ The existing `Denoise` control remains the fast, model-free option. AI denoise m
 - [`RawImage`](../../rawsuite-develop-io/src/raw.rs) holds demosaiced, scene-linear `f32` RGB and a matrix for conversion to CIE XYZ. The current app builds XYZ proxies from that data; it does not expose a RAW mosaic inference path.
 - [`develop.wgsl`](../../rawsuite-develop-gpu/src/shaders/develop.wgsl) already has a small edge-preserving, bilateral-style denoise filter in scene-linear XYZ. It is interactive and requires no model download.
 - Full-resolution output uses [`TiledPipeline`](../../rawsuite-develop-gpu/src/pipeline.rs) and [`TileLayout`](../../rawsuite-develop-core/src/tile.rs). AI tile overlap must be derived from the chosen network's receptive field and verified; the current shader apron is not automatically sufficient for a neural model.
-- The model input should have an explicit contract. The first implementation should use demosaiced linear RGB before the CIE XYZ conversion, since this is the data available from `RawImage` and avoids pretending the current app has access to sensor mosaic data. A model trained in display-referred sRGB needs an explicit, tested input/output transfer and range conversion; never feed XYZ or HDR values into it as if they were ordinary RGB.
+- AI inference uses demosaiced linear RGB before the CIE XYZ conversion; it does not access the sensor mosaic. Because the selected model expects display-referred sRGB, the adapter exposure-normalizes and applies the sRGB transfer before inference, then converts the result back to scene-linear RGB while preserving out-of-range residuals.
 - Start with RAW files. Raster images have different, often unknown noise and prior processing; add them only if a model and quality tests support them.
 
 ## Training With Limited Data
@@ -38,14 +60,15 @@ The existing `Denoise` control remains the fast, model-free option. AI denoise m
 
 ## Model and Runtime Selection
 
-Evaluate compact denoising/restoration candidates (for example, NAFNet- or Restormer-family models) as research candidates, not pre-approved dependencies. For each candidate, record:
+The initial implementation uses `IvmeLabs/Ivme-Denoise-v1`, pinned to revision
+`a24c28a30e65cee740c65f86166326bf724838cc`. The Apache-2.0 weights are bundled and verified
+against SHA-256 `0968a4e2bd370488cbd8c3b912b001259db44caf967b002eb9cb7768b4513d24`. Further model
+selection remains a research task; do not silently substitute weights or revisions.
 
-- Training domain and expected input range/color space; behavior on linear HDR values; supported dimensions and padding.
-- Model-weight license, source, checksum, size, and whether redistribution or downloading is permitted.
-- Detail retention, color shifts, edge artifacts, noise reduction, memory use, and latency on representative RAW images.
-- Availability of a stable CPU inference path and any GPU execution provider required.
-
-The workspace has no AI inference runtime today. An ONNX Runtime execution provider does not automatically share `eframe`'s `wgpu` device. Prove provider availability, GPU residency/copy behavior, and fallback behavior on each supported platform before committing to a runtime. Prefer a CPU-capable background path over a mandatory GPU backend; do not make a network download or GPU provider necessary to open or export an image.
+The app dynamically loads its bundled ONNX Runtime CPU DLLs; this runtime bundle currently targets
+Windows x64. It does not share `eframe`'s `wgpu` device, require a network download, or prevent the
+app from opening images when AI Denoise is disabled. Other platforms need their own packaged and
+validated runtime before AI Denoise is offered there.
 
 Keep model execution outside `Develop-core`, which is intentionally pure. A separate optional AI crate or feature can own model loading and inference. Model files must be versioned and checksum-verified; do not bundle large weights in the core binary or fetch unverified artifacts at startup.
 
@@ -59,20 +82,20 @@ Raw decode / demosaic
   -> display / full-resolution export
 ```
 
-- Keep AI disabled by default. Keep the existing `DevelopParams::denoise` behavior unchanged.
-- Add persisted AI enablement and blend strength only after a model is selected. Add a detail-preservation control only if the selected model exposes a meaningful, validated control; avoid UI parameters that merely relabel an arbitrary blend.
-- Record a stable model ID/version with the edit state or otherwise guarantee that the same edit resolves to the same model weights. A missing model must produce an explicit unavailable status; never silently substitute another model.
-- Run proxy inference off the UI thread, cancel stale work on image/model/parameter changes, and reject results from old generation IDs. Cache by source fingerprint, decoder/model version, and inference parameters.
-- Run export at source resolution using bounded tiles. Derive and test tile padding from the model; if the model has non-local operations, require overlap/blending tests or reject it for tiled export. Keep the source image untouched.
+- Keep AI disabled by default and keep the existing `DevelopParams::denoise` behavior unchanged. **Implemented.**
+- Persist independent AI enablement, blend strength, model ID, and inspector collapse state. **Implemented.**
+- Record a stable model ID with the edit; report unavailable/mismatched model errors rather than substituting weights. **Implemented.**
+- Run preview inference off the UI thread, cancel stale work on image/parameter changes, and reject results from old generation IDs. **Implemented; persistent result caching remains open.**
+- Export at source resolution using overlapping model tiles and blend their outputs. The implementation currently retains full-frame intermediate/accumulation buffers, so peak-memory profiling and reduction remain release criteria.
 - Reuse the same inference contract from the app and CLI. A future CLI option should fail clearly if the requested model is unavailable rather than silently skipping denoise.
 
 ## Phases and Exit Criteria
 
-1. **Feasibility study:** Compare the existing shader filter with at least one licensed pretrained candidate on the evaluation set. Record quality, latency, memory, model size, and platform/runtime limitations. Stop if the model does not provide a clear quality improvement.
+1. **Feasibility study:** Pilot comparison is complete, but it used Develop-rendered sRGB samples and does not establish quality for the current linear-RAW adapter. Re-run the comparison on held-out RAW scenes before treating the model as approved.
 2. **Data and quality harness:** Add controlled fixtures and a repeatable visual/metric comparison workflow. Include edge/detail retention, color shifts, shadow noise, highlight handling, and tile seams; do not rely on PSNR/SSIM alone.
-3. **Inference adapter:** Implement loading, version/checksum validation, CPU fallback, cancellation, and explicit errors behind an optional feature. Keep `Develop-core` free of runtime dependencies.
-4. **Preview integration:** Add persisted settings, a separate AI control, background proxy processing, cache invalidation, and a visible progress/error state.
-5. **Full-resolution integration:** Add bounded tiled processing shared by app export and CLI. Verify no dimension changes, non-finite output, clipped scene values, stale results, or tile-boundary discontinuities.
+3. **Inference adapter:** Implement loading, version/checksum validation, cancellation, and explicit errors in the separate AI crate. **Implemented for the bundled Windows CPU runtime; other platforms and fallback coverage remain open.**
+4. **Preview integration:** Add persisted settings, a separate AI control, background proxy processing, stale-result invalidation, and visible progress/error state. **Implemented.**
+5. **Full-resolution integration:** App export uses the shared inference function and overlapping tiles. Validate bounded peak memory, no dimension changes, non-finite output, clipped scene values, stale results, and tile-boundary discontinuities; CLI integration remains future work.
 6. **Release gate:** AI remains opt-in until visual review across held-out cameras/scenes confirms it improves on the existing filter without unacceptable detail loss, color artifacts, or performance regressions.
 
 ## References for Evaluation

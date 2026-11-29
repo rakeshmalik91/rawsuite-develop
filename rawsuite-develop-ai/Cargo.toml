@@ -1,0 +1,13 @@
+[package]
+name = "rawsuite-develop-ai"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.14", default-features = false, features = [
+    "load-dynamic",
+    "api-23",
+] }
+rayon = "1.12"
+sha2 = "0.10"

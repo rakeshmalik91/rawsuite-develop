@@ -1,0 +1,506 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use ort::session::Session;
+use ort::value::Tensor;
+use rayon::prelude::*;
+use sha2::{Digest, Sha256};
+
+pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
+pub const MODEL_FILE: &str = "ivme-denoise-v1.onnx";
+pub const MODEL_SHA256: &str = "0968a4e2bd370488cbd8c3b912b001259db44caf967b002eb9cb7768b4513d24";
+
+const TILE_SIZE: usize = 896;
+const TILE_OVERLAP: usize = 96;
+const MODEL_DIVISOR: usize = 8;
+
+struct Denoiser {
+    _environment: ort::environment::Environment,
+    session: Session,
+}
+
+impl Denoiser {
+    fn load(model_path: &Path) -> Result<Self, String> {
+        let model_bytes = std::fs::read(model_path)
+            .map_err(|error| format!("Unable to read AI denoise model: {error}"))?;
+        let digest = format!("{:x}", Sha256::digest(&model_bytes));
+        if digest != MODEL_SHA256 {
+            return Err(format!(
+                "AI denoise model checksum mismatch (expected {MODEL_SHA256}, got {digest})"
+            ));
+        }
+
+        let runtime_path = model_path.with_file_name("onnxruntime.dll");
+        let environment = ort::init_from(&runtime_path)
+            .map_err(|error| {
+                format!(
+                    "Unable to load ONNX Runtime from {}: {error}",
+                    runtime_path.display()
+                )
+            })?
+            .with_name("RawSuite Develop AI Denoise")
+            .build()
+            .map_err(|error| format!("Unable to initialize ONNX Runtime: {error}"))?;
+        let threads = std::thread::available_parallelism()
+            .map(|count| count.get().min(4))
+            .unwrap_or(4);
+        let mut builder = Session::builder(&environment)
+            .map_err(|error| format!("Unable to create AI denoise session: {error}"))?
+            .with_intra_threads(threads)
+            .map_err(|error| format!("Unable to configure AI denoise session: {error}"))?;
+        let session = builder
+            .commit_from_file(model_path)
+            .map_err(|error| format!("Unable to load AI denoise model: {error}"))?;
+
+        for required in ["image", "sigma_map"] {
+            if !session
+                .inputs()
+                .iter()
+                .any(|input| input.name() == required)
+            {
+                return Err(format!(
+                    "AI denoise model is missing the required '{required}' input"
+                ));
+            }
+        }
+        if session.outputs().is_empty() {
+            return Err("AI denoise model has no output".to_string());
+        }
+
+        Ok(Self {
+            _environment: environment,
+            session,
+        })
+    }
+
+    fn denoise_linear_rgb(
+        &mut self,
+        rgb: &[f32],
+        width: u32,
+        height: u32,
+        strength: f32,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<f32>, String> {
+        let width = width as usize;
+        let height = height as usize;
+        let pixel_count = width
+            .checked_mul(height)
+            .ok_or_else(|| "AI denoise image dimensions overflow".to_string())?;
+        if width == 0 || height == 0 || rgb.len() != pixel_count.saturating_mul(3) {
+            return Err("AI denoise received an invalid RGB buffer".to_string());
+        }
+        if !strength.is_finite() {
+            return Err("AI denoise strength must be finite".to_string());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("AI denoise cancelled".to_string());
+        }
+        if rgb.iter().any(|value| !value.is_finite()) {
+            return Err("AI denoise input contains non-finite pixel values".to_string());
+        }
+
+        let strength = strength.clamp(0.0, 1.0);
+        if strength == 0.0 {
+            return Ok(rgb.to_vec());
+        }
+
+        let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
+        let gray = build_srgb_luma(rgb, width, height, exposure_scale, cancel)?;
+        let sigma_map = estimate_sigma_map(&gray, width, height, cancel)?;
+        drop(gray);
+
+        let mut accumulated = vec![0.0_f32; pixel_count.saturating_mul(3)];
+        let mut weight_sum = vec![0.0_f32; pixel_count];
+        let xs = tile_positions(width);
+        let ys = tile_positions(height);
+        let total_tiles = xs.len().saturating_mul(ys.len()).max(1);
+        let mut completed_tiles = 0usize;
+
+        for &y in &ys {
+            for &x in &xs {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("AI denoise cancelled".to_string());
+                }
+                let tile_w = TILE_SIZE.min(width - x);
+                let tile_h = TILE_SIZE.min(height - y);
+                let padded_w = align_up(tile_w, MODEL_DIVISOR);
+                let padded_h = align_up(tile_h, MODEL_DIVISOR);
+                let mut image_tensor = vec![0.0_f32; 3 * padded_w * padded_h];
+                let mut sigma_tensor = vec![0.0_f32; padded_w * padded_h];
+
+                for ty in 0..padded_h {
+                    let sy = reflect_index(ty, tile_h);
+                    for tx in 0..padded_w {
+                        let sx = reflect_index(tx, tile_w);
+                        let source = ((y + sy) * width + x + sx) * 3;
+                        let target = ty * padded_w + tx;
+                        for channel in 0..3 {
+                            let linear = (rgb[source + channel] / exposure_scale).clamp(0.0, 1.0);
+                            image_tensor[channel * padded_w * padded_h + target] =
+                                linear_to_srgb(linear);
+                        }
+                        sigma_tensor[target] = sigma_map[(y + sy) * width + x + sx];
+                    }
+                }
+
+                let image = Tensor::from_array((
+                    [1_usize, 3, padded_h, padded_w],
+                    image_tensor.into_boxed_slice(),
+                ))
+                .map_err(|error| format!("Unable to prepare AI denoise image tensor: {error}"))?;
+                let sigma = Tensor::from_array((
+                    [1_usize, 1, padded_h, padded_w],
+                    sigma_tensor.into_boxed_slice(),
+                ))
+                .map_err(|error| format!("Unable to prepare AI denoise noise tensor: {error}"))?;
+                let outputs = self
+                    .session
+                    .run(ort::inputs!["image" => image, "sigma_map" => sigma])
+                    .map_err(|error| format!("AI denoise inference failed: {error}"))?;
+                let output = &outputs[0];
+                let (_, output_data) = output
+                    .try_extract_tensor::<f32>()
+                    .map_err(|error| format!("Unable to read AI denoise output: {error}"))?;
+                if output_data.len() != 3 * padded_w * padded_h {
+                    return Err(format!(
+                        "AI denoise model returned {} values for a {}x{} tile",
+                        output_data.len(),
+                        padded_w,
+                        padded_h
+                    ));
+                }
+
+                let window_x = hann_window(tile_w);
+                let window_y = hann_window(tile_h);
+                for ty in 0..tile_h {
+                    for tx in 0..tile_w {
+                        let source = ty * padded_w + tx;
+                        let target_pixel = (y + ty) * width + x + tx;
+                        let weight = window_x[tx] * window_y[ty];
+                        weight_sum[target_pixel] += weight;
+                        for channel in 0..3 {
+                            let value = output_data[channel * padded_w * padded_h + source];
+                            if !value.is_finite() {
+                                return Err(
+                                    "AI denoise model returned non-finite pixels".to_string()
+                                );
+                            }
+                            accumulated[target_pixel * 3 + channel] +=
+                                value.clamp(0.0, 1.0) * weight;
+                        }
+                    }
+                }
+                completed_tiles += 1;
+            }
+        }
+
+        if completed_tiles != total_tiles || cancel.load(Ordering::Relaxed) {
+            return Err("AI denoise cancelled".to_string());
+        }
+
+        for (pixel, (input, weight)) in accumulated
+            .chunks_exact_mut(3)
+            .zip(rgb.chunks_exact(3).zip(weight_sum))
+        {
+            if weight <= 0.0 {
+                return Err("AI denoise left an uncovered image pixel".to_string());
+            }
+            for channel in 0..3 {
+                let original = input[channel];
+                let original_scaled = original / exposure_scale;
+                let model_input = original_scaled.clamp(0.0, 1.0);
+                let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
+                    + (original_scaled - model_input);
+                let denoised = denoised_scaled * exposure_scale;
+                pixel[channel] = original + (denoised - original) * strength;
+            }
+        }
+
+        Ok(accumulated)
+    }
+}
+
+static DENOISER: OnceLock<Mutex<Option<Denoiser>>> = OnceLock::new();
+
+pub fn denoise_linear_rgb(
+    model_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>, String> {
+    let denoiser = DENOISER.get_or_init(|| Mutex::new(None));
+    let mut denoiser = denoiser
+        .lock()
+        .map_err(|_| "AI denoise runtime lock was poisoned".to_string())?;
+    if denoiser.is_none() {
+        *denoiser = Some(Denoiser::load(model_path)?);
+    }
+    denoiser
+        .as_mut()
+        .expect("denoiser initialized")
+        .denoise_linear_rgb(rgb, width, height, strength, cancel)
+}
+
+fn build_srgb_luma(
+    rgb: &[f32],
+    width: usize,
+    height: usize,
+    exposure_scale: f32,
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>, String> {
+    let mut gray = vec![0.0_f32; width * height];
+    gray.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        let source = y * width * 3;
+        for (x, value) in row.iter_mut().enumerate() {
+            let pixel = source + x * 3;
+            *value = (0..3)
+                .map(|channel| {
+                    linear_to_srgb((rgb[pixel + channel] / exposure_scale).clamp(0.0, 1.0))
+                })
+                .sum::<f32>()
+                / 3.0;
+        }
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return Err("AI denoise cancelled".to_string());
+    }
+    Ok(gray)
+}
+
+fn estimate_sigma_map(
+    gray: &[f32],
+    width: usize,
+    height: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>, String> {
+    const BLOCK: usize = 32;
+    const PERCENTILE: f32 = 0.10;
+    const SMOOTH: usize = 49;
+    let mut high_pass = vec![0.0_f32; width * height];
+    high_pass
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, result) in row.iter_mut().enumerate() {
+                let center = gray[y * width + x] * 4.0;
+                let neighbors = gray[y * width + reflect_signed_index(x as isize - 1, width)]
+                    + gray[y * width + reflect_index(x + 1, width)]
+                    + gray[reflect_signed_index(y as isize - 1, height) * width + x]
+                    + gray[reflect_index(y + 1, height) * width + x];
+                *result = (center - neighbors).abs() / 4.4721;
+            }
+        });
+    if cancel.load(Ordering::Relaxed) {
+        return Err("AI denoise cancelled".to_string());
+    }
+
+    let blocks_x = width.div_ceil(BLOCK);
+    let blocks_y = height.div_ceil(BLOCK);
+    let noise_grid: Vec<f32> = (0..blocks_x * blocks_y)
+        .into_par_iter()
+        .map(|index| {
+            let block_x = index % blocks_x;
+            let block_y = index / blocks_x;
+            let x0 = block_x * BLOCK;
+            let y0 = block_y * BLOCK;
+            let x1 = (x0 + BLOCK).min(width);
+            let y1 = (y0 + BLOCK).min(height);
+            let mut values = Vec::with_capacity((x1 - x0) * (y1 - y0));
+            for y in y0..y1 {
+                values.extend_from_slice(&high_pass[y * width + x0..y * width + x1]);
+            }
+            values.sort_unstable_by(f32::total_cmp);
+            let percentile =
+                ((values.len() as f32 * PERCENTILE) as usize).min(values.len().saturating_sub(1));
+            values[percentile] / 0.1257
+        })
+        .collect();
+    if cancel.load(Ordering::Relaxed) {
+        return Err("AI denoise cancelled".to_string());
+    }
+    drop(high_pass);
+
+    let mut sigma = vec![0.0_f32; width * height];
+    sigma
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let gy = (((y as f32 + 0.5) * blocks_y as f32 / height as f32) - 0.5)
+                .clamp(0.0, (blocks_y - 1) as f32);
+            let y0 = gy.floor() as usize;
+            let y1 = (y0 + 1).min(blocks_y - 1);
+            let fy = gy - y0 as f32;
+            for (x, value) in row.iter_mut().enumerate() {
+                let gx = (((x as f32 + 0.5) * blocks_x as f32 / width as f32) - 0.5)
+                    .clamp(0.0, (blocks_x - 1) as f32);
+                let x0 = gx.floor() as usize;
+                let x1 = (x0 + 1).min(blocks_x - 1);
+                let fx = gx - x0 as f32;
+                let top = noise_grid[y0 * blocks_x + x0] * (1.0 - fx)
+                    + noise_grid[y0 * blocks_x + x1] * fx;
+                let bottom = noise_grid[y1 * blocks_x + x0] * (1.0 - fx)
+                    + noise_grid[y1 * blocks_x + x1] * fx;
+                *value = top * (1.0 - fy) + bottom * fy;
+            }
+        });
+    if cancel.load(Ordering::Relaxed) {
+        return Err("AI denoise cancelled".to_string());
+    }
+
+    let sigma = box_blur(&sigma, width, height, SMOOTH / 2);
+    Ok(sigma
+        .into_par_iter()
+        .map(|value| (value * 255.0).clamp(1.5, 60.0))
+        .collect())
+}
+
+fn box_blur(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
+    let window = (radius * 2 + 1) as f32;
+    let mut horizontal = vec![0.0_f32; input.len()];
+    horizontal
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let mut prefix = vec![0.0_f32; width + 1];
+            for x in 0..width {
+                prefix[x + 1] = prefix[x] + input[y * width + x];
+            }
+            for (x, value) in row.iter_mut().enumerate() {
+                let start = x.saturating_sub(radius);
+                let end = (x + radius + 1).min(width);
+                *value = (prefix[end] - prefix[start]) / window;
+            }
+        });
+
+    let mut output = vec![0.0_f32; input.len()];
+    for x in 0..width {
+        let mut prefix = vec![0.0_f32; height + 1];
+        for y in 0..height {
+            prefix[y + 1] = prefix[y] + horizontal[y * width + x];
+        }
+        for y in 0..height {
+            let start = y.saturating_sub(radius);
+            let end = (y + radius + 1).min(height);
+            output[y * width + x] = (prefix[end] - prefix[start]) / window;
+        }
+    }
+    output
+}
+
+fn tile_positions(length: usize) -> Vec<usize> {
+    if length <= TILE_SIZE {
+        return vec![0];
+    }
+    let step = TILE_SIZE - TILE_OVERLAP;
+    let last = length - TILE_SIZE;
+    let mut positions = (0..=last).step_by(step).collect::<Vec<_>>();
+    if positions.last().copied() != Some(last) {
+        positions.push(last);
+    }
+    positions
+}
+
+fn hann_window(length: usize) -> Vec<f32> {
+    if length <= 1 {
+        return vec![1.0; length];
+    }
+    (0..length)
+        .map(|index| {
+            (0.5 - 0.5 * (std::f32::consts::TAU * index as f32 / (length - 1) as f32).cos())
+                .max(1e-3)
+        })
+        .collect()
+}
+
+fn align_up(value: usize, divisor: usize) -> usize {
+    value.div_ceil(divisor) * divisor
+}
+
+fn reflect_index(index: usize, length: usize) -> usize {
+    if length <= 1 {
+        return 0;
+    }
+    let period = 2 * (length - 1);
+    let reflected = index % period;
+    if reflected < length {
+        reflected
+    } else {
+        period - reflected
+    }
+}
+
+fn reflect_signed_index(index: isize, length: usize) -> usize {
+    if length <= 1 {
+        return 0;
+    }
+    let period = 2 * (length as isize - 1);
+    let reflected = index.rem_euclid(period);
+    if reflected < length as isize {
+        reflected as usize
+    } else {
+        (period - reflected) as usize
+    }
+}
+
+fn linear_to_srgb(value: f32) -> f32 {
+    if value <= 0.003_130_8 {
+        value * 12.92
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn srgb_to_linear(value: f32) -> f32 {
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn srgb_transfer_round_trips_scene_linear_values() {
+        for value in [0.0, 0.001, 0.018, 0.18, 0.5, 1.0] {
+            let restored = srgb_to_linear(linear_to_srgb(value));
+            assert!((restored - value).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn sigma_estimation_handles_tiny_flat_images() {
+        let cancel = AtomicBool::new(false);
+        let sigma = estimate_sigma_map(&vec![0.25; 9 * 7], 9, 7, &cancel).unwrap();
+        assert_eq!(sigma.len(), 9 * 7);
+        assert!(sigma.iter().all(|value| *value == 1.5));
+    }
+
+    #[test]
+    fn model_denoises_a_small_linear_rgb_image() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai")
+            .join(MODEL_FILE);
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64 {
+            for x in 0..64 {
+                let base = 0.08 + (x + y) as f32 / 512.0;
+                let noise = if (x + y) % 2 == 0 { 0.03 } else { -0.03 };
+                rgb.extend([base + noise, base + noise, base + noise]);
+            }
+        }
+        let output = denoise_linear_rgb(&model, &rgb, 64, 64, 1.0, &AtomicBool::new(false))
+            .expect("denoise test image");
+        assert_eq!(output.len(), rgb.len());
+        assert!(output.iter().all(|value| value.is_finite()));
+        assert_ne!(output, rgb);
+    }
+}

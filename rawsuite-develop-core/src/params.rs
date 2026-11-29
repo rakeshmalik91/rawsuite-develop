@@ -25,6 +25,29 @@ pub fn default_tone_curve() -> Vec<[f32; 2]> {
     vec![[0.0, 0.0], [1.0, 1.0]]
 }
 
+pub const AI_DENOISE_MODEL_ID: &str =
+    "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiDenoiseParams {
+    pub enabled: bool,
+    /// Blend strength from 0.0 (unchanged) to 1.0 (full model output).
+    pub strength: f32,
+    /// Pinned model revision used to produce this edit.
+    pub model_id: String,
+}
+
+impl Default for AiDenoiseParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            strength: 1.0,
+            model_id: AI_DENOISE_MODEL_ID.to_string(),
+        }
+    }
+}
+
 /// Evaluates a sorted `[x, y]` tone curve at `x` in `0.0..=1.0` using Catmull-Rom spline interpolation.
 pub fn eval_tone_curve(points: &[[f32; 2]], x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
@@ -116,6 +139,9 @@ pub struct DevelopParams {
     /// Edge-preserving noise reduction (0..=100).
     #[serde(default)]
     pub denoise: f32,
+    /// Optional model-based RAW denoise, independent from the GPU denoise control.
+    #[serde(default)]
+    pub ai_denoise: AiDenoiseParams,
     /// Fine-scale local detail contrast (-100..=100).
     #[serde(default)]
     pub texture: f32,
@@ -149,6 +175,7 @@ impl Default for DevelopParams {
             dehaze: 0.0,
             sharpen: 0.0,
             denoise: 0.0,
+            ai_denoise: AiDenoiseParams::default(),
             texture: 0.0,
             structure: 0.0,
             grain: 0.0,
@@ -508,6 +535,8 @@ pub struct UiState {
     pub color_open: bool,
     #[serde(default = "default_true")]
     pub detail_open: bool,
+    #[serde(default)]
+    pub ai_denoise_open: bool,
     #[serde(default = "default_true")]
     pub curve_open: bool,
     pub crop_open: bool,
@@ -569,6 +598,7 @@ impl Default for UiState {
             light_open: true,
             color_open: true,
             detail_open: true,
+            ai_denoise_open: false,
             curve_open: true,
             crop_open: false,
             export_open: false,
@@ -632,6 +662,7 @@ mod tests {
         assert_eq!(parsed.dehaze, 0.0);
         assert_eq!(parsed.sharpen, 0.0);
         assert_eq!(parsed.denoise, 0.0);
+        assert_eq!(parsed.ai_denoise, AiDenoiseParams::default());
         assert_eq!(parsed.texture, 0.0);
         assert_eq!(parsed.structure, 0.0);
         assert_eq!(parsed.grain, 0.0);
@@ -651,6 +682,11 @@ mod tests {
             structure: -18.0,
             grain: 12.0,
             vignette: -30.0,
+            ai_denoise: AiDenoiseParams {
+                enabled: true,
+                strength: 0.65,
+                ..AiDenoiseParams::default()
+            },
             ..DevelopParams::default()
         };
         let restored: DevelopParams =
@@ -662,6 +698,7 @@ mod tests {
     fn ui_state_persists_crop_matched_before_comparison_by_default() {
         let legacy: UiState = serde_json::from_str("{}").expect("legacy UI state");
         assert!(legacy.compare_match_crop);
+        assert!(!legacy.ai_denoise_open);
 
         let mut state = UiState::default();
         state.compare_match_crop = false;
