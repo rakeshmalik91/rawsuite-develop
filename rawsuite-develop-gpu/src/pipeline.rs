@@ -52,6 +52,13 @@ pub struct DevelopUniforms {
     pub tone_curve_lut: [[f32; 4]; 64],
 }
 
+#[derive(Debug)]
+pub struct RenderedImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba8: Vec<u8>,
+}
+
 /// Packs a row-major `Mat3` into a WGSL column-major `mat4x4<f32>` (columns in outer array).
 fn mat3_row_major_to_wgsl_mat4(m: &Mat3) -> [[f32; 4]; 4] {
     [
@@ -84,8 +91,12 @@ impl DevelopUniforms {
             Some(r) => [
                 r.x.clamp(0.0, 0.99),
                 r.y.clamp(0.0, 0.99),
-                r.width.clamp(0.01, 1.0),
-                r.height.clamp(0.01, 1.0),
+                r.width
+                    .clamp(0.01, 1.0)
+                    .min(1.0 - r.x.clamp(0.0, 0.99)),
+                r.height
+                    .clamp(0.01, 1.0)
+                    .min(1.0 - r.y.clamp(0.0, 0.99)),
             ],
             None => [0.0, 0.0, 1.0, 1.0],
         };
@@ -397,6 +408,114 @@ impl<'a> TiledPipeline<'a> {
 
         Ok(out_rgba)
     }
+
+    /// Applies crop/rotation in linear XYZ, then develops and exports the resulting dimensions.
+    /// This keeps geometry consistent for single- and multi-tile renders.
+    pub fn render_full_res_export_rgba8(
+        &self,
+        ctx: &GpuContext,
+        xyz_rgba_f32: Vec<f32>,
+        width: u32,
+        height: u32,
+        tile_size: u32,
+        uniforms: &DevelopUniforms,
+    ) -> Result<RenderedImage, GpuError> {
+        let (cropped_xyz, out_width, out_height) = crop_rotate_xyz_rgba32(
+            xyz_rgba_f32,
+            width,
+            height,
+            uniforms.crop_rect,
+            uniforms.rotation_rad,
+            [uniforms.rot_center_x, uniforms.rot_center_y],
+        );
+        let mut color_uniforms = *uniforms;
+        color_uniforms.crop_rect = [0.0, 0.0, 1.0, 1.0];
+        color_uniforms.rotation_rad = 0.0;
+        color_uniforms.rot_center_x = 0.5;
+        color_uniforms.rot_center_y = 0.5;
+        let developed = self.render_full_res_rgba8(
+            ctx,
+            &cropped_xyz,
+            out_width,
+            out_height,
+            tile_size,
+            &color_uniforms,
+        )?;
+        Ok(RenderedImage {
+            width: out_width,
+            height: out_height,
+            rgba8: developed,
+        })
+    }
+}
+
+fn crop_rotate_xyz_rgba32(
+    source: Vec<f32>,
+    width: u32,
+    height: u32,
+    crop_rect: [f32; 4],
+    rotation_rad: f32,
+    rotation_center: [f32; 2],
+) -> (Vec<f32>, u32, u32) {
+    let x = crop_rect[0].clamp(0.0, 0.99);
+    let y = crop_rect[1].clamp(0.0, 0.99);
+    let crop_width = crop_rect[2].clamp(0.01, 1.0).min(1.0 - x);
+    let crop_height = crop_rect[3].clamp(0.01, 1.0).min(1.0 - y);
+    let out_width = ((width as f32 * crop_width).round() as u32).clamp(1, width);
+    let out_height = ((height as f32 * crop_height).round() as u32).clamp(1, height);
+
+    if x == 0.0
+        && y == 0.0
+        && crop_width == 1.0
+        && crop_height == 1.0
+        && rotation_rad.abs() <= 1e-5
+    {
+        return (source, width, height);
+    }
+
+    let mut output = vec![0.0_f32; out_width as usize * out_height as usize * 4];
+    let (sin, cos) = rotation_rad.sin_cos();
+    let aspect = width as f32 / height.max(1) as f32;
+    let [center_x, center_y] = rotation_center;
+
+    for oy in 0..out_height {
+        for ox in 0..out_width {
+            let mut u = x + (ox as f32 + 0.5) / out_width as f32 * crop_width;
+            let mut v = y + (oy as f32 + 0.5) / out_height as f32 * crop_height;
+            if rotation_rad.abs() > 1e-5 {
+                let px = (u - center_x) * aspect;
+                let py = v - center_y;
+                u = (px * cos - py * sin) / aspect + center_x;
+                v = px * sin + py * cos + center_y;
+            }
+
+            let dst = ((oy as usize * out_width as usize) + ox as usize) * 4;
+            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                output[dst + 3] = 1.0;
+                continue;
+            }
+
+            let sx = u * width as f32 - 0.5;
+            let sy = v * height as f32 - 0.5;
+            let x0 = sx.floor() as i32;
+            let y0 = sy.floor() as i32;
+            let tx = sx - x0 as f32;
+            let ty = sy - y0 as f32;
+            let sample = |ix: i32, iy: i32, channel: usize| -> f32 {
+                let ix = ix.clamp(0, width as i32 - 1) as usize;
+                let iy = iy.clamp(0, height as i32 - 1) as usize;
+                source[(iy * width as usize + ix) * 4 + channel]
+            };
+            for channel in 0..4 {
+                let top = sample(x0, y0, channel) * (1.0 - tx)
+                    + sample(x0 + 1, y0, channel) * tx;
+                let bottom = sample(x0, y0 + 1, channel) * (1.0 - tx)
+                    + sample(x0 + 1, y0 + 1, channel) * tx;
+                output[dst + channel] = top * (1.0 - ty) + bottom * ty;
+            }
+        }
+    }
+    (output, out_width, out_height)
 }
 
 /// GPU-computed 256-bin histogram across Red, Green, Blue, and Luminance.
@@ -819,6 +938,33 @@ mod tests {
         assert!((cropped.rot_center_x - 0.5).abs() < 1e-5);
         assert!((cropped.rot_center_y - 0.3).abs() < 1e-5);
         assert_eq!(cropped.has_tone_curve, 1);
+    }
+
+    #[test]
+    fn export_crop_trims_dimensions_and_preserves_crop_center_for_rotation() {
+        let mut source = Vec::new();
+        for y in 0..5_u8 {
+            for x in 0..5_u8 {
+                let value = (y * 10 + x) as f32;
+                source.extend_from_slice(&[value, value, value, 1.0]);
+            }
+        }
+
+        let (cropped, width, height) =
+            crop_rotate_xyz_rgba32(source.clone(), 5, 5, [0.2, 0.2, 0.6, 0.6], 0.0, [0.5, 0.5]);
+        assert_eq!((width, height), (3, 3));
+        assert_eq!(&cropped[..4], &[11.0, 11.0, 11.0, 1.0]);
+
+        let (rotated, width, height) = crop_rotate_xyz_rgba32(
+            source,
+            5,
+            5,
+            [0.4, 0.2, 0.4, 0.6],
+            std::f32::consts::FRAC_PI_2,
+            [0.6, 0.5],
+        );
+        assert_eq!((width, height), (2, 3));
+        assert!((rotated[0] - 18.5).abs() < 1e-4);
     }
 
     #[test]

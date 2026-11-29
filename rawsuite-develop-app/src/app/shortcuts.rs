@@ -81,6 +81,9 @@ impl RawSuiteDevelopApp {
                     ViewMode::SplitCompare => ViewMode::Develop,
                 };
                 self.ui_state_dirty = true;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.dirty_gpu = true;
+                }
             }
             if i.key_pressed(egui::Key::Z) && !i.modifiers.ctrl {
                 self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;

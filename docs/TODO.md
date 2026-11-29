@@ -13,11 +13,11 @@
   - [ ] shadow and blacks is increasing lights part too much, doesnt feel very different from exposure
   - [ ] texture, structure, grain, vignette
   - [ ] transform (freehand scale, shear etc)
-  - [ ] improve crop and rotate ui for usability and bugfixes 
-    - [ ] crop centre is using original image centre
-    - [ ] compare mode should apply any crop/transform on before to (should make it configurable or have both with/without crop/transform, both might be useful)
-    - [ ] cropped image exported the whole image instead of cropped version (are we even exporting edited photo???)
-- [ ] export should save the edited version of full resolution of ARW
+  - [x] improve crop and rotate ui for usability and bugfixes
+    - [x] crop centre is using original image centre
+    - [x] compare mode should apply any crop/transform on before to (should make it configurable or have both with/without crop/transform, both might be useful)
+    - [x] cropped image exported the whole image instead of cropped version (are we even exporting edited photo???)
+- [x] export should save the edited version of full resolution of ARW
 - [x] persist export window parameters (both apps)
 - [x] persist original image exif/metadata to exported image (both apps)
 

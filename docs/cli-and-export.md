@@ -12,7 +12,7 @@ Source: [RawSuite: Develop-cli/src/main.rs](../RawSuite: Develop-cli/src/main.rs
 cargo run --release -p RawSuite: Develop-cli -- render <INPUT> --out <OUTPUT> [OPTIONS]
 ```
 
-Automatically loads `<INPUT>.RawSuite: Develop.json` if present (unless `--no-sidecar` is specified), applies any CLI parameter overrides, executes the full-resolution GPU pipeline through `TiledPipeline`, and encodes the output image.
+Automatically loads `<INPUT>.RawSuite: Develop.json` if present (unless `--no-sidecar` is specified), applies any CLI parameter overrides, executes the full-resolution GPU pipeline through `TiledPipeline`, applies the sidecar crop/rotation to the exported bounds, and encodes the output image.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |

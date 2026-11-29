@@ -482,6 +482,8 @@ pub struct UiState {
     pub view_mode: UiViewMode,
     #[serde(default = "default_split_pos")]
     pub split_pos: f32,
+    #[serde(default = "default_true")]
+    pub compare_match_crop: bool,
     pub clipping_overlay: bool,
     #[serde(default)]
     pub focus_peaking: bool,
@@ -536,6 +538,7 @@ impl Default for UiState {
             export_open: false,
             view_mode: UiViewMode::Develop,
             split_pos: default_split_pos(),
+            compare_match_crop: true,
             clipping_overlay: false,
             focus_peaking: false,
             show_focus_point: true,
@@ -594,5 +597,17 @@ mod tests {
         assert_eq!(parsed.sharpen, 0.0);
         assert_eq!(parsed.denoise, 0.0);
         assert_eq!(parsed.tone_curve, default_tone_curve());
+    }
+
+    #[test]
+    fn ui_state_persists_crop_matched_before_comparison_by_default() {
+        let legacy: UiState = serde_json::from_str("{}").expect("legacy UI state");
+        assert!(legacy.compare_match_crop);
+
+        let mut state = UiState::default();
+        state.compare_match_crop = false;
+        let serialized = serde_json::to_string(&state).expect("serialize UI state");
+        let restored: UiState = serde_json::from_str(&serialized).expect("restore UI state");
+        assert!(!restored.compare_match_crop);
     }
 }

@@ -240,6 +240,23 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             hdr_crop.body(|ui| {
+                if self.ui_state.view_mode == UiViewMode::SplitCompare {
+                    let mut compare_match_crop = self.ui_state.compare_match_crop;
+                    if ui
+                        .checkbox(&mut compare_match_crop, "Match crop & rotation in Before")
+                        .on_hover_text(
+                            "When off, Before shows the uncropped, unrotated original for comparison.",
+                        )
+                        .changed()
+                    {
+                        self.ui_state.compare_match_crop = compare_match_crop;
+                        self.ui_state_dirty = true;
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                }
+
                 ui.horizontal(|ui| {
                     let label = if self.crop_mode {
                         "✓ Done Cropping"

@@ -1368,6 +1368,33 @@ impl RawSuiteDevelopApp {
 
         pipe.execute(ctx, &loaded.input_tex, &loaded.output_tex, &uniforms);
 
+        if self.ui_state.view_mode == UiViewMode::SplitCompare {
+            if let Some(before_tex) = &loaded._before_tex {
+                let compare_crop = if self.ui_state.compare_match_crop {
+                    crop_for_preview.clone()
+                } else {
+                    CropParams::default()
+                };
+                let mut before_uniforms = DevelopUniforms::from_params(
+                    &DevelopParams::default(),
+                    &compare_crop,
+                    self.doc.tone_mapper,
+                    self.settings.working_space,
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                );
+                if self.crop_mode && self.ui_state.compare_match_crop {
+                    if let Some(r) = &self.doc.crop.region {
+                        before_uniforms.rot_center_x =
+                            r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
+                        before_uniforms.rot_center_y =
+                            r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
+                    }
+                }
+                pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+            }
+        }
+
         if let Some(hist) = &self.hist_compute {
             if let Ok(bins) = hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
             {
@@ -1548,28 +1575,42 @@ impl RawSuiteDevelopApp {
                 let pipe = ProxyPipeline::new(&gpu_ctx);
                 let xyz = raw.to_xyz_rgba_f32();
                 let tiled = TiledPipeline::new(&pipe);
-                let error = match tiled.render_full_res_rgba8(
+                let (width, height, error) = match tiled.render_full_res_export_rgba8(
                     &gpu_ctx,
-                    &xyz,
+                    xyz,
                     raw.width,
                     raw.height,
                     tile_size,
                     &uniforms,
                 ) {
-                    Ok(rgba8) => match export_image(&rgba8, raw.width, raw.height, format, &out_path_buf) {
+                    Ok(rendered) => match export_image(
+                        &rendered.rgba8,
+                        rendered.width,
+                        rendered.height,
+                        format,
+                        &out_path_buf,
+                    ) {
                         Ok(()) => {
                             let _ = copy_exif_from_source(&source_path, &out_path_buf);
-                            None
+                            (rendered.width, rendered.height, None)
                         }
-                        Err(e) => Some(format!("Export failed: {e}")),
+                        Err(e) => (
+                            rendered.width,
+                            rendered.height,
+                            Some(format!("Export failed: {e}")),
+                        ),
                     },
-                    Err(err) => Some(format!("GPU tiled render failed: {err}")),
+                    Err(err) => (
+                        raw.width,
+                        raw.height,
+                        Some(format!("GPU tiled render failed: {err}")),
+                    ),
                 };
                 let _ = tx.send(ExportResult {
                     source_path,
                     out_path: out_path_buf,
-                    width: raw.width,
-                    height: raw.height,
+                    width,
+                    height,
                     elapsed_ms: t0.elapsed().as_secs_f32() * 1000.0,
                     error,
                     exported_at: Utc::now(),

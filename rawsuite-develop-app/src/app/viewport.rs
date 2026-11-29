@@ -154,6 +154,21 @@ impl RawSuiteDevelopApp {
         );
         let center = avail.center() + self.pan;
         let img_rect = Rect::from_center_size(center, img_size);
+        let before_img_rect = if self.ui_state.view_mode == ViewMode::SplitCompare
+            && !self.ui_state.compare_match_crop
+        {
+            let scale = (img_rect.width() / loaded.proxy_w.max(1) as f32)
+                .min(img_rect.height() / loaded.proxy_h.max(1) as f32);
+            Rect::from_center_size(
+                center,
+                Vec2::new(
+                    loaded.proxy_w as f32 * scale,
+                    loaded.proxy_h as f32 * scale,
+                ),
+            )
+        } else {
+            img_rect
+        };
 
         let painter = ui.painter_at(avail);
 
@@ -172,7 +187,7 @@ impl RawSuiteDevelopApp {
                     let left_clip = Rect::from_min_max(avail.min, Pos2::new(split_x, avail.max.y));
                     ui.painter().with_clip_rect(left_clip).image(
                         before_id,
-                        img_rect,
+                        before_img_rect,
                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                         Color32::WHITE,
                     );

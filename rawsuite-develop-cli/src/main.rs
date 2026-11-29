@@ -227,10 +227,10 @@ fn run() -> Result<(), String> {
             );
 
             let t_gpu = Instant::now();
-            let rgba8 = tiled
-                .render_full_res_rgba8(
+            let rendered = tiled
+                .render_full_res_export_rgba8(
                     &ctx,
-                    &xyz_rgba,
+                    xyz_rgba,
                     raw.width,
                     raw.height,
                     tile_size,
@@ -240,13 +240,19 @@ fn run() -> Result<(), String> {
             let gpu_ms = t_gpu.elapsed().as_secs_f32() * 1000.0;
 
             let export_fmt = infer_format(&out, format, quality);
-            export_image(&rgba8, raw.width, raw.height, export_fmt, &out)
-                .map_err(|e| e.to_string())?;
+            export_image(
+                &rendered.rgba8,
+                rendered.width,
+                rendered.height,
+                export_fmt,
+                &out,
+            )
+            .map_err(|e| e.to_string())?;
 
             println!(
                 "Rendered {}x{} -> {} ({:?}) | decode: {:.1} ms, GPU tiled: {:.1} ms",
-                raw.width,
-                raw.height,
+                rendered.width,
+                rendered.height,
                 out.display(),
                 export_fmt,
                 decode_ms,
@@ -417,18 +423,35 @@ mod tests {
         let xyz = raw.to_xyz_rgba_f32();
         let pipe = ProxyPipeline::new(&ctx);
         let tiled = TiledPipeline::new(&pipe);
+        let crop = CropParams {
+            region: Some(rawsuite_develop_core::CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+            }),
+            ..CropParams::default()
+        };
         let uniforms = DevelopUniforms::from_params(
             &DevelopParams::default(),
-            &CropParams::default(),
+            &crop,
             ToneMapperChoice::AgX,
             WorkingColorSpace::LinearRec2020,
             raw.width,
             raw.height,
         );
-        let rgba8 = tiled
-            .render_full_res_rgba8(&ctx, &xyz, raw.width, raw.height, 128, &uniforms)
+        let rendered = tiled
+            .render_full_res_export_rgba8(&ctx, xyz, raw.width, raw.height, 128, &uniforms)
             .unwrap();
-        export_image(&rgba8, raw.width, raw.height, ExportFormat::Png, &out_path).unwrap();
+        assert_eq!((rendered.width, rendered.height), (160, 100));
+        export_image(
+            &rendered.rgba8,
+            rendered.width,
+            rendered.height,
+            ExportFormat::Png,
+            &out_path,
+        )
+        .unwrap();
         assert!(out_path.exists());
     }
 }

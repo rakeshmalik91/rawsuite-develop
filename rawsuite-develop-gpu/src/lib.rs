@@ -7,6 +7,6 @@ pub use context::GpuContext;
 pub use error::GpuError;
 pub use f16::{f32_slice_to_f16_bytes, f32_to_f16};
 pub use pipeline::{
-    DevelopUniforms, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
+    DevelopUniforms, HistogramBins, HistogramCompute, ProxyPipeline, RenderedImage, TiledPipeline,
     create_output_texture, readback_rgba8, upload_xyz_rgba16f,
 };
