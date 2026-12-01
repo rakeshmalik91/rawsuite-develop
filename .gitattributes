@@ -1,3 +1,4 @@
+rawsuite-develop-app/resources/ai/upernet-ade20k-swin-small.onnx filter=lfs diff=lfs merge=lfs -text
 *.arw filter=lfs diff=lfs merge=lfs -text
 *.ARW filter=lfs diff=lfs merge=lfs -text
 resources/denoise-test/*.jpg filter=lfs diff=lfs merge=lfs -text
