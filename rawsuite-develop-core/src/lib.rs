@@ -23,7 +23,8 @@ pub use mask::{
     source_uv_to_output_uv,
 };
 pub use params::{
-    AI_DENOISE_MODEL_ID, AiDenoiseParams, AppSettings, BackdropMode, BrushStroke, ColorLabel,
+    AI_DENOISE_MODEL_ID, AI_SHARPEN_MODEL_ID, AiDenoiseParams, AiSharpenParams, AppSettings,
+    BackdropMode, BrushStroke, ColorLabel,
     CropParams, CropRegion, DemosaicQuality, DevelopParams, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, FocusPoint, MaskKind, MaskLayer, MaskRaster, PickFlag, ToneMapperChoice,
     UiFilmstripFilter, UiState, UiViewMode, WhiteBalance, WorkingColorSpace, bake_tone_curve_lut,

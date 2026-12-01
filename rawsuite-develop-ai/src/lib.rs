@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 mod segment;
+mod sharpen;
 
 static ORT_ENVIRONMENT: OnceLock<(PathBuf, Result<ort::environment::Environment, String>)> =
     OnceLock::new();
@@ -51,6 +52,9 @@ pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
     SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
     segment_semantic_linear_rgb,
+};
+pub use sharpen::{
+    SHARPEN_MODEL_FILE, SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, sharpen_linear_rgb,
 };
 
 pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
@@ -256,7 +260,7 @@ impl Denoiser {
     }
 }
 
-fn blend_denoised_value(original: f32, denoised: f32, strength: f32) -> f32 {
+pub(crate) fn blend_denoised_value(original: f32, denoised: f32, strength: f32) -> f32 {
     original + (denoised - original) * strength
 }
 
@@ -442,7 +446,7 @@ fn tile_positions(length: usize) -> Vec<usize> {
     positions
 }
 
-fn hann_window(length: usize) -> Vec<f32> {
+pub(crate) fn hann_window(length: usize) -> Vec<f32> {
     if length <= 1 {
         return vec![1.0; length];
     }
@@ -454,11 +458,11 @@ fn hann_window(length: usize) -> Vec<f32> {
         .collect()
 }
 
-fn align_up(value: usize, divisor: usize) -> usize {
+pub(crate) fn align_up(value: usize, divisor: usize) -> usize {
     value.div_ceil(divisor) * divisor
 }
 
-fn reflect_index(index: usize, length: usize) -> usize {
+pub(crate) fn reflect_index(index: usize, length: usize) -> usize {
     if length <= 1 {
         return 0;
     }
@@ -484,7 +488,7 @@ fn reflect_signed_index(index: isize, length: usize) -> usize {
     }
 }
 
-fn linear_to_srgb(value: f32) -> f32 {
+pub(crate) fn linear_to_srgb(value: f32) -> f32 {
     if value <= 0.003_130_8 {
         value * 12.92
     } else {
@@ -492,7 +496,7 @@ fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
-fn srgb_to_linear(value: f32) -> f32 {
+pub(crate) fn srgb_to_linear(value: f32) -> f32 {
     if value <= 0.040_45 {
         value / 12.92
     } else {

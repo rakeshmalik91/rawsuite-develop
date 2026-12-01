@@ -379,6 +379,121 @@ impl RawSuiteDevelopApp {
                 }
             });
 
+            let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_ai_sharpen"),
+                self.ui_state.ai_sharpen_open,
+            )
+            .show_header(ui, |ui| ui.strong("AI Sharpen"));
+            if hdr_ai_sharpen.is_open() != self.ui_state.ai_sharpen_open {
+                self.ui_state.ai_sharpen_open = hdr_ai_sharpen.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_ai_sharpen.body(|ui| {
+                let has_image = self.loaded.is_some();
+                let mut enabled = self.doc.develop.ai_sharpen.enabled;
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Checkbox::new(&mut enabled, "Enable AI Sharpen"),
+                    )
+                    .changed()
+                {
+                    self.doc.develop.ai_sharpen.enabled = enabled;
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                let is_raw = self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
+                let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
+                ui.horizontal(|ui| {
+                    let response = ui.add_enabled(
+                        has_image && enabled && is_raw,
+                        egui::Slider::new(&mut strength, 0.0..=150.0).text("Strength (%)"),
+                    );
+                    if response.double_clicked() {
+                        self.doc.develop.ai_sharpen.strength = 0.75;
+                        self.mark_dirty_and_push_history(None);
+                    } else if response.changed() {
+                        self.doc.develop.ai_sharpen.strength = strength / 100.0;
+                        self.mark_dirty_and_push_history(Some("ai_sharpen_strength"));
+                    }
+                    if response.drag_stopped() {
+                        self.end_drag_if_any();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_image
+                                && enabled
+                                && is_raw
+                                && (self.doc.develop.ai_sharpen.strength - 0.75).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text("Reset Strength (%)")
+                        .clicked()
+                    {
+                        self.doc.develop.ai_sharpen.strength = 0.75;
+                        self.mark_dirty_and_push_history_labeled(
+                            None,
+                            Some("Reset AI Sharpen Strength"),
+                        );
+                    }
+                });
+
+                if enabled && self.doc.develop.sharpen > 0.0 {
+                    ui.label(
+                        RichText::new("Both AI Sharpen and GPU Sharpen are active; inspect for over-sharpening.")
+                            .color(Color32::from_rgb(251, 191, 36))
+                            .size(10.5),
+                    );
+                }
+
+                let mut selected_mask = self.doc.develop.ai_sharpen.mask_id;
+                ui.label("Apply to:");
+                ui.radio_value(&mut selected_mask, None, "Whole image");
+                for mask in self.doc.masks.iter().filter(|mask| {
+                    matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
+                }) {
+                    ui.radio_value(&mut selected_mask, Some(mask.id), &mask.label);
+                }
+                if selected_mask != self.doc.develop.ai_sharpen.mask_id {
+                    self.doc.develop.ai_sharpen.mask_id = selected_mask;
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                if self.ai_preview_processing && ui.button("Cancel preview").clicked() {
+                    self.cancel_ai_preview();
+                }
+
+                if !has_image {
+                    ui.label(RichText::new("Open a RAW file to use AI Sharpen.").weak());
+                } else if !is_raw {
+                    ui.label(
+                        RichText::new("AI Sharpen is unavailable for raster images.")
+                            .color(Color32::LIGHT_RED),
+                    );
+                } else if let Some(error) = &self.ai_preview_error {
+                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                } else if self.ai_preview_processing {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Building viewport preview…");
+                    });
+                } else if self.ai_preview_cancelled {
+                    ui.label(RichText::new("Preview cancelled.").weak());
+                } else if enabled {
+                    if let Some(elapsed_ms) = self.last_ai_ms {
+                        ui.label(
+                            RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak(),
+                        );
+                    } else {
+                        ui.label(RichText::new("AI preview will update shortly.").weak());
+                    }
+                }
+            });
+
             let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_curve"),
@@ -1045,6 +1160,9 @@ impl RawSuiteDevelopApp {
                 self.doc.masks.remove(mask_index);
                 if self.doc.develop.ai_denoise.mask_id == Some(id) {
                     self.doc.develop.ai_denoise.mask_id = None;
+                }
+                if self.doc.develop.ai_sharpen.mask_id == Some(id) {
+                    self.doc.develop.ai_sharpen.mask_id = None;
                 }
                 if self.mask_editor_selected == Some(id) {
                     self.mask_editor_selected = None;

@@ -18,7 +18,8 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
 use rawsuite_develop_core::{
-    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, BrushStroke, ColorLabel, CropParams,
+    AI_DENOISE_MODEL_ID, AI_SHARPEN_MODEL_ID, AppSettings, BackdropMode, BrushStroke, ColorLabel,
+    CropParams,
     CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
     ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
@@ -54,33 +55,41 @@ const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
 type FilmstripFilter = UiFilmstripFilter;
 type ViewMode = UiViewMode;
 
-fn ai_denoise_mask_layer(
-    params: &rawsuite_develop_core::AiDenoiseParams,
+fn ai_mask_layer_for_id(
+    mask_id: Option<u64>,
     masks: &[MaskLayer],
+    feature_name: &str,
 ) -> Result<Option<MaskLayer>, String> {
-    let Some(mask_id) = params.mask_id else {
+    let Some(mask_id) = mask_id else {
         return Ok(None);
     };
     let mask = masks
         .iter()
         .find(|mask| mask.id == mask_id)
-        .ok_or_else(|| format!("AI Denoise mask {mask_id} no longer exists."))?;
+        .ok_or_else(|| format!("{feature_name} mask {mask_id} no longer exists."))?;
     if !mask.enabled {
-        return Err(format!("AI Denoise mask '{}' is disabled.", mask.label));
+        return Err(format!("{feature_name} mask '{}' is disabled.", mask.label));
     }
     if !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection) {
         return Err(format!(
-            "AI Denoise mask '{}' is not a supported brush mask.",
+            "{feature_name} mask '{}' is not a supported brush mask.",
             mask.label
         ));
     }
     if mask.segmentation.is_none() && mask.brush_strokes.is_empty() {
         return Err(format!(
-            "AI Denoise mask '{}' is empty; paint its mask or choose Whole image.",
+            "{feature_name} mask '{}' is empty; paint its mask or choose Whole image.",
             mask.label
         ));
     }
     Ok(Some(mask.clone()))
+}
+
+fn ai_denoise_mask_layer(
+    params: &rawsuite_develop_core::AiDenoiseParams,
+    masks: &[MaskLayer],
+) -> Result<Option<MaskLayer>, String> {
+    ai_mask_layer_for_id(params.mask_id, masks, "AI Denoise")
 }
 
 fn upload_mask_coverage(
@@ -229,6 +238,11 @@ struct AiPreviewKey {
     region: Option<ai_worker::PreviewRegion>,
     mask_id: Option<u64>,
     mask_revision: u64,
+    sharpen_enabled: bool,
+    sharpen_strength_bits: u32,
+    sharpen_model_id: String,
+    sharpen_mask_id: Option<u64>,
+    sharpen_mask_revision: u64,
 }
 
 enum DecodeRequest {
@@ -1756,7 +1770,12 @@ impl RawSuiteDevelopApp {
         }
 
         let params = self.doc.develop.ai_denoise.clone();
+        let sharpen_params = self.doc.develop.ai_sharpen.clone();
+        let any_enabled = params.enabled || sharpen_params.enabled;
         let selected_mask = params
+            .mask_id
+            .and_then(|mask_id| self.doc.masks.iter().find(|mask| mask.id == mask_id));
+        let selected_sharpen_mask = sharpen_params
             .mask_id
             .and_then(|mask_id| self.doc.masks.iter().find(|mask| mask.id == mask_id));
         let key = AiPreviewKey {
@@ -1764,13 +1783,18 @@ impl RawSuiteDevelopApp {
             enabled: params.enabled,
             strength_bits: params.strength.to_bits(),
             model_id: params.model_id.clone(),
-            region: if params.enabled {
+            region: if any_enabled {
                 self.ai_view_region
             } else {
                 None
             },
             mask_id: params.mask_id,
             mask_revision: mask_layer_revision(selected_mask),
+            sharpen_enabled: sharpen_params.enabled,
+            sharpen_strength_bits: sharpen_params.strength.to_bits(),
+            sharpen_model_id: sharpen_params.model_id.clone(),
+            sharpen_mask_id: sharpen_params.mask_id,
+            sharpen_mask_revision: mask_layer_revision(selected_sharpen_mask),
         };
         if self.last_ai_key.as_ref() == Some(&key) {
             return;
@@ -1784,30 +1808,60 @@ impl RawSuiteDevelopApp {
             loaded.ai_input_tex = None;
             loaded.dirty_gpu = true;
         }
-        if !params.enabled {
+        if !any_enabled {
             return;
         }
         if !is_raw_extension(&path) {
-            self.ai_preview_error = Some("AI Denoise is available only for RAW files.".to_string());
+            self.ai_preview_error =
+                Some("AI Denoise and AI Sharpen are available only for RAW files.".to_string());
             return;
         }
-        if params.model_id != AI_DENOISE_MODEL_ID {
-            self.ai_preview_error = Some(format!(
-                "This edit requires AI model '{}', which is not available in this app version.",
-                params.model_id
-            ));
-            return;
-        }
-        if !params.strength.is_finite() || !(0.0..=2.0).contains(&params.strength) {
-            self.ai_preview_error = Some("AI Denoise strength must be between 0 and 200%.".into());
-            return;
-        }
-        let mask_layer = match ai_denoise_mask_layer(&params, &self.doc.masks) {
-            Ok(mask_layer) => mask_layer,
-            Err(error) => {
-                self.ai_preview_error = Some(error);
+        let denoise = if params.enabled {
+            if params.model_id != AI_DENOISE_MODEL_ID {
+                self.ai_preview_error = Some(format!(
+                    "This edit requires AI model '{}', which is not available in this app version.",
+                    params.model_id
+                ));
                 return;
             }
+            if !params.strength.is_finite() || !(0.0..=2.0).contains(&params.strength) {
+                self.ai_preview_error =
+                    Some("AI Denoise strength must be between 0 and 200%.".into());
+                return;
+            }
+            match ai_denoise_mask_layer(&params, &self.doc.masks) {
+                Ok(mask_layer) => Some((params.strength, mask_layer)),
+                Err(error) => {
+                    self.ai_preview_error = Some(error);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let sharpen = if sharpen_params.enabled {
+            if sharpen_params.model_id != AI_SHARPEN_MODEL_ID {
+                self.ai_preview_error = Some(format!(
+                    "This edit requires AI model '{}', which is not available in this app version.",
+                    sharpen_params.model_id
+                ));
+                return;
+            }
+            if !sharpen_params.strength.is_finite() || !(0.0..=1.5).contains(&sharpen_params.strength)
+            {
+                self.ai_preview_error =
+                    Some("AI Sharpen strength must be between 0 and 150%.".into());
+                return;
+            }
+            match ai_mask_layer_for_id(sharpen_params.mask_id, &self.doc.masks, "AI Sharpen") {
+                Ok(mask_layer) => Some((sharpen_params.strength, mask_layer)),
+                Err(error) => {
+                    self.ai_preview_error = Some(error);
+                    return;
+                }
+            }
+        } else {
+            None
         };
         let Some(region) = self.ai_view_region else {
             return;
@@ -1816,20 +1870,20 @@ impl RawSuiteDevelopApp {
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_ai_cancel = Some(Arc::clone(&cancel));
         self.ai_preview_processing = true;
-        let request = ai_worker::Request::Denoise {
+        let request = ai_worker::Request::Process {
             generation,
             path,
             raw,
             proxy_max_edge,
             region,
-            strength: params.strength,
-            mask_layer,
+            denoise,
+            sharpen,
             cancel,
         };
         if let Err(error) = self.ai_tx.send(request) {
             self.active_ai_cancel = None;
             self.ai_preview_processing = false;
-            self.ai_preview_error = Some(format!("AI Denoise worker is unavailable: {error}"));
+            self.ai_preview_error = Some(format!("AI worker is unavailable: {error}"));
         }
     }
 
@@ -2267,13 +2321,17 @@ impl RawSuiteDevelopApp {
         let raw = Arc::clone(&loaded.raw);
         let source_path = loaded.path.clone();
         let ai_params = self.doc.develop.ai_denoise.clone();
+        let ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
         let masks = self.doc.masks.clone();
         let crop = self.doc.crop.clone();
         let global_develop = self.doc.develop.clone();
         let tone_mapper = self.doc.tone_mapper;
         let working_space = self.settings.working_space;
-        if ai_params.enabled && !is_raw_extension(&source_path) {
-            self.show_toast("AI Denoise export is available only for RAW files.", true);
+        if (ai_params.enabled || ai_sharpen_params.enabled) && !is_raw_extension(&source_path) {
+            self.show_toast(
+                "AI Denoise and AI Sharpen export are available only for RAW files.",
+                true,
+            );
             return false;
         }
         if ai_params.enabled && ai_params.model_id != AI_DENOISE_MODEL_ID {
@@ -2281,6 +2339,16 @@ impl RawSuiteDevelopApp {
                 format!(
                     "This edit requires unavailable AI model '{}'.",
                     ai_params.model_id
+                ),
+                true,
+            );
+            return false;
+        }
+        if ai_sharpen_params.enabled && ai_sharpen_params.model_id != AI_SHARPEN_MODEL_ID {
+            self.show_toast(
+                format!(
+                    "This edit requires unavailable AI model '{}'.",
+                    ai_sharpen_params.model_id
                 ),
                 true,
             );
@@ -2294,6 +2362,15 @@ impl RawSuiteDevelopApp {
             }
             Err(_) => None,
         };
+        let ai_sharpen_mask_layer =
+            match ai_mask_layer_for_id(ai_sharpen_params.mask_id, &self.doc.masks, "AI Sharpen") {
+                Ok(mask_layer) => mask_layer,
+                Err(error) if ai_sharpen_params.enabled => {
+                    self.show_toast(error, true);
+                    return false;
+                }
+                Err(_) => None,
+            };
         let out_path_buf = out_path.to_path_buf();
         let tile_size = self.settings.export_tile_size;
         let uniforms = DevelopUniforms::from_params(
@@ -2325,26 +2402,48 @@ impl RawSuiteDevelopApp {
             .spawn(move || {
                 let t0 = Instant::now();
                 let pipe = ProxyPipeline::new(&gpu_ctx);
-                let xyz = if ai_params.enabled {
+                let xyz = if ai_params.enabled || ai_sharpen_params.enabled {
                     (|| {
-                        let model_path = ai_worker::model_path()?;
                         let cancel = AtomicBool::new(false);
-                        let denoised_rgb = rawsuite_develop_ai::denoise_linear_rgb(
-                            &model_path,
-                            &raw.data,
-                            raw.width,
-                            raw.height,
-                            ai_params.strength,
-                            &cancel,
-                        )?;
-                        let linear_rgb = if let Some(mask_layer) = ai_mask_layer.as_ref() {
-                            let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
-                                .map_err(|error| error.to_string())?;
-                            apply_masked_rgb(&raw.data, &denoised_rgb, &mask)
-                                .map_err(|error| error.to_string())?
-                        } else {
-                            denoised_rgb
-                        };
+                        let mut linear_rgb = raw.data.clone();
+                        if ai_params.enabled {
+                            let model_path = ai_worker::model_path()?;
+                            let denoised_rgb = rawsuite_develop_ai::denoise_linear_rgb(
+                                &model_path,
+                                &linear_rgb,
+                                raw.width,
+                                raw.height,
+                                ai_params.strength,
+                                &cancel,
+                            )?;
+                            linear_rgb = if let Some(mask_layer) = ai_mask_layer.as_ref() {
+                                let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
+                                    .map_err(|error| error.to_string())?;
+                                apply_masked_rgb(&linear_rgb, &denoised_rgb, &mask)
+                                    .map_err(|error| error.to_string())?
+                            } else {
+                                denoised_rgb
+                            };
+                        }
+                        if ai_sharpen_params.enabled {
+                            let model_path = ai_worker::sharpen_model_path()?;
+                            let sharpened_rgb = rawsuite_develop_ai::sharpen_linear_rgb(
+                                &model_path,
+                                &linear_rgb,
+                                raw.width,
+                                raw.height,
+                                ai_sharpen_params.strength,
+                                &cancel,
+                            )?;
+                            linear_rgb = if let Some(mask_layer) = ai_sharpen_mask_layer.as_ref() {
+                                let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
+                                    .map_err(|error| error.to_string())?;
+                                apply_masked_rgb(&linear_rgb, &sharpened_rgb, &mask)
+                                    .map_err(|error| error.to_string())?
+                            } else {
+                                sharpened_rgb
+                            };
+                        }
                         raw.linear_rgb_to_xyz_rgba_f32(&linear_rgb)
                     })()
                 } else {
@@ -2354,8 +2453,8 @@ impl RawSuiteDevelopApp {
                     Err(error) => (
                         raw.width,
                         raw.height,
-                        Some(if ai_params.enabled {
-                            format!("AI Denoise export failed: {error}")
+                        Some(if ai_params.enabled || ai_sharpen_params.enabled {
+                            format!("AI export failed: {error}")
                         } else {
                             format!("Export preparation failed: {error}")
                         }),

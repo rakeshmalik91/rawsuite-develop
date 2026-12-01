@@ -16,14 +16,14 @@ pub(super) struct PreviewRegion {
 }
 
 pub(super) enum Request {
-    Denoise {
+    Process {
         generation: u64,
         path: PathBuf,
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         region: PreviewRegion,
-        strength: f32,
-        mask_layer: Option<MaskLayer>,
+        denoise: Option<(f32, Option<MaskLayer>)>,
+        sharpen: Option<(f32, Option<MaskLayer>)>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -54,14 +54,14 @@ pub(super) fn spawn_worker(
         .name("rawsuite-develop-ai-denoise".into())
         .spawn(move || {
             while let Ok(request) = request_rx.recv() {
-                let Request::Denoise {
+                let Request::Process {
                     generation,
                     path,
                     raw,
                     proxy_max_edge,
                     region,
-                    strength,
-                    mask_layer,
+                    denoise,
+                    sharpen,
                     cancel,
                 } = request
                 else {
@@ -73,31 +73,53 @@ pub(super) fn spawn_worker(
 
                 let started = Instant::now();
                 let result = (|| {
-                    let model_path = model_path()?;
                     let (width, height, mut linear_rgb) =
                         raw.build_linear_proxy_rgb(proxy_max_edge);
                     let region = region.clamp_to(width, height).ok_or_else(|| {
                         "AI preview region is outside the source image".to_string()
                     })?;
-                    let input_crop = crop_rgb(&linear_rgb, width, region);
-                    let denoised_crop = rawsuite_develop_ai::denoise_linear_rgb(
-                        &model_path,
-                        &input_crop,
-                        region.width,
-                        region.height,
-                        strength,
-                        &cancel,
-                    )?;
-                    let denoised_crop = if let Some(mask_layer) = mask_layer.as_ref() {
-                        let mask = rasterize_mask_layer(mask_layer, width, height)
-                            .map_err(|error| error.to_string())?;
-                        let mask_crop = crop_mask(&mask, width, height, region)?;
-                        apply_masked_rgb(&input_crop, &denoised_crop, &mask_crop)
-                            .map_err(|error| error.to_string())?
-                    } else {
-                        denoised_crop
-                    };
-                    paste_rgb(&mut linear_rgb, width, region, &denoised_crop);
+                    let mut working_crop = crop_rgb(&linear_rgb, width, region);
+                    if let Some((strength, mask_layer)) = denoise {
+                        let model = model_path()?;
+                        let denoised_crop = rawsuite_develop_ai::denoise_linear_rgb(
+                            &model,
+                            &working_crop,
+                            region.width,
+                            region.height,
+                            strength,
+                            &cancel,
+                        )?;
+                        working_crop = if let Some(mask_layer) = mask_layer.as_ref() {
+                            let mask = rasterize_mask_layer(mask_layer, width, height)
+                                .map_err(|error| error.to_string())?;
+                            let mask_crop = crop_mask(&mask, width, height, region)?;
+                            apply_masked_rgb(&working_crop, &denoised_crop, &mask_crop)
+                                .map_err(|error| error.to_string())?
+                        } else {
+                            denoised_crop
+                        };
+                    }
+                    if let Some((strength, mask_layer)) = sharpen {
+                        let model = sharpen_model_path()?;
+                        let sharpened_crop = rawsuite_develop_ai::sharpen_linear_rgb(
+                            &model,
+                            &working_crop,
+                            region.width,
+                            region.height,
+                            strength,
+                            &cancel,
+                        )?;
+                        working_crop = if let Some(mask_layer) = mask_layer.as_ref() {
+                            let mask = rasterize_mask_layer(mask_layer, width, height)
+                                .map_err(|error| error.to_string())?;
+                            let mask_crop = crop_mask(&mask, width, height, region)?;
+                            apply_masked_rgb(&working_crop, &sharpened_crop, &mask_crop)
+                                .map_err(|error| error.to_string())?
+                        } else {
+                            sharpened_crop
+                        };
+                    }
+                    paste_rgb(&mut linear_rgb, width, region, &working_crop);
                     Ok::<_, String>((width, height, linear_rgb))
                 })();
 
@@ -186,7 +208,14 @@ fn crop_mask(
 }
 
 pub(super) fn model_path() -> Result<PathBuf, String> {
-    let model_file = rawsuite_develop_ai::MODEL_FILE;
+    resolve_ai_model_path(rawsuite_develop_ai::MODEL_FILE, "AI denoise")
+}
+
+pub(super) fn sharpen_model_path() -> Result<PathBuf, String> {
+    resolve_ai_model_path(rawsuite_develop_ai::SHARPEN_MODEL_FILE, "AI sharpen")
+}
+
+fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<PathBuf, String> {
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe()
         && let Some(directory) = executable.parent()
@@ -205,7 +234,7 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
         .find(|path| path.is_file())
         .ok_or_else(|| {
             format!(
-                "Pinned AI denoise model '{model_file}' was not found beside the app or in the app resources"
+                "Pinned {label} model '{model_file}' was not found beside the app or in the app resources"
             )
         })
 }

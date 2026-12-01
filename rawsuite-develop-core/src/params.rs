@@ -52,6 +52,33 @@ impl Default for AiDenoiseParams {
     }
 }
 
+pub const AI_SHARPEN_MODEL_ID: &str =
+    "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSharpenParams {
+    pub enabled: bool,
+    /// Blend strength from 0.0 (unchanged) to 1.5 (150% conservative residual blend).
+    pub strength: f32,
+    /// Pinned model revision used to produce this edit.
+    pub model_id: String,
+    /// Optional source-aligned brush or AI mask restricting where AI Sharpen is applied.
+    #[serde(default)]
+    pub mask_id: Option<u64>,
+}
+
+impl Default for AiSharpenParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            strength: 0.75,
+            model_id: AI_SHARPEN_MODEL_ID.to_string(),
+            mask_id: None,
+        }
+    }
+}
+
 /// Evaluates a sorted `[x, y]` tone curve at `x` in `0.0..=1.0` using Catmull-Rom spline interpolation.
 pub fn eval_tone_curve(points: &[[f32; 2]], x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
@@ -146,6 +173,9 @@ pub struct DevelopParams {
     /// Optional model-based RAW denoise, independent from the GPU denoise control.
     #[serde(default)]
     pub ai_denoise: AiDenoiseParams,
+    /// Optional model-based RAW sharpen/deblur, independent from the GPU sharpen control.
+    #[serde(default)]
+    pub ai_sharpen: AiSharpenParams,
     /// Fine-scale local detail contrast (-100..=100).
     #[serde(default)]
     pub texture: f32,
@@ -180,6 +210,7 @@ impl Default for DevelopParams {
             sharpen: 0.0,
             denoise: 0.0,
             ai_denoise: AiDenoiseParams::default(),
+            ai_sharpen: AiSharpenParams::default(),
             texture: 0.0,
             structure: 0.0,
             grain: 0.0,
@@ -687,6 +718,8 @@ pub struct UiState {
     pub detail_open: bool,
     #[serde(default)]
     pub ai_denoise_open: bool,
+    #[serde(default)]
+    pub ai_sharpen_open: bool,
     #[serde(default = "default_true")]
     pub masks_open: bool,
     #[serde(default = "default_true")]
@@ -755,6 +788,7 @@ impl Default for UiState {
             color_open: true,
             detail_open: true,
             ai_denoise_open: false,
+            ai_sharpen_open: false,
             masks_open: true,
             curve_open: true,
             crop_open: false,

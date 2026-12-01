@@ -57,7 +57,7 @@
   - [x] improve the docs
   - [x] check what can be done with minimal/no training, we dont have a lot of data to train on
   - [x] implement
-- [ ] ai based sharpen: [doc](plans/2026-11-27-ai-sharpen-plan.md)
+- [x] ai based sharpen: [doc](plans/2026-11-27-ai-sharpen-plan.md)
   - [x] improve the docs
   - [x] check what can be done with minimal/no training, we dont have a lot of data to train on
-  - [ ] implement
+  - [x] implement
