@@ -59,6 +59,7 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
 | Pinch with two fingers | Zoom around the pinch center |
 | Left-drag viewport | Pan image (or drag split divider in Split mode); when enabled in General settings, horizontal drags at Fit navigate photos |
 | Horizontal wheel | Navigate photos when swipe navigation is enabled in General settings (disabled by default) |
+| Side-panel wheel | Scroll the left and right panels at 10× speed |
 | `F11` / `Esc` | Enter fullscreen / exit fullscreen |
 | Double-click slider | Reset individual develop slider to default |
 | `P` / `X` / `U` | Mark `Picked` / `Rejected` / `Unmarked` and save sidecar |

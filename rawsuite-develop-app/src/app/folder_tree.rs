@@ -28,6 +28,7 @@ impl RawSuiteDevelopApp {
 
         let tree_h = self.ui_state.folder_tree_height.clamp(100.0, 600.0);
         egui::ScrollArea::both()
+            .wheel_scroll_multiplier(Vec2::new(10.0, 10.0))
             .id_salt("br_folder_tree_scroll")
             .min_scrolled_height(tree_h)
             .max_height(tree_h)
@@ -196,7 +197,9 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn render_left_drawer(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let scroll_area =
+            egui::ScrollArea::vertical().wheel_scroll_multiplier(Vec2::new(1.0, 10.0));
+        scroll_area.show(ui, |ui| {
             let hdr_folders = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_folders"),
@@ -320,6 +323,7 @@ impl RawSuiteDevelopApp {
                 let mut jump_idx: Option<usize> = None;
                 egui::ScrollArea::vertical()
                     .id_salt("br_history_list")
+                    .wheel_scroll_multiplier(Vec2::new(1.0, 10.0))
                     .max_height(150.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {

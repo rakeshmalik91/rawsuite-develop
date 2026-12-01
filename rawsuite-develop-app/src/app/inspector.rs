@@ -3,7 +3,9 @@ use super::*;
 impl RawSuiteDevelopApp {
     pub(super) fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().slider_width = (ui.available_width() - 185.0).clamp(75.0, 420.0);
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .wheel_scroll_multiplier(Vec2::new(1.0, 10.0))
+            .show(ui, |ui| {
             // Histogram
             ui.heading("Histogram");
             if let Some(loaded) = &self.loaded {
