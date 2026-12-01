@@ -1,18 +1,21 @@
 # AI Denoise Plan — RawSuite: Develop
 
-**Revised:** 2026-11-29
+**Revised:** 2026-12-01
 **Status:** Opt-in implementation in progress; quality release gate not passed
 **Scope:** Optional, local RAW denoising; research rationale, implementation status, and release criteria
 
 ## Implementation Status
 
+For a code-oriented description of the current UI, runtime, preview, export, and limitations, see
+the [AI Denoise implementation document](../ai-denoise-implementation.md).
+
 The app now has a separate, disabled-by-default **AI Denoise** inspector section. Its settings
 are persisted with the develop parameters and remain separate from the existing shader denoiser.
 Preview inference runs on a background worker and is limited to the visible viewport region with
-surrounding context; users can cancel an active preview. With geometric crop transforms active,
-preview inference uses the whole crop region to avoid omitting transformed pixels. Export runs the
-same model at source resolution. Both paths use demosaiced linear RGB before the existing XYZ/GPU
-develop pipeline. Raster images are explicitly unsupported.
+96 source-pixel context; users can cancel an active preview. With geometric crop transforms
+active, preview inference uses the whole source image to avoid omitting transformed pixels.
+Export runs the same model at source resolution. Both paths use demosaiced linear RGB before the
+existing XYZ/GPU develop pipeline. Raster images are explicitly unsupported.
 
 - **Model:** `IvmeLabs/Ivme-Denoise-v1`, pinned to
   `a24c28a30e65cee740c65f86166326bf724838cc`; Apache-2.0 weights, SHA-256
@@ -101,6 +104,29 @@ Raw decode / demosaic
 4. **Preview integration:** Add persisted settings, a separate AI control, background proxy processing, stale-result invalidation, and visible progress/error state. **Implemented.**
 5. **Full-resolution integration:** App export uses the shared inference function and overlapping tiles. Validate bounded peak memory, no dimension changes, non-finite output, clipped scene values, stale results, and tile-boundary discontinuities; CLI integration remains future work.
 6. **Release gate:** AI remains opt-in until visual review across held-out cameras/scenes confirms it improves on the existing filter without unacceptable detail loss, color artifacts, or performance regressions.
+
+## Next Plans After the Current Quality Gate
+
+The current model estimates noise from demosaiced RGB; it is not a calibrated sensor-noise model
+and has not established a dedicated low-light quality profile. Keep these as distinct future
+workstreams:
+
+1. **Finish current-path validation and memory profiling:** Review held-out RAW images across
+   cameras, ISO levels, exposure, shadows, skin, fine detail, skies, and highlights. Measure peak
+   memory and preview/export consistency on high-resolution sources before broadening scope.
+2. **Sensor-noise-aware denoising:** Investigate shot/read-noise calibration by camera and ISO,
+   fixed-pattern noise, CFA channel behavior, and whether a raw-mosaic stage is technically
+   justified. The present post-demosaic RGB path cannot claim sensor-domain reconstruction.
+3. **Low-light specialization:** Evaluate high-ISO shadow chroma noise, color fidelity, and detail
+   retention separately from ordinary noise. Decide from real-capture evidence whether the
+   existing pinned model can be adapted or whether a separate model/profile is warranted.
+4. **Subject-aware selectivity:** Consider using shared spatial masks to protect important detail
+   or vary denoise strength by subject/background. See the [subject detection and masking
+   plan](2026-12-01-subject-detection-and-masking-plan.md); it is a proposal, not implemented
+   behavior.
+5. **CLI, caching, and platform coverage:** Share a deterministic inference contract with CLI
+   export, design cache invalidation for model/settings/source/masks, and package/test supported
+   runtimes per operating system.
 
 ## References for Evaluation
 
