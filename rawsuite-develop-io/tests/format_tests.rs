@@ -53,10 +53,15 @@ fn decode_sony_arw_raw_preview_exif_and_proxy() {
     let decoder = RawlerDecoder::new();
     let raw = decoder.decode(&arw).expect("decode Sony ARW");
     assert!(raw.width > 1000 && raw.height > 1000);
-    assert_eq!(raw.data.len(), (raw.width as usize) * (raw.height as usize) * 3);
+    assert_eq!(
+        raw.data.len(),
+        (raw.width as usize) * (raw.height as usize) * 3
+    );
     assert!(raw.data.iter().take(1000).all(|v| v.is_finite()));
 
-    let preview = decoder.decode_preview(&arw).expect("extract ARW embedded preview");
+    let preview = decoder
+        .decode_preview(&arw)
+        .expect("extract ARW embedded preview");
     assert!(preview.starts_with(&[0xFF, 0xD8, 0xFF]));
 
     let meta = read_exif_metadata(&arw);
@@ -83,7 +88,10 @@ fn decode_adobe_dng_and_proxy() {
     let decoder = RawlerDecoder::new();
     let raw = decoder.decode(&dng).expect("decode Adobe DNG");
     assert!(raw.width > 1000 && raw.height > 1000);
-    assert_eq!(raw.data.len(), (raw.width as usize) * (raw.height as usize) * 3);
+    assert_eq!(
+        raw.data.len(),
+        (raw.width as usize) * (raw.height as usize) * 3
+    );
     assert!(raw.data.iter().take(1000).all(|v| v.is_finite()));
 
     let (pw, ph, xyz) = raw.build_linear_proxy_xyz(1024);
@@ -100,7 +108,9 @@ fn decode_nikon_nef_raw_preview_exif_and_proxy() {
     }
 
     let decoder = RawlerDecoder::new();
-    let preview = decoder.decode_preview(&nef).expect("extract NEF embedded preview");
+    let preview = decoder
+        .decode_preview(&nef)
+        .expect("extract NEF embedded preview");
     assert!(preview.starts_with(&[0xFF, 0xD8, 0xFF]));
 
     let (tw, th, rgba) = decode_thumbnail_rgba(&nef, 192).expect("decode NEF thumbnail");
@@ -119,7 +129,10 @@ fn decode_nikon_nef_raw_preview_exif_and_proxy() {
     match decoder.decode(&nef) {
         Ok(raw) => {
             assert!(raw.width > 1000 && raw.height > 1000);
-            assert_eq!(raw.data.len(), (raw.width as usize) * (raw.height as usize) * 3);
+            assert_eq!(
+                raw.data.len(),
+                (raw.width as usize) * (raw.height as usize) * 3
+            );
             assert!(raw.data.iter().take(1000).all(|v| v.is_finite()));
             let (pw, ph, xyz) = raw.build_linear_proxy_xyz(1024);
             assert_eq!(pw.max(ph), 1024);
@@ -168,7 +181,10 @@ fn decode_jpeg_uppercase_lowercase_pano_and_png_formats() {
             "{name} pixel buffer mismatch"
         );
         assert!(
-            raw.data.iter().take(1024).all(|&v| v.is_finite() && (0.0..=1.0).contains(&v)),
+            raw.data
+                .iter()
+                .take(1024)
+                .all(|&v| v.is_finite() && (0.0..=1.0).contains(&v)),
             "{name} linear values out of range"
         );
 

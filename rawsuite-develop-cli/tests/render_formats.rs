@@ -25,9 +25,21 @@ fn end_to_end_gpu_render_across_arw_dng_jpeg_pano_and_png() {
     let out_dir = tempdir().unwrap();
 
     let cases = [
-        ("DSC00706.ARW", ExportFormat::Jpeg { quality: 90 }, "arw_out.jpg"),
-        ("DSC09932-Enhanced-NR.dng", ExportFormat::Jpeg { quality: 90 }, "dng_out.jpg"),
-        ("PXL_20250924_070901136.PANO.jpg", ExportFormat::Png, "pano_out.png"),
+        (
+            "DSC00706.ARW",
+            ExportFormat::Jpeg { quality: 90 },
+            "arw_out.jpg",
+        ),
+        (
+            "DSC09932-Enhanced-NR.dng",
+            ExportFormat::Jpeg { quality: 90 },
+            "dng_out.jpg",
+        ),
+        (
+            "PXL_20250924_070901136.PANO.jpg",
+            ExportFormat::Png,
+            "pano_out.png",
+        ),
         ("IMG_6961.PNG", ExportFormat::Tiff16, "png_out.tiff"),
         ("DSC00224.JPEG", ExportFormat::Png, "jpeg_upper_out.png"),
     ];

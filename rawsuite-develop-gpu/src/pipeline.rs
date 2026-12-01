@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 
+use bytemuck::{Pod, Zeroable};
 use rawsuite_develop_core::{
     ACESCG_TO_XYZ, CropParams, DevelopParams, LINEAR_REC2020_TO_XYZ, Mat3, TileLayout,
     ToneMapperChoice, WorkingColorSpace, XYZ_TO_LINEAR_SRGB, bake_tone_curve_lut, compute_apron_px,
     compute_wb_working_matrix, mat3_multiply,
 };
-use bytemuck::{Pod, Zeroable};
 
 use crate::context::GpuContext;
 use crate::error::GpuError;
@@ -91,8 +91,7 @@ impl DevelopUniforms {
         out_width: u32,
         out_height: u32,
     ) -> Self {
-        let wb_working =
-            compute_wb_working_matrix(&develop.white_balance, 5500.0, working_space);
+        let wb_working = compute_wb_working_matrix(&develop.white_balance, 5500.0, working_space);
         let working_to_xyz = match working_space {
             WorkingColorSpace::LinearRec2020 => LINEAR_REC2020_TO_XYZ,
             WorkingColorSpace::ACEScg => ACESCG_TO_XYZ,
@@ -103,12 +102,8 @@ impl DevelopUniforms {
             Some(r) => [
                 r.x.clamp(0.0, 0.99),
                 r.y.clamp(0.0, 0.99),
-                r.width
-                    .clamp(0.01, 1.0)
-                    .min(1.0 - r.x.clamp(0.0, 0.99)),
-                r.height
-                    .clamp(0.01, 1.0)
-                    .min(1.0 - r.y.clamp(0.0, 0.99)),
+                r.width.clamp(0.01, 1.0).min(1.0 - r.x.clamp(0.0, 0.99)),
+                r.height.clamp(0.01, 1.0).min(1.0 - r.y.clamp(0.0, 0.99)),
             ],
             None => [0.0, 0.0, 1.0, 1.0],
         };
@@ -189,10 +184,14 @@ pub struct ProxyPipeline {
 
 impl ProxyPipeline {
     pub fn new(ctx: &GpuContext) -> Self {
-        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("rawsuite_develop_develop_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/develop.wgsl"))),
-        });
+        let shader = ctx
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("rawsuite_develop_develop_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!(
+                    "shaders/develop.wgsl"
+                ))),
+            });
 
         let bind_group_layout =
             ctx.device
@@ -334,7 +333,11 @@ impl ProxyPipeline {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind_group, &[]);
-            pass.dispatch_workgroups(params.out_width.div_ceil(16), params.out_height.div_ceil(16), 1);
+            pass.dispatch_workgroups(
+                params.out_width.div_ceil(16),
+                params.out_height.div_ceil(16),
+                1,
+            );
         }
         ctx.queue.submit(std::iter::once(encoder.finish()));
     }
@@ -573,10 +576,9 @@ fn crop_rotate_xyz_rgba32(
                 source[(iy * width as usize + ix) * 4 + channel]
             };
             for channel in 0..4 {
-                let top = sample(x0, y0, channel) * (1.0 - tx)
-                    + sample(x0 + 1, y0, channel) * tx;
-                let bottom = sample(x0, y0 + 1, channel) * (1.0 - tx)
-                    + sample(x0 + 1, y0 + 1, channel) * tx;
+                let top = sample(x0, y0, channel) * (1.0 - tx) + sample(x0 + 1, y0, channel) * tx;
+                let bottom =
+                    sample(x0, y0 + 1, channel) * (1.0 - tx) + sample(x0 + 1, y0 + 1, channel) * tx;
                 output[dst + channel] = top * (1.0 - ty) + bottom * ty;
             }
         }
@@ -626,10 +628,14 @@ impl HistogramCompute {
     const BIN_BUFFER_BYTES: u64 = 1024 * 4; // 256 * 4 channels * u32
 
     pub fn new(ctx: &GpuContext) -> Self {
-        let shader = ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("rawsuite_develop_histogram_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!("shaders/histogram.wgsl"))),
-        });
+        let shader = ctx
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("rawsuite_develop_histogram_wgsl"),
+                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(include_str!(
+                    "shaders/histogram.wgsl"
+                ))),
+            });
 
         let bind_group_layout =
             ctx.device

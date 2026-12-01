@@ -11,6 +11,7 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
 - **Maximized by Default & Window Persistence:** On first launch, the window starts maximized. Window geometry (`window_size`, `window_pos`, `maximized`), panel visibility & resized widths/heights (`left_drawer_width`, `right_inspector_width`, `filmstrip_height`), collapsible module states, viewport mode/zoom/clipping/filter, and currently open folder/files (`open_folder`, `open_files`, `active_file`) are automatically persisted to `~/.rawsuite-develop/ui-state.json` and restored on relaunch.
 - **Application Icons:** Multi-resolution assets live under [RawSuite: Develop-app/resources/icons](../RawSuite: Develop-app/resources/icons) (`rawsuite-develop.svg`, `rawsuite-develop-{64,128,256,512,1024}.png`, and `rawsuite-develop.ico`). [RawSuite: Develop-app/build.rs](../RawSuite: Develop-app/build.rs) embeds `rawsuite-develop.ico` into the Windows executable via `windres`, and `main.rs` sets the runtime window/taskbar icon from `rawsuite-develop-256.png`.
 - **Splash Screen:** On launch, `RawSuiteDevelopApp` displays a 1.25-second darkroom splash card (`SPLASH_MIN_DURATION`) featuring `rawsuite-develop-512.png`, the active `wgpu` adapter summary, a progress bar, and startup stage text. Click anywhere or press `Space` / `Enter` / `Esc` to dismiss early, or pass `--no-splash` on the CLI to skip it.
+- **System Tray:** Minimizing the window hides it to the tray. Click the tray icon or choose Open to restore it; choose Exit in the tray menu to close the app.
 
 ## Workspace Layout
 
@@ -36,12 +37,12 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **Presence & Detail:** `Texture` (fine detail), `Structure` (broader local contrast), `Grain`, `Vignette`, plus `Clarity`, `Dehaze`, `Sharpen`, and `Denoise`.
    - **AI Denoise:** Separate, opt-in CPU model for RAW files, with an independent 0–200% strength control, viewport-region preview generation, and a cancel button. Strength above 100% extrapolates the model's denoised result relative to the original and may increase artifacts. It runs before the GPU color pipeline and does not change the existing `Denoise` control. Full-resolution export uses the pinned local model; raster images are unsupported.
    - **Color & Tone Mapping:** `Saturation`, `Vibrance`, `Tone Mapper` (`AgX`, `Sigmoid`, `Neutral`), and `Working Space` (`Linear Rec.2020`, `ACEScg`).
-   - **Crop & Straighten:** Interactive crop, `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Export applies these transforms to the full-resolution image.
+   - **Crop & Straighten:** Interactive crop, `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
    - Enabled legacy local-adjustment mask layers are not yet supported by the renderer; export reports this instead of silently omitting them.
 5. **Bottom Filmstrip:**
    - Horizontal scrollable strip showing filename, pick shape (`✓`/`✕`/`○`), star rating (`N★`), and edited indicator dot (`●`).
    - An export footer displays a spinner and elapsed time while full-resolution export is running.
-6. **Fullscreen (`F11`):** Hides the fixed workspace chrome and expands the viewport to the full screen. Large touch controls provide image navigation, Fit/1:1, Develop/Before-After, crop, and toggles for movable, resizable floating Folders, Inspector, Filmstrip, and Workspaces windows. Press `Esc` or use `Exit` to return to the regular layout.
+6. **Fullscreen (`F11`):** Hides the fixed workspace chrome and expands the viewport to the full screen. Large touch controls provide image navigation, Fit/1:1, Develop/Before-After, crop, and toggles for movable, resizable floating Folders, Inspector, Filmstrip, and Workspaces windows. The Inspector opens by default. Press `Esc` or use `Exit` to return to the regular layout.
 
 ## Keyboard & Mouse Shortcuts
 
@@ -54,8 +55,10 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
 | `\` | Toggle `Develop` / `Before / After` split view |
 | `Z` or Double-click viewport | Toggle `Fit` / `1:1` zoom |
 | Scroll wheel | Zoom in / out on viewport |
+| Middle-button drag | Pan the viewport, including while over the crop box |
 | Pinch with two fingers | Zoom around the pinch center |
-| Left-drag viewport | Pan image (or drag split divider in Split mode) |
+| Left-drag viewport | Pan image (or drag split divider in Split mode); when enabled in General settings, horizontal drags at Fit navigate photos |
+| Horizontal wheel | Navigate photos when swipe navigation is enabled in General settings (disabled by default) |
 | `F11` / `Esc` | Enter fullscreen / exit fullscreen |
 | Double-click slider | Reset individual develop slider to default |
 | `P` / `X` / `U` | Mark `Picked` / `Rejected` / `Unmarked` and save sidecar |

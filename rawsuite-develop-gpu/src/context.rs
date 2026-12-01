@@ -15,8 +15,7 @@ impl GpuContext {
     /// Initializes a headless `wgpu` device/queue, prioritizing high-performance hardware
     /// and falling back to software/fallback adapters (useful in CI).
     pub async fn new() -> Result<Self, GpuError> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,

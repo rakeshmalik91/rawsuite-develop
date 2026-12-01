@@ -2,14 +2,14 @@ use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use rawsuite_develop_core::{
-    FocusPoint, LINEAR_SRGB_TO_XYZ, Mat3, SourceId, mat3_transform, srgb_to_linear,
-};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::{Intermediate, ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;
+use rawsuite_develop_core::{
+    FocusPoint, LINEAR_SRGB_TO_XYZ, Mat3, SourceId, mat3_transform, srgb_to_linear,
+};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -307,8 +307,9 @@ impl RawDecoder for RawlerDecoder {
 
         let raw_source = RawSource::new(path)
             .map_err(|e| DecodeError::DecodeFailed(format!("RawSource open error: {e}")))?;
-        let decoder = rawler::get_decoder(&raw_source)
-            .map_err(|e| DecodeError::Unsupported(format!("No RAW decoder for {}: {e}", path.display())))?;
+        let decoder = rawler::get_decoder(&raw_source).map_err(|e| {
+            DecodeError::Unsupported(format!("No RAW decoder for {}: {e}", path.display()))
+        })?;
         let params = RawDecodeParams::default();
 
         let raw_img = decoder
@@ -647,13 +648,28 @@ pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
     };
 
     if let Some(f) = exif.get_field(exif::Tag::Make, exif::In::PRIMARY) {
-        meta.camera_make = f.display_value().to_string().trim_matches('"').trim().into();
+        meta.camera_make = f
+            .display_value()
+            .to_string()
+            .trim_matches('"')
+            .trim()
+            .into();
     }
     if let Some(f) = exif.get_field(exif::Tag::Model, exif::In::PRIMARY) {
-        meta.camera_model = f.display_value().to_string().trim_matches('"').trim().into();
+        meta.camera_model = f
+            .display_value()
+            .to_string()
+            .trim_matches('"')
+            .trim()
+            .into();
     }
     if let Some(f) = exif.get_field(exif::Tag::LensModel, exif::In::PRIMARY) {
-        let s = f.display_value().to_string().trim_matches('"').trim().to_string();
+        let s = f
+            .display_value()
+            .to_string()
+            .trim_matches('"')
+            .trim()
+            .to_string();
         if !s.is_empty() {
             meta.lens = Some(s);
         }

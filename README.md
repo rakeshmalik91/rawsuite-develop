@@ -2,6 +2,8 @@
 
 A fast, non-destructive, scene-referred RAW photo editor written in Rust using `wgpu` compute shaders and `eframe`/`egui`.
 
+The desktop app minimizes to the system tray; crop transforms can be constrained to image boundaries, and horizontal swipe navigation is an optional setting disabled by default.
+
 ## Documentation
 
 - **Architecture & Crate Map:** [docs/architecture.md](docs/architecture.md)

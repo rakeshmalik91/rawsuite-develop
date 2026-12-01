@@ -16,10 +16,10 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
 use rawsuite_develop_core::{
-    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, ColorLabel, CropParams, CropRegion, DevelopParams,
-    EditDocument, ExportFormatKind, ExportTargetDirMode, ExportWindowParams, HistoryStack, PickFlag,
-    Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace,
-    default_tone_curve, eval_tone_curve,
+    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, ColorLabel, CropParams, CropRegion,
+    DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode, ExportWindowParams,
+    HistoryStack, PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState,
+    UiViewMode, WorkingColorSpace, default_tone_curve, eval_tone_curve,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -39,6 +39,7 @@ mod folder_tree;
 mod fullscreen;
 mod inspector;
 mod shortcuts;
+mod tray;
 mod viewport;
 
 const APP_ICON_512: &[u8] = include_bytes!("../../resources/icons/rawsuite-develop-512.png");
@@ -298,12 +299,16 @@ pub struct RawSuiteDevelopApp {
     // Viewport interaction state (non-persisted transient pan)
     pan: Vec2,
     dragging_split: bool,
+    swipe_accum_x: f32,
+    swipe_triggered: bool,
+    last_wheel_swipe_at: Instant,
     is_fullscreen: bool,
     fullscreen_changed_this_frame: bool,
     fullscreen_panels: fullscreen::FullscreenPanelState,
     crop_mode: bool,
     crop_drag: Option<CropDragKind>,
     crop_drag_aspect: Option<f32>,
+    crop_fit_pending: bool,
     active_curve_point: Option<usize>,
 
     // Background worker & cache
@@ -367,6 +372,7 @@ pub struct RawSuiteDevelopApp {
 
     _instance_guard: Option<SingleInstanceGuard>,
     ipc_rx: Option<Receiver<IpcCommand>>,
+    system_tray: Option<tray::SystemTray>,
 
     toast: Option<Toast>,
 }
@@ -383,21 +389,25 @@ impl RawSuiteDevelopApp {
     ) -> Self {
         let settings = load_settings(&app_paths);
         apply_darkroom_theme(&cc.egui_ctx, settings.backdrop);
+        let system_tray =
+            match tray::SystemTray::new(&cc.egui_ctx, APP_ICON_512, "RawSuite: Develop") {
+                Ok(tray) => Some(tray),
+                Err(error) => {
+                    log::error!("Could not initialize system tray: {error}");
+                    None
+                }
+            };
 
         let splash_logo = load_splash_logo(&cc.egui_ctx);
 
-        let (gpu_ctx, wgpu_renderer, gpu_summary) =
-            if let Some(rs) = &cc.wgpu_render_state {
-                let ctx = GpuContext::from_parts(
-                    rs.device.clone(),
-                    rs.queue.clone(),
-                    rs.adapter.get_info(),
-                );
-                let summary = ctx.summary();
-                (Some(ctx), Some(Arc::clone(&rs.renderer)), summary)
-            } else {
-                (None, None, "Software / Default GPU".to_string())
-            };
+        let (gpu_ctx, wgpu_renderer, gpu_summary) = if let Some(rs) = &cc.wgpu_render_state {
+            let ctx =
+                GpuContext::from_parts(rs.device.clone(), rs.queue.clone(), rs.adapter.get_info());
+            let summary = ctx.summary();
+            (Some(ctx), Some(Arc::clone(&rs.renderer)), summary)
+        } else {
+            (None, None, "Software / Default GPU".to_string())
+        };
 
         let (decode_tx, worker_rx) = unbounded::<DecodeRequest>();
         let (worker_tx, decode_rx) = unbounded::<DecodeResponse>();
@@ -519,12 +529,16 @@ impl RawSuiteDevelopApp {
             snapshot_name_buf: String::new(),
             pan: Vec2::ZERO,
             dragging_split: false,
+            swipe_accum_x: 0.0,
+            swipe_triggered: false,
+            last_wheel_swipe_at: Instant::now(),
             is_fullscreen: false,
             fullscreen_changed_this_frame: false,
             fullscreen_panels: fullscreen::FullscreenPanelState::default(),
             crop_mode: false,
             crop_drag: None,
             crop_drag_aspect: None,
+            crop_fit_pending: false,
             active_curve_point: None,
             decode_tx,
             decode_rx,
@@ -578,6 +592,7 @@ impl RawSuiteDevelopApp {
             gpu_summary,
             _instance_guard: instance_guard,
             ipc_rx,
+            system_tray,
             toast: None,
         };
 
@@ -718,7 +733,9 @@ impl RawSuiteDevelopApp {
     }
 
     fn open_folder_tab(&mut self, folder: &Path, preferred_file: Option<&Path>, activate: bool) {
-        let canon = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+        let canon = folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf());
         // Check active tab first, then inactive tabs
         let active_matches = self
             .current_folder
@@ -799,8 +816,7 @@ impl RawSuiteDevelopApp {
         self.scroll_folder_tree_to_active = true;
         if !self.is_folder_scanning {
             let same_folder = self.current_folder.as_ref().is_some_and(|cur| {
-                cur == folder
-                    || cur.canonicalize().ok() == folder.canonicalize().ok()
+                cur == folder || cur.canonicalize().ok() == folder.canonicalize().ok()
             });
             if same_folder {
                 if let Some(pref) = preferred_file {
@@ -912,7 +928,10 @@ impl RawSuiteDevelopApp {
                         self.ui_state.was_synthetic_demo = false;
                         self.apply_filmstrip_items(items, preferred_file.as_deref());
                         if self.filmstrip.is_empty() {
-                            self.show_toast("No supported RAW or raster images found in folder.", false);
+                            self.show_toast(
+                                "No supported RAW or raster images found in folder.",
+                                false,
+                            );
                         }
                         self.ui_state_dirty = true;
                         self.last_folder_watch = Instant::now();
@@ -1011,7 +1030,8 @@ impl RawSuiteDevelopApp {
         }
 
         // Periodic background folder watch for added/deleted files
-        if !self.folder_watch_in_flight && self.last_folder_watch.elapsed() >= Duration::from_secs(2)
+        if !self.folder_watch_in_flight
+            && self.last_folder_watch.elapsed() >= Duration::from_secs(2)
         {
             if let Some(folder) = self.current_folder.clone() {
                 self.last_folder_watch = Instant::now();
@@ -1077,7 +1097,9 @@ impl RawSuiteDevelopApp {
         self.ui_state.active_file = Some(item.path.clone());
         if let Some(folder) = &self.current_folder {
             let canon = folder.canonicalize().unwrap_or_else(|_| folder.clone());
-            self.ui_state.tab_active_files.insert(canon, item.path.clone());
+            self.ui_state
+                .tab_active_files
+                .insert(canon, item.path.clone());
         }
         self.ui_state.was_synthetic_demo = false;
         self.ui_state_dirty = true;
@@ -1095,7 +1117,8 @@ impl RawSuiteDevelopApp {
         doc.tone_mapper = self.settings.default_tone_mapper;
         self.doc = doc.clone();
         self.doc_dirty = false;
-        self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned() {
+        self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned()
+        {
             cached_hist
         } else if !doc.edit_history.is_empty() {
             let mut states = Vec::with_capacity(doc.edit_history.len());
@@ -1117,7 +1140,10 @@ impl RawSuiteDevelopApp {
             orig.tone_mapper = self.settings.default_tone_mapper;
             HistoryStack::from_parts(
                 vec![orig, doc],
-                vec!["Original (Unedited)".to_string(), "Saved Sidecar".to_string()],
+                vec![
+                    "Original (Unedited)".to_string(),
+                    "Saved Sidecar".to_string(),
+                ],
                 1,
             )
         } else {
@@ -1161,7 +1187,8 @@ impl RawSuiteDevelopApp {
 
         self.doc = doc.clone();
         self.doc_dirty = false;
-        self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned() {
+        self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned()
+        {
             cached_hist
         } else if !doc.edit_history.is_empty() {
             let mut states = Vec::with_capacity(doc.edit_history.len());
@@ -1183,7 +1210,10 @@ impl RawSuiteDevelopApp {
             orig.tone_mapper = self.settings.default_tone_mapper;
             HistoryStack::from_parts(
                 vec![orig, doc],
-                vec!["Original (Unedited)".to_string(), "Saved Sidecar".to_string()],
+                vec![
+                    "Original (Unedited)".to_string(),
+                    "Saved Sidecar".to_string(),
+                ],
                 1,
             )
         } else {
@@ -1669,6 +1699,14 @@ impl RawSuiteDevelopApp {
     }
 
     fn mark_dirty_and_push_history(&mut self, coalesce_group: Option<&str>) {
+        self.mark_dirty_and_push_history_labeled(coalesce_group, None);
+    }
+
+    fn mark_dirty_and_push_history_labeled(
+        &mut self,
+        coalesce_group: Option<&str>,
+        label: Option<&str>,
+    ) {
         self.doc.modified_at = Utc::now();
         self.doc_dirty = true;
         self.update_active_filmstrip_status();
@@ -1685,7 +1723,7 @@ impl RawSuiteDevelopApp {
             if self.active_drag_group.take().is_some() {
                 self.history.end_coalesce();
             }
-            self.history.push_state(self.doc.clone());
+            self.history.push_state_with_label(self.doc.clone(), label);
         }
         if let Some(loaded) = &mut self.loaded {
             loaded.dirty_gpu = true;
@@ -1724,7 +1762,8 @@ impl RawSuiteDevelopApp {
 
     fn flush_current_doc_to_sidecar(&mut self, show_toast: bool) {
         let path = self.doc.source_path.clone();
-        if path.as_os_str().is_empty() || path == Path::new("synthetic-demo.arw") || !path.exists() {
+        if path.as_os_str().is_empty() || path == Path::new("synthetic-demo.arw") || !path.exists()
+        {
             if show_toast {
                 self.show_toast("Cannot save sidecars for in-memory synthetic demo", false);
             }
@@ -1744,7 +1783,8 @@ impl RawSuiteDevelopApp {
             })
             .collect();
         self.doc.edit_history_index = self.history.current_index().saturating_sub(keep_start);
-        self.history_cache.insert(path.clone(), self.history.clone());
+        self.history_cache
+            .insert(path.clone(), self.history.clone());
         if let Err(err) = save_edit_document(&path, &self.doc) {
             self.show_toast(format!("Failed saving sidecar: {err}"), true);
             return;
@@ -1833,7 +1873,13 @@ impl RawSuiteDevelopApp {
         self.is_exporting = true;
         self.export_started_at = Instant::now();
         self.show_toast(
-            format!("Exporting {} in background...", out_path_buf.file_name().and_then(|n| n.to_str()).unwrap_or("image")),
+            format!(
+                "Exporting {} in background...",
+                out_path_buf
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("image")
+            ),
             false,
         );
 
@@ -1936,7 +1982,11 @@ impl RawSuiteDevelopApp {
                     doc.modified_at
                 });
                 let _ = save_edit_document(&res.source_path, &doc);
-                if let Some(item) = self.filmstrip.iter_mut().find(|it| it.path == res.source_path) {
+                if let Some(item) = self
+                    .filmstrip
+                    .iter_mut()
+                    .find(|it| it.path == res.source_path)
+                {
                     item.export_status = ExportStatus::Exported;
                 }
             }
@@ -2011,6 +2061,7 @@ impl RawSuiteDevelopApp {
         for cmd in cmds {
             match cmd {
                 IpcCommand::Focus => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -2034,6 +2085,7 @@ impl RawSuiteDevelopApp {
                             self.open_file_list(files, None);
                         }
                     }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -2043,7 +2095,9 @@ impl RawSuiteDevelopApp {
     fn resolve_export_path(&self, src_path: &Path) -> PathBuf {
         let ed = &self.export_dialog;
         let fmt = match ed.format_kind {
-            ExportFormatKind::Jpeg => ExportFormat::Jpeg { quality: ed.jpeg_quality },
+            ExportFormatKind::Jpeg => ExportFormat::Jpeg {
+                quality: ed.jpeg_quality,
+            },
             ExportFormatKind::Png => ExportFormat::Png,
             ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
         };
@@ -2130,6 +2184,9 @@ impl RawSuiteDevelopApp {
 impl eframe::App for RawSuiteDevelopApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(tray) = &mut self.system_tray {
+            tray.update(&ctx);
+        }
         self.poll_ipc_commands(&ctx);
         self.poll_folder_updates();
         self.poll_decode_responses();
@@ -2452,6 +2509,23 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         });
                                                     });
                                                 });
+
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut self.ui_state.swipe_navigation_enabled,
+                                                            "Enable swipe to navigate photos",
+                                                        )
+                                                        .on_hover_text(
+                                                            "Disabled by default so horizontal gestures do not change the selected photo.",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        self.ui_state_dirty = true;
+                                                    }
+                                                });
                                             }
                                             SettingsTab::Develop => {
                                                 ui.label(RichText::new("Develop").strong().size(18.0));
@@ -2594,9 +2668,13 @@ impl eframe::App for RawSuiteDevelopApp {
                         );
                         ui.add_space(10.0);
                         ui.label(
-                            RichText::new(format!("v{} · {}", env!("CARGO_PKG_VERSION"), self.gpu_summary))
-                                .size(11.0)
-                                .weak(),
+                            RichText::new(format!(
+                                "v{} · {}",
+                                env!("CARGO_PKG_VERSION"),
+                                self.gpu_summary
+                            ))
+                            .size(11.0)
+                            .weak(),
                         );
                     });
                 });
@@ -2874,10 +2952,8 @@ impl RawSuiteDevelopApp {
                             if tab_count > 1
                                 && ui
                                     .add(
-                                        egui::Button::new(
-                                            RichText::new("×").size(12.0).weak(),
-                                        )
-                                        .frame(false),
+                                        egui::Button::new(RichText::new("×").size(12.0).weak())
+                                            .frame(false),
                                     )
                                     .clicked()
                             {
@@ -2947,7 +3023,8 @@ impl RawSuiteDevelopApp {
             self.ui_state = next;
             self.ui_state_dirty = true;
         }
-        if force_save || (self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1))
+        if force_save
+            || (self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1))
         {
             let _ = save_ui_state(&self.app_paths, &self.ui_state);
             self.ui_state_dirty = false;
@@ -2984,7 +3061,11 @@ fn load_splash_logo(ctx: &egui::Context) -> Option<TextureHandle> {
         [icon.width as usize, icon.height as usize],
         &icon.rgba,
     );
-    Some(ctx.load_texture("rawsuite_develop_splash_logo", color_img, egui::TextureOptions::LINEAR))
+    Some(ctx.load_texture(
+        "rawsuite_develop_splash_logo",
+        color_img,
+        egui::TextureOptions::LINEAR,
+    ))
 }
 
 fn empty_doc(path: PathBuf) -> EditDocument {
@@ -3074,10 +3155,19 @@ fn draw_histogram(ui: &mut egui::Ui, bins: &HistogramBins) {
         painter.add(egui::Shape::line(points, Stroke::new(1.2, color)));
     };
 
-    draw_channel(&bins.luma, Color32::from_rgba_unmultiplied(210, 210, 210, 140));
+    draw_channel(
+        &bins.luma,
+        Color32::from_rgba_unmultiplied(210, 210, 210, 140),
+    );
     draw_channel(&bins.red, Color32::from_rgba_unmultiplied(235, 80, 80, 190));
-    draw_channel(&bins.green, Color32::from_rgba_unmultiplied(80, 215, 110, 190));
-    draw_channel(&bins.blue, Color32::from_rgba_unmultiplied(85, 150, 245, 190));
+    draw_channel(
+        &bins.green,
+        Color32::from_rgba_unmultiplied(80, 215, 110, 190),
+    );
+    draw_channel(
+        &bins.blue,
+        Color32::from_rgba_unmultiplied(85, 150, 245, 190),
+    );
 }
 
 fn builtin_presets() -> Vec<(&'static str, DevelopParams)> {

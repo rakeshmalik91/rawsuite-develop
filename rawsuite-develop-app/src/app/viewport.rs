@@ -38,7 +38,12 @@ impl RawSuiteDevelopApp {
                     ui.add(egui::Spinner::new().size(22.0));
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(title).size(13.5).strong().color(Color32::WHITE));
+                        ui.label(
+                            RichText::new(title)
+                                .size(13.5)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
                         ui.label(
                             RichText::new(subtitle)
                                 .size(11.5)
@@ -50,7 +55,17 @@ impl RawSuiteDevelopApp {
             return;
         }
 
-        let Some(loaded) = &self.loaded else {
+        let Some((proxy_w, proxy_h, tex_id, before_tex_id, focus_point)) =
+            self.loaded.as_ref().map(|loaded| {
+                (
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                    loaded.egui_tex_id,
+                    loaded.egui_before_tex_id,
+                    loaded.raw.metadata.focus_point,
+                )
+            })
+        else {
             self.ai_view_region = None;
             ui.painter().text(
                 avail.center() - Vec2::new(0.0, 14.0),
@@ -62,7 +77,7 @@ impl RawSuiteDevelopApp {
             return;
         };
 
-        let Some(tex_id) = loaded.egui_tex_id else {
+        let Some(tex_id) = tex_id else {
             self.ai_view_region = None;
             ui.painter().text(
                 avail.center(),
@@ -77,20 +92,41 @@ impl RawSuiteDevelopApp {
         let (disp_w, disp_h) = if !self.crop_mode {
             if let Some(r) = &self.doc.crop.region {
                 (
-                    ((loaded.proxy_w as f32) * r.width.max(0.01)).round().max(1.0) as u32,
-                    ((loaded.proxy_h as f32) * r.height.max(0.01)).round().max(1.0) as u32,
+                    ((proxy_w as f32) * r.width.max(0.01)).round().max(1.0) as u32,
+                    ((proxy_h as f32) * r.height.max(0.01)).round().max(1.0) as u32,
                 )
             } else {
-                (loaded.proxy_w, loaded.proxy_h)
+                (proxy_w, proxy_h)
             }
         } else {
-            (loaded.proxy_w, loaded.proxy_h)
+            (proxy_w, proxy_h)
         };
+
+        if self.crop_fit_pending {
+            let (fit_width, fit_height) = if self.crop_mode {
+                let region = self.doc.crop.region.clone().unwrap_or_default();
+                (
+                    (proxy_w as f32 * region.width).round().max(1.0) as u32,
+                    (proxy_h as f32 * region.height).round().max(1.0) as u32,
+                )
+            } else {
+                (disp_w, disp_h)
+            };
+            self.ui_state.zoom = compute_fit_zoom(avail.size(), fit_width, fit_height) * 0.9;
+            self.ui_state.fit_to_screen = false;
+            self.pan = Vec2::ZERO;
+            self.crop_fit_pending = false;
+            self.ui_state_dirty = true;
+        }
 
         let pinch = ui
             .input(|i| i.multi_touch())
             .filter(|touch| response.hovered() && avail.contains(touch.center_pos));
         let is_pinching = pinch.is_some();
+        let is_middle_panning = response.dragged_by(egui::PointerButton::Middle);
+        if is_middle_panning {
+            self.pan += response.drag_delta();
+        }
 
         // Zoom & Pan interactions
         if !is_pinching && response.double_clicked() {
@@ -103,7 +139,8 @@ impl RawSuiteDevelopApp {
         }
 
         if !is_pinching && response.hovered() {
-            let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+            let (scroll_y, scroll_x) =
+                ui.input(|i| (i.smooth_scroll_delta.y, i.smooth_scroll_delta.x));
             if scroll_y.abs() > 0.1 {
                 if self.ui_state.fit_to_screen {
                     let fit_z = compute_fit_zoom(avail.size(), disp_w, disp_h);
@@ -113,6 +150,13 @@ impl RawSuiteDevelopApp {
                 let factor = (1.0 + scroll_y * 0.0025).clamp(0.5, 2.0);
                 self.ui_state.zoom = (self.ui_state.zoom * factor).clamp(0.05, 8.0);
                 self.ui_state_dirty = true;
+            } else if self.ui_state.swipe_navigation_enabled
+                && self.ui_state.fit_to_screen
+                && scroll_x.abs() > 28.0
+                && self.last_wheel_swipe_at.elapsed() > Duration::from_millis(220)
+            {
+                self.step_selection(if scroll_x < 0.0 { 1 } else { -1 });
+                self.last_wheel_swipe_at = Instant::now();
             }
         }
 
@@ -139,7 +183,9 @@ impl RawSuiteDevelopApp {
             }
         }
 
-        if is_pinching {
+        if is_middle_panning {
+            self.dragging_split = false;
+        } else if is_pinching {
             self.dragging_split = false;
         } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
@@ -153,6 +199,8 @@ impl RawSuiteDevelopApp {
             }
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.dragging_split = near_split;
+                self.swipe_accum_x = 0.0;
+                self.swipe_triggered = false;
             }
             if response.dragged_by(egui::PointerButton::Primary) {
                 if self.dragging_split && self.ui_state.view_mode == ViewMode::SplitCompare {
@@ -161,12 +209,20 @@ impl RawSuiteDevelopApp {
                             ((pos.x - avail.left()) / avail.width().max(1.0)).clamp(0.02, 0.98);
                         self.ui_state_dirty = true;
                     }
+                } else if self.ui_state.fit_to_screen && self.ui_state.swipe_navigation_enabled {
+                    self.swipe_accum_x += response.drag_delta().x;
+                    if !self.swipe_triggered && self.swipe_accum_x.abs() >= 60.0 {
+                        self.step_selection(if self.swipe_accum_x < 0.0 { 1 } else { -1 });
+                        self.swipe_triggered = true;
+                    }
                 } else {
                     self.pan += response.drag_delta();
                 }
             }
             if response.drag_stopped() {
                 self.dragging_split = false;
+                self.swipe_accum_x = 0.0;
+                self.swipe_triggered = false;
             }
         } else {
             self.dragging_split = false;
@@ -187,8 +243,8 @@ impl RawSuiteDevelopApp {
         self.ai_view_region = viewport_ai_preview_region(
             avail,
             img_rect,
-            loaded.proxy_w,
-            loaded.proxy_h,
+            proxy_w,
+            proxy_h,
             if self.crop_mode {
                 None
             } else {
@@ -199,14 +255,11 @@ impl RawSuiteDevelopApp {
         let before_img_rect = if self.ui_state.view_mode == ViewMode::SplitCompare
             && !self.ui_state.compare_match_crop
         {
-            let scale = (img_rect.width() / loaded.proxy_w.max(1) as f32)
-                .min(img_rect.height() / loaded.proxy_h.max(1) as f32);
+            let scale = (img_rect.width() / proxy_w.max(1) as f32)
+                .min(img_rect.height() / proxy_h.max(1) as f32);
             Rect::from_center_size(
                 center,
-                Vec2::new(
-                    loaded.proxy_w as f32 * scale,
-                    loaded.proxy_h as f32 * scale,
-                ),
+                Vec2::new(proxy_w as f32 * scale, proxy_h as f32 * scale),
             )
         } else {
             img_rect
@@ -225,7 +278,7 @@ impl RawSuiteDevelopApp {
             }
             ViewMode::SplitCompare => {
                 let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
-                if let Some(before_id) = loaded.egui_before_tex_id {
+                if let Some(before_id) = before_tex_id {
                     let left_clip = Rect::from_min_max(avail.min, Pos2::new(split_x, avail.max.y));
                     ui.painter().with_clip_rect(left_clip).image(
                         before_id,
@@ -243,12 +296,23 @@ impl RawSuiteDevelopApp {
                 );
 
                 painter.line_segment(
-                    [Pos2::new(split_x, avail.top()), Pos2::new(split_x, avail.bottom())],
+                    [
+                        Pos2::new(split_x, avail.top()),
+                        Pos2::new(split_x, avail.bottom()),
+                    ],
                     Stroke::new(2.0, Color32::from_rgba_unmultiplied(240, 240, 240, 220)),
                 );
                 let handle_center = Pos2::new(split_x, avail.center().y);
-                painter.circle_filled(handle_center, 11.0, Color32::from_rgba_unmultiplied(25, 32, 46, 220));
-                painter.circle_stroke(handle_center, 11.0, Stroke::new(1.5, Color32::from_rgb(220, 230, 245)));
+                painter.circle_filled(
+                    handle_center,
+                    11.0,
+                    Color32::from_rgba_unmultiplied(25, 32, 46, 220),
+                );
+                painter.circle_stroke(
+                    handle_center,
+                    11.0,
+                    Stroke::new(1.5, Color32::from_rgb(220, 230, 245)),
+                );
                 painter.text(
                     handle_center,
                     egui::Align2::CENTER_CENTER,
@@ -274,7 +338,7 @@ impl RawSuiteDevelopApp {
         }
 
         if self.ui_state.show_focus_point && !self.crop_mode {
-            if let Some(fp) = &loaded.raw.metadata.focus_point {
+            if let Some(fp) = focus_point {
                 let (u, v, bw, bh) = if let Some(cr) = &self.doc.crop.region {
                     (
                         (fp.norm_x - cr.x) / cr.width.max(1e-4),
@@ -307,7 +371,13 @@ impl RawSuiteDevelopApp {
         }
 
         if self.crop_mode {
-            self.render_crop_overlay(ui, &painter, img_rect, &response, !is_pinching);
+            self.render_crop_overlay(
+                ui,
+                &painter,
+                img_rect,
+                &response,
+                !is_pinching && !is_middle_panning,
+            );
         }
     }
 
@@ -359,10 +429,18 @@ impl RawSuiteDevelopApp {
 
         if let Some(hover_pos) = response.hover_pos() {
             let icon = match self.crop_drag.or_else(|| hit_kind(hover_pos, crop_rect)) {
-                Some(CropDragKind::TopLeft | CropDragKind::BottomRight) => Some(egui::CursorIcon::ResizeNwSe),
-                Some(CropDragKind::TopRight | CropDragKind::BottomLeft) => Some(egui::CursorIcon::ResizeNeSw),
-                Some(CropDragKind::Left | CropDragKind::Right) => Some(egui::CursorIcon::ResizeHorizontal),
-                Some(CropDragKind::Top | CropDragKind::Bottom) => Some(egui::CursorIcon::ResizeVertical),
+                Some(CropDragKind::TopLeft | CropDragKind::BottomRight) => {
+                    Some(egui::CursorIcon::ResizeNwSe)
+                }
+                Some(CropDragKind::TopRight | CropDragKind::BottomLeft) => {
+                    Some(egui::CursorIcon::ResizeNeSw)
+                }
+                Some(CropDragKind::Left | CropDragKind::Right) => {
+                    Some(egui::CursorIcon::ResizeHorizontal)
+                }
+                Some(CropDragKind::Top | CropDragKind::Bottom) => {
+                    Some(egui::CursorIcon::ResizeVertical)
+                }
                 Some(CropDragKind::Move) => Some(egui::CursorIcon::Grab),
                 None => None,
             };
@@ -470,8 +548,12 @@ impl RawSuiteDevelopApp {
                         r.height = bottom_edge - new_y;
                         if let Some(ratio) = locked_ratio {
                             let max_w = right_edge.min(bottom_edge * ratio);
-                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
-                                .clamp(min_sz, max_w);
+                            let w = (if dx.abs() >= dy.abs() {
+                                r.width
+                            } else {
+                                r.height * ratio
+                            })
+                            .clamp(min_sz, max_w);
                             r.width = w;
                             r.height = (w / ratio).clamp(min_sz, bottom_edge);
                             r.width = r.height * ratio;
@@ -485,8 +567,12 @@ impl RawSuiteDevelopApp {
                         r.height = bottom_edge - new_y;
                         if let Some(ratio) = locked_ratio {
                             let max_w = (1.0 - r.x).min(bottom_edge * ratio);
-                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
-                                .clamp(min_sz, max_w);
+                            let w = (if dx.abs() >= dy.abs() {
+                                r.width
+                            } else {
+                                r.height * ratio
+                            })
+                            .clamp(min_sz, max_w);
                             r.width = w;
                             r.height = (w / ratio).clamp(min_sz, bottom_edge);
                             r.width = r.height * ratio;
@@ -499,8 +585,12 @@ impl RawSuiteDevelopApp {
                         r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
                         if let Some(ratio) = locked_ratio {
                             let max_w = right_edge.min((1.0 - r.y) * ratio);
-                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
-                                .clamp(min_sz, max_w);
+                            let w = (if dx.abs() >= dy.abs() {
+                                r.width
+                            } else {
+                                r.height * ratio
+                            })
+                            .clamp(min_sz, max_w);
                             r.width = w;
                             r.height = (w / ratio).clamp(min_sz, 1.0 - r.y);
                             r.width = r.height * ratio;
@@ -512,8 +602,12 @@ impl RawSuiteDevelopApp {
                         r.height = (r.height + dy).clamp(min_sz, 1.0 - r.y);
                         if let Some(ratio) = locked_ratio {
                             let max_w = (1.0 - r.x).min((1.0 - r.y) * ratio);
-                            let w = (if dx.abs() >= dy.abs() { r.width } else { r.height * ratio })
-                                .clamp(min_sz, max_w);
+                            let w = (if dx.abs() >= dy.abs() {
+                                r.width
+                            } else {
+                                r.height * ratio
+                            })
+                            .clamp(min_sz, max_w);
                             r.width = w;
                             r.height = (w / ratio).clamp(min_sz, 1.0 - r.y);
                             r.width = r.height * ratio;
@@ -530,6 +624,7 @@ impl RawSuiteDevelopApp {
         } else if response.drag_stopped() {
             if self.crop_drag.take().is_some() {
                 self.crop_drag_aspect = None;
+                self.crop_fit_pending = true;
                 self.end_drag_if_any();
             }
         }
@@ -579,11 +674,17 @@ impl RawSuiteDevelopApp {
             let gx = crop_rect.left() + crop_rect.width() * t;
             let gy = crop_rect.top() + crop_rect.height() * t;
             painter.line_segment(
-                [Pos2::new(gx, crop_rect.top()), Pos2::new(gx, crop_rect.bottom())],
+                [
+                    Pos2::new(gx, crop_rect.top()),
+                    Pos2::new(gx, crop_rect.bottom()),
+                ],
                 third_stroke,
             );
             painter.line_segment(
-                [Pos2::new(crop_rect.left(), gy), Pos2::new(crop_rect.right(), gy)],
+                [
+                    Pos2::new(crop_rect.left(), gy),
+                    Pos2::new(crop_rect.right(), gy),
+                ],
                 third_stroke,
             );
         }

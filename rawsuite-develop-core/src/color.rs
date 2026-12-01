@@ -4,11 +4,7 @@ use crate::params::{WhiteBalance, WorkingColorSpace};
 pub type Mat3 = [[f32; 3]; 3];
 
 /// Row-major identity matrix.
-pub const IDENTITY_MAT3: Mat3 = [
-    [1.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 1.0],
-];
+pub const IDENTITY_MAT3: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 // ─── Rec. 2020 <-> CIE XYZ ──────────────────────────────────────────────
 

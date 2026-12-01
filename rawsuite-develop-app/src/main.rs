@@ -7,10 +7,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use app::RawSuiteDevelopApp;
-use rawsuite_develop_io::{AppPaths, load_ui_state};
 use eframe::egui;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu;
+use rawsuite_develop_io::{AppPaths, load_ui_state};
 use single_instance::{InstanceStart, acquire_or_forward};
 
 const APP_ICON_256: &[u8] = include_bytes!("../resources/icons/rawsuite-develop-256.png");
@@ -65,12 +65,14 @@ fn main() -> eframe::Result {
     }
 
     let wakeup_ctx: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
-    let instance_guard =
-        match acquire_or_forward(&app_paths.data_dir, &initial_paths, Some(Arc::clone(&wakeup_ctx)))
-        {
-            InstanceStart::Primary(guard) => guard,
-            InstanceStart::ForwardedToExisting => return Ok(()),
-        };
+    let instance_guard = match acquire_or_forward(
+        &app_paths.data_dir,
+        &initial_paths,
+        Some(Arc::clone(&wakeup_ctx)),
+    ) {
+        InstanceStart::Primary(guard) => guard,
+        InstanceStart::ForwardedToExisting => return Ok(()),
+    };
     let ipc_rx = instance_guard.receiver();
 
     let ui_state = load_ui_state(&app_paths);

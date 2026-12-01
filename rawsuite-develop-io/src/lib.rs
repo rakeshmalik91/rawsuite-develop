@@ -11,7 +11,7 @@ pub use export::{
     extract_clean_exif_bytes,
 };
 pub use raw::{
-    ImageMetadata, RAW_EXTENSIONS, RASTER_EXTENSIONS, RawDecoder, RawImage, RawlerDecoder,
+    ImageMetadata, RASTER_EXTENSIONS, RAW_EXTENSIONS, RawDecoder, RawImage, RawlerDecoder,
     StubDecoder, compute_source_id, decode_thumbnail_rgba, is_raw_extension, is_supported_image,
     read_exif_metadata,
 };

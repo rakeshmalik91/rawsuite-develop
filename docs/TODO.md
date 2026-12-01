@@ -9,12 +9,12 @@
 
 ### 30-11-2026
 
-- [ ] in fullscreen mode, keep the inspector open by default
-- [ ] crop mode bugs:
-    - [ ] when crop box transforms or resets, make viewport to fit only the cropped section with some gap on every side
-    - [ ] when rotate/shear is applied, make the crop box fit the image, so that no part outside the image remains in the crop box. add a toggle to control it
-    - [ ] holding mouse middle button and dragging should drag the view. unline left button it should do the same if dragged over the cropped section too
-    - [ ] show reset crop as "Reset Crop" in history. (verify same for any reset operation in history)
+- [x] in fullscreen mode, keep the inspector open by default
+- [x] crop mode bugs:
+    - [x] when crop box transforms or resets, make viewport to fit only the cropped section with some gap on every side
+    - [x] when rotate/shear is applied, make the crop box fit the image, so that no part outside the image remains in the crop box. add a toggle to control it
+    - [x] holding mouse middle button and dragging should drag the view. unline left button it should do the same if dragged over the cropped section too
+    - [x] show reset crop as "Reset Crop" in history. (verify same for any reset operation in history)
 
 ### 28-11-2026
 

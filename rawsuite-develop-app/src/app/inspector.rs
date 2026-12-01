@@ -49,7 +49,8 @@ impl RawSuiteDevelopApp {
                 self.doc.develop = DevelopParams::default();
                 self.doc.crop = CropParams::default();
                 self.doc.tone_mapper = self.settings.default_tone_mapper;
-                self.mark_dirty_and_push_history(None);
+                self.crop_fit_pending = true;
+                self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
             }
 
             let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -366,13 +367,23 @@ impl RawSuiteDevelopApp {
                             loaded.dirty_gpu = true;
                         }
                     }
-                    if ui.button("Reset").clicked() {
-                        self.doc.crop = CropParams::default();
-                        self.mark_dirty_and_push_history(None);
+                    if ui.button("Reset Crop").clicked() {
+                        self.reset_crop();
                     }
                 });
 
                 ui.label(RichText::new("Transform").strong().size(11.5));
+                if ui
+                    .checkbox(
+                        &mut self.ui_state.constrain_crop_to_image,
+                        "Constrain crop to image after transforms",
+                    )
+                    .changed()
+                {
+                    self.ui_state_dirty = true;
+                    self.constrain_crop_to_image();
+                    self.crop_fit_pending = true;
+                }
                 self.crop_slider_f32(ui, "Scale X", "transform_scale_x", 0.5..=2.0, 1.0, |c| {
                     &mut c.scale_x
                 });
@@ -391,10 +402,14 @@ impl RawSuiteDevelopApp {
                     ui.label("Rotate:");
                     if ui.button("↺ -90°").clicked() {
                         self.doc.crop.rotation_degrees -= 90.0;
+                        self.constrain_crop_to_image();
+                        self.crop_fit_pending = true;
                         self.mark_dirty_and_push_history(None);
                     }
                     if ui.button("↻ +90°").clicked() {
                         self.doc.crop.rotation_degrees += 90.0;
+                        self.constrain_crop_to_image();
+                        self.crop_fit_pending = true;
                         self.mark_dirty_and_push_history(None);
                     }
                 });
@@ -407,12 +422,22 @@ impl RawSuiteDevelopApp {
                 );
                 if resp.double_clicked() {
                     self.doc.crop.rotation_degrees = 0.0;
-                    self.mark_dirty_and_push_history(None);
+                    self.constrain_crop_to_image();
+                    self.crop_fit_pending = true;
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Rotation"));
                 } else if resp.changed() {
                     self.doc.crop.rotation_degrees = rot;
                     self.mark_dirty_and_push_history(Some("rotation"));
                 }
                 if resp.drag_stopped() {
+                    let crop_before_clamp = self.doc.crop.clone();
+                    self.constrain_crop_to_image();
+                    if self.doc.crop != crop_before_clamp {
+                        self.mark_dirty_and_push_history(Some("rotation"));
+                    }
+                    if self.active_drag_group.as_deref() == Some("rotation") {
+                        self.crop_fit_pending = true;
+                    }
                     self.end_drag_if_any();
                 }
 
@@ -454,6 +479,7 @@ impl RawSuiteDevelopApp {
                                 r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
                                 r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
                                 self.doc.crop.region = Some(r);
+                                self.crop_fit_pending = true;
                                 self.mark_dirty_and_push_history(None);
                             }
                         }
@@ -491,6 +517,7 @@ impl RawSuiteDevelopApp {
                         r.x = (cx - r.width * 0.5).clamp(0.0, 1.0 - r.width);
                         r.y = (cy - r.height * 0.5).clamp(0.0, 1.0 - r.height);
                         self.doc.crop.region = Some(r);
+                        self.crop_fit_pending = true;
                         self.mark_dirty_and_push_history(None);
                     }
                 });
@@ -519,6 +546,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(Some("crop"));
                 }
                 if crop_stopped {
+                    self.crop_fit_pending = true;
                     self.end_drag_if_any();
                 }
             });
@@ -692,8 +720,14 @@ impl RawSuiteDevelopApp {
             let t = i as f32 / 4.0;
             let gx = rect.left() + rect.width() * t;
             let gy = rect.top() + rect.height() * t;
-            painter.line_segment([Pos2::new(gx, rect.top()), Pos2::new(gx, rect.bottom())], grid_stroke);
-            painter.line_segment([Pos2::new(rect.left(), gy), Pos2::new(rect.right(), gy)], grid_stroke);
+            painter.line_segment(
+                [Pos2::new(gx, rect.top()), Pos2::new(gx, rect.bottom())],
+                grid_stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(rect.left(), gy), Pos2::new(rect.right(), gy)],
+                grid_stroke,
+            );
         }
 
         // Diagonal identity reference
@@ -832,12 +866,9 @@ impl RawSuiteDevelopApp {
                     self.doc.develop.tone_curve.sort_by(|a, b| {
                         a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
                     });
-                    self.active_curve_point = self
-                        .doc
-                        .develop
-                        .tone_curve
-                        .iter()
-                        .position(|p| (p[0] - norm[0]).abs() < 1e-4 && (p[1] - norm[1]).abs() < 1e-4);
+                    self.active_curve_point = self.doc.develop.tone_curve.iter().position(|p| {
+                        (p[0] - norm[0]).abs() < 1e-4 && (p[1] - norm[1]).abs() < 1e-4
+                    });
                     self.mark_dirty_and_push_history(Some("tone_curve"));
                 }
             }
@@ -899,10 +930,14 @@ impl RawSuiteDevelopApp {
         }
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Click/drag to add, right-click to remove").weak().size(10.5));
+            ui.label(
+                RichText::new("Click/drag to add, right-click to remove")
+                    .weak()
+                    .size(10.5),
+            );
             if ui.small_button("Reset").clicked() {
                 self.doc.develop.tone_curve = default_tone_curve();
-                self.mark_dirty_and_push_history(None);
+                self.mark_dirty_and_push_history_labeled(None, Some("Reset Tone Curve"));
             }
         });
     }
@@ -921,7 +956,8 @@ impl RawSuiteDevelopApp {
         if resp.double_clicked() {
             val = default_val;
             *accessor(&mut self.doc.develop) = val;
-            self.mark_dirty_and_push_history(None);
+            let label = format!("Reset {label}");
+            self.mark_dirty_and_push_history_labeled(None, Some(&label));
         } else if resp.changed() {
             *accessor(&mut self.doc.develop) = val;
             self.mark_dirty_and_push_history(Some(group));
@@ -944,13 +980,51 @@ impl RawSuiteDevelopApp {
         let response = ui.add(egui::Slider::new(&mut val, range).text(label));
         if response.double_clicked() {
             *accessor(&mut self.doc.crop) = default_val;
-            self.mark_dirty_and_push_history(None);
+            self.constrain_crop_to_image();
+            self.crop_fit_pending = true;
+            let label = format!("Reset {label}");
+            self.mark_dirty_and_push_history_labeled(None, Some(&label));
         } else if response.changed() {
             *accessor(&mut self.doc.crop) = val;
             self.mark_dirty_and_push_history(Some(group));
         }
         if response.drag_stopped() {
+            let crop_before_clamp = self.doc.crop.clone();
+            self.constrain_crop_to_image();
+            if self.doc.crop != crop_before_clamp {
+                self.mark_dirty_and_push_history(Some(group));
+            }
+            if self.active_drag_group.as_deref() == Some(group) {
+                self.crop_fit_pending = true;
+            }
             self.end_drag_if_any();
         }
+    }
+
+    fn constrain_crop_to_image(&mut self) {
+        if !self.ui_state.constrain_crop_to_image {
+            return;
+        }
+        let Some((width, height)) = self
+            .loaded
+            .as_ref()
+            .map(|loaded| (loaded.proxy_w, loaded.proxy_h))
+        else {
+            return;
+        };
+        if self.doc.crop.region.is_none() {
+            self.doc.crop.region = Some(rawsuite_develop_core::CropRegion::default());
+        }
+        rawsuite_develop_core::params::clamp_crop_region_to_transform(
+            &mut self.doc.crop,
+            width,
+            height,
+        );
+    }
+
+    fn reset_crop(&mut self) {
+        self.doc.crop = CropParams::default();
+        self.crop_fit_pending = true;
+        self.mark_dirty_and_push_history_labeled(None, Some("Reset Crop"));
     }
 }

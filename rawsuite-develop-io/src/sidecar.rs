@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rawsuite_develop_core::{ColorLabel, EditDocument, PickFlag};
 use directories::ProjectDirs;
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use rawsuite_develop_core::{ColorLabel, EditDocument, PickFlag};
 use serde::Deserialize;
 
 use crate::error::SidecarError;
@@ -215,7 +215,9 @@ pub fn load_rawsuite_pick_culling_map(folder: &Path) -> HashMap<String, (PickFla
     } else {
         std::env::temp_dir().join("rawsuite-pick").join("sessions")
     };
-    let canonical = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
+    let canonical = folder
+        .canonicalize()
+        .unwrap_or_else(|_| folder.to_path_buf());
     let hash = blake3::hash(canonical.to_string_lossy().as_bytes()).to_hex();
     let session_file = sessions_dir.join(format!("{hash}.json"));
     let Ok(text) = fs::read_to_string(&session_file) else {

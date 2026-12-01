@@ -51,7 +51,10 @@ fn main() {
             .status()
         {
             if status.success() {
-                println!("cargo:rustc-link-arg-bin=rawsuite-develop={}", res_obj.display());
+                println!(
+                    "cargo:rustc-link-arg-bin=rawsuite-develop={}",
+                    res_obj.display()
+                );
                 return;
             }
         }

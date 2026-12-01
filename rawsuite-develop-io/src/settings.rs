@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rawsuite_develop_core::{AppSettings, UiState};
 use directories::{BaseDirs, ProjectDirs};
+use rawsuite_develop_core::{AppSettings, UiState};
 
 use crate::error::SidecarError;
 

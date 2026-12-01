@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use clap::{Parser, Subcommand, ValueEnum};
 use rawsuite_develop_core::{CropParams, DevelopParams, ToneMapperChoice, WorkingColorSpace};
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -11,7 +12,6 @@ use rawsuite_develop_io::{
     ExportFormat, RawDecoder, RawlerDecoder, StubDecoder, export_image, find_xmp_for_image,
     load_edit_document, read_exif_metadata, read_xmp_sidecar,
 };
-use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -229,12 +229,7 @@ fn run() -> Result<(), String> {
             let t_gpu = Instant::now();
             let rendered = tiled
                 .render_full_res_export_rgba8(
-                    &ctx,
-                    xyz_rgba,
-                    raw.width,
-                    raw.height,
-                    tile_size,
-                    &uniforms,
+                    &ctx, xyz_rgba, raw.width, raw.height, tile_size, &uniforms,
                 )
                 .map_err(|e| e.to_string())?;
             let gpu_ms = t_gpu.elapsed().as_secs_f32() * 1000.0;
@@ -263,13 +258,41 @@ fn run() -> Result<(), String> {
         Commands::Info { input } => {
             let meta = read_exif_metadata(&input);
             println!("File:         {}", input.display());
-            println!("Camera Make:  {}", if meta.camera_make.is_empty() { "-" } else { &meta.camera_make });
-            println!("Camera Model: {}", if meta.camera_model.is_empty() { "-" } else { &meta.camera_model });
+            println!(
+                "Camera Make:  {}",
+                if meta.camera_make.is_empty() {
+                    "-"
+                } else {
+                    &meta.camera_make
+                }
+            );
+            println!(
+                "Camera Model: {}",
+                if meta.camera_model.is_empty() {
+                    "-"
+                } else {
+                    &meta.camera_model
+                }
+            );
             println!("Lens:         {}", meta.lens.as_deref().unwrap_or("-"));
-            println!("ISO:          {}", meta.iso.map_or("-".to_string(), |v| v.to_string()));
-            println!("Shutter:      {}", meta.shutter_speed.as_deref().unwrap_or("-"));
-            println!("Aperture:     {}", meta.aperture.map_or("-".to_string(), |v| format!("f/{v:.1}")));
-            println!("Focal Length: {}", meta.focal_length.map_or("-".to_string(), |v| format!("{v:.0} mm")));
+            println!(
+                "ISO:          {}",
+                meta.iso.map_or("-".to_string(), |v| v.to_string())
+            );
+            println!(
+                "Shutter:      {}",
+                meta.shutter_speed.as_deref().unwrap_or("-")
+            );
+            println!(
+                "Aperture:     {}",
+                meta.aperture
+                    .map_or("-".to_string(), |v| format!("f/{v:.1}"))
+            );
+            println!(
+                "Focal Length: {}",
+                meta.focal_length
+                    .map_or("-".to_string(), |v| format!("{v:.0} mm"))
+            );
 
             if let Some(xmp_path) = find_xmp_for_image(&input) {
                 match read_xmp_sidecar(&xmp_path) {
@@ -358,11 +381,16 @@ fn run() -> Result<(), String> {
             let avg_gpu_ms = total_gpu_ms / iters as f64;
 
             let t_hist = Instant::now();
-            let bins = hist.compute(&ctx, &out_tex, pw, ph).map_err(|e| e.to_string())?;
+            let bins = hist
+                .compute(&ctx, &out_tex, pw, ph)
+                .map_err(|e| e.to_string())?;
             let hist_ms = t_hist.elapsed().as_secs_f32() * 1000.0;
             let total_samples: u32 = bins.luma.iter().sum();
 
-            println!("Image:        {}x{} -> proxy {}x{}", raw.width, raw.height, pw, ph);
+            println!(
+                "Image:        {}x{} -> proxy {}x{}",
+                raw.width, raw.height, pw, ph
+            );
             println!("Decode:       {decode_ms:.2} ms");
             println!("Proxy build:  {proxy_ms:.2} ms");
             println!("VRAM upload:  {upload_ms:.2} ms");
@@ -404,7 +432,8 @@ mod tests {
         ]);
         assert!(parsed.is_ok());
 
-        let bench = Cli::try_parse_from(["rawsuite-develop-cli", "bench", "photo.arw", "--synthetic"]);
+        let bench =
+            Cli::try_parse_from(["rawsuite-develop-cli", "bench", "photo.arw", "--synthetic"]);
         assert!(bench.is_ok());
     }
 

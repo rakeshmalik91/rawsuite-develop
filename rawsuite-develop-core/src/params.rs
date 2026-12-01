@@ -228,6 +228,65 @@ pub struct CropParams {
     pub shear_y: f32,
 }
 
+pub fn clamp_crop_region_to_transform(crop: &mut CropParams, image_width: u32, image_height: u32) {
+    let Some(region) = crop.region.as_ref() else {
+        return;
+    };
+    if image_width == 0 || image_height == 0 {
+        return;
+    }
+
+    let aspect = image_width as f32 / image_height as f32;
+    let center = (
+        region.x + region.width * 0.5,
+        region.y + region.height * 0.5,
+    );
+    let rotation = crop.rotation_degrees.to_radians();
+    let (sin, cos) = rotation.sin_cos();
+    let determinant = (crop.scale_x * crop.scale_y - crop.shear_x * crop.shear_y).max(0.05);
+    let corners = [(-0.5_f32, -0.5_f32), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)];
+
+    let fits = |factor: f32| {
+        corners.iter().all(|(cx, cy)| {
+            let mut px = cx * region.width * factor * aspect;
+            let mut py = cy * region.height * factor;
+            let rotated_x = px * cos - py * sin;
+            let rotated_y = px * sin + py * cos;
+            px = rotated_x;
+            py = rotated_y;
+            let source_x = (crop.scale_y * px - crop.shear_x * py) / determinant;
+            let source_y = (-crop.shear_y * px + crop.scale_x * py) / determinant;
+            let x = center.0 + source_x / aspect;
+            let y = center.1 + source_y;
+            (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)
+        })
+    };
+
+    if fits(1.0) {
+        return;
+    }
+
+    let mut low = 0.0;
+    let mut high = 1.0;
+    for _ in 0..24 {
+        let middle = (low + high) * 0.5;
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let factor = low.clamp(0.01, 1.0);
+    let width = region.width * factor;
+    let height = region.height * factor;
+    crop.region = Some(CropRegion {
+        x: center.0 - width * 0.5,
+        y: center.1 - height * 0.5,
+        width,
+        height,
+    });
+}
+
 fn default_transform_scale() -> f32 {
     1.0
 }
@@ -549,6 +608,10 @@ pub struct UiState {
     pub split_pos: f32,
     #[serde(default = "default_true")]
     pub compare_match_crop: bool,
+    #[serde(default)]
+    pub swipe_navigation_enabled: bool,
+    #[serde(default = "default_true")]
+    pub constrain_crop_to_image: bool,
     pub clipping_overlay: bool,
     #[serde(default)]
     pub focus_peaking: bool,
@@ -605,6 +668,8 @@ impl Default for UiState {
             view_mode: UiViewMode::Develop,
             split_pos: default_split_pos(),
             compare_match_crop: true,
+            swipe_navigation_enabled: false,
+            constrain_crop_to_image: true,
             clipping_overlay: false,
             focus_peaking: false,
             show_focus_point: true,
@@ -638,7 +703,11 @@ mod tests {
 
         let s_curve = vec![[0.0, 0.08], [0.25, 0.20], [0.75, 0.85], [1.0, 0.96]];
         let s_lut = bake_tone_curve_lut(&s_curve);
-        assert!(s_lut.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
+        assert!(
+            s_lut
+                .iter()
+                .all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0)
+        );
         assert!((s_lut[0] - 0.08).abs() < 1e-3);
         assert!((s_lut[255] - 0.96).abs() < 1e-3);
         assert!(s_lut[200] > s_lut[50]);
@@ -698,6 +767,8 @@ mod tests {
     fn ui_state_persists_crop_matched_before_comparison_by_default() {
         let legacy: UiState = serde_json::from_str("{}").expect("legacy UI state");
         assert!(legacy.compare_match_crop);
+        assert!(!legacy.swipe_navigation_enabled);
+        assert!(legacy.constrain_crop_to_image);
         assert!(!legacy.ai_denoise_open);
 
         let mut state = UiState::default();
@@ -705,5 +776,43 @@ mod tests {
         let serialized = serde_json::to_string(&state).expect("serialize UI state");
         let restored: UiState = serde_json::from_str(&serialized).expect("restore UI state");
         assert!(!restored.compare_match_crop);
+    }
+
+    #[test]
+    fn transformed_crop_is_clamped_inside_source_image() {
+        let mut crop = CropParams {
+            region: Some(CropRegion {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            }),
+            rotation_degrees: 31.0,
+            shear_x: 0.2,
+            shear_y: -0.1,
+            ..CropParams::default()
+        };
+        clamp_crop_region_to_transform(&mut crop, 2400, 1600);
+        let region = crop.region.as_ref().unwrap();
+        assert!(region.width < 1.0);
+        assert!(region.height < 1.0);
+
+        let aspect = 2400.0 / 1600.0;
+        let (sin, cos) = crop.rotation_degrees.to_radians().sin_cos();
+        let center = (
+            region.x + region.width * 0.5,
+            region.y + region.height * 0.5,
+        );
+        let det = crop.scale_x * crop.scale_y - crop.shear_x * crop.shear_y;
+        for (cx, cy) in [(-0.5_f32, -0.5_f32), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
+            let px = cx * region.width * aspect;
+            let py = cy * region.height;
+            let rx = px * cos - py * sin;
+            let ry = px * sin + py * cos;
+            let x = center.0 + (crop.scale_y * rx - crop.shear_x * ry) / det / aspect;
+            let y = center.1 + (-crop.shear_y * rx + crop.scale_x * ry) / det;
+            assert!((0.0..=1.0).contains(&x), "x={x}");
+            assert!((0.0..=1.0).contains(&y), "y={y}");
+        }
     }
 }

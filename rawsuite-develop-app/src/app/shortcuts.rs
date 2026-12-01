@@ -26,7 +26,9 @@ impl RawSuiteDevelopApp {
             if i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
                 redo_req = true;
             }
-            if i.key_pressed(egui::Key::F1) || (i.modifiers.shift && i.key_pressed(egui::Key::Slash)) {
+            if i.key_pressed(egui::Key::F1)
+                || (i.modifiers.shift && i.key_pressed(egui::Key::Slash))
+            {
                 self.show_help_modal = !self.show_help_modal;
             }
             if i.key_pressed(egui::Key::Escape) {
@@ -53,7 +55,11 @@ impl RawSuiteDevelopApp {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::C) && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift {
+            if i.key_pressed(egui::Key::C)
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+                && !i.modifiers.shift
+            {
                 self.crop_mode = !self.crop_mode;
                 self.crop_drag = None;
                 self.crop_drag_aspect = None;
@@ -183,7 +189,11 @@ impl RawSuiteDevelopApp {
             ui.separator();
             ui.label("Filter:");
             let prev_filter = self.ui_state.filmstrip_filter;
-            ui.selectable_value(&mut self.ui_state.filmstrip_filter, FilmstripFilter::All, "All");
+            ui.selectable_value(
+                &mut self.ui_state.filmstrip_filter,
+                FilmstripFilter::All,
+                "All",
+            );
             ui.selectable_value(
                 &mut self.ui_state.filmstrip_filter,
                 FilmstripFilter::Picked,
@@ -216,7 +226,10 @@ impl RawSuiteDevelopApp {
             }
 
             ui.separator();
-            if ui.selectable_label(self.ui_state.fit_to_screen, "Fit").clicked() {
+            if ui
+                .selectable_label(self.ui_state.fit_to_screen, "Fit")
+                .clicked()
+            {
                 self.ui_state.fit_to_screen = true;
                 self.pan = Vec2::ZERO;
                 self.ui_state_dirty = true;
@@ -294,5 +307,4 @@ impl RawSuiteDevelopApp {
             });
         });
     }
-
 }

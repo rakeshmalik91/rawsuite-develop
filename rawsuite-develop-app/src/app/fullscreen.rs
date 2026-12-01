@@ -1,11 +1,21 @@
 use super::*;
 
-#[derive(Default)]
 pub(super) struct FullscreenPanelState {
     pub folders_open: bool,
     pub inspector_open: bool,
     pub filmstrip_open: bool,
     pub tabs_open: bool,
+}
+
+impl Default for FullscreenPanelState {
+    fn default() -> Self {
+        Self {
+            folders_open: false,
+            inspector_open: true,
+            filmstrip_open: false,
+            tabs_open: false,
+        }
+    }
 }
 
 impl RawSuiteDevelopApp {
@@ -140,6 +150,7 @@ impl RawSuiteDevelopApp {
             .default_pos(Pos2::new(screen.left() + 16.0, screen.top() + 82.0))
             .default_size(Vec2::new(290.0, 460.0))
             .resizable(true)
+            .movable(true)
             .open(&mut folders_open)
             .show(ctx, |ui| self.render_left_drawer(ui));
         self.fullscreen_panels.folders_open = folders_open;
@@ -150,6 +161,7 @@ impl RawSuiteDevelopApp {
             .default_pos(Pos2::new(right, screen.top() + 82.0))
             .default_size(Vec2::new(340.0, 560.0))
             .resizable(true)
+            .movable(true)
             .open(&mut inspector_open)
             .show(ctx, |ui| self.render_right_inspector(ui));
         self.fullscreen_panels.inspector_open = inspector_open;
@@ -160,6 +172,7 @@ impl RawSuiteDevelopApp {
             .default_pos(Pos2::new(screen.left() + 16.0, bottom))
             .default_size(Vec2::new((screen.width() * 0.6).clamp(320.0, 900.0), 220.0))
             .resizable(true)
+            .movable(true)
             .open(&mut filmstrip_open)
             .show(ctx, |ui| self.render_filmstrip(ui));
         self.fullscreen_panels.filmstrip_open = filmstrip_open;
@@ -170,6 +183,7 @@ impl RawSuiteDevelopApp {
             .default_pos(Pos2::new(tabs_left, screen.top() + 82.0))
             .default_size(Vec2::new(420.0, 120.0))
             .resizable(true)
+            .movable(true)
             .open(&mut tabs_open)
             .show(ctx, |ui| self.render_tab_strip(ui));
         self.fullscreen_panels.tabs_open = tabs_open;
@@ -202,10 +216,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fullscreen_panel_windows_start_hidden() {
+    fn fullscreen_inspector_starts_open() {
         let panels = FullscreenPanelState::default();
         assert!(!panels.folders_open);
-        assert!(!panels.inspector_open);
+        assert!(panels.inspector_open);
         assert!(!panels.filmstrip_open);
         assert!(!panels.tabs_open);
     }

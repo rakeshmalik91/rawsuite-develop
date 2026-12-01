@@ -132,16 +132,16 @@ impl HistoryStack {
     /// Reconstruct a history stack from persisted states and labels.
     pub fn from_parts(states: Vec<EditDocument>, labels: Vec<String>, current: usize) -> Self {
         if states.is_empty() || states.len() != labels.len() {
-            return Self::new(
-                states
-                    .into_iter()
-                    .next()
-                    .unwrap_or_else(|| EditDocument::new(std::path::PathBuf::new(), crate::document::SourceId {
+            return Self::new(states.into_iter().next().unwrap_or_else(|| {
+                EditDocument::new(
+                    std::path::PathBuf::new(),
+                    crate::document::SourceId {
                         filename: String::new(),
                         file_size: 0,
                         partial_hash: [0; 16],
-                    })),
-            );
+                    },
+                )
+            }));
         }
         let current = current.min(states.len() - 1);
         Self {
@@ -209,22 +209,28 @@ impl HistoryStack {
     ///   new entry being appended.
     /// * Any redo-future beyond `current` is truncated (standard undo semantics).
     pub fn push_state(&mut self, state: EditDocument) {
+        self.push_state_with_label(state, None);
+    }
+
+    /// Push a state with an explicit user-facing history label.
+    pub fn push_state_with_label(&mut self, state: EditDocument, label: Option<&str>) {
         if self.coalescing_group.is_some() {
             // Replace the current (head) state — the entire drag is one step.
-            let label = if self.current > 0 {
+            let inferred_label = if self.current > 0 {
                 describe_edit_delta(&self.states[self.current - 1], &state)
             } else {
                 "Edit".to_string()
             };
             self.states[self.current] = state;
-            self.labels[self.current] = label;
+            self.labels[self.current] = label.unwrap_or(&inferred_label).to_string();
         } else {
             // Truncate any redo-future.
             self.states.truncate(self.current + 1);
             self.labels.truncate(self.current + 1);
-            let label = describe_edit_delta(&self.states[self.current], &state);
+            let inferred_label = describe_edit_delta(&self.states[self.current], &state);
             self.states.push(state);
-            self.labels.push(label);
+            self.labels
+                .push(label.unwrap_or(&inferred_label).to_string());
             self.current += 1;
         }
     }
@@ -310,6 +316,13 @@ mod tests {
 
         h.redo();
         assert_eq!(h.current_state().develop.exposure, 2.0);
+    }
+
+    #[test]
+    fn explicit_reset_label_is_preserved() {
+        let mut h = HistoryStack::new(make_doc(1.0));
+        h.push_state_with_label(make_doc(0.0), Some("Reset Crop"));
+        assert_eq!(h.labels().last().map(String::as_str), Some("Reset Crop"));
     }
 
     #[test]

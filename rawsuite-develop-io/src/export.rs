@@ -344,11 +344,25 @@ mod tests {
         let jpg_exif = Reader::new()
             .read_from_container(&mut BufReader::new(File::open(&jpg_path).unwrap()))
             .unwrap();
-        assert!(jpg_exif.get_field(Tag::Make, In::PRIMARY).unwrap().display_value().to_string().contains("SONY"));
+        assert!(
+            jpg_exif
+                .get_field(Tag::Make, In::PRIMARY)
+                .unwrap()
+                .display_value()
+                .to_string()
+                .contains("SONY")
+        );
 
         let png_exif = Reader::new()
             .read_from_container(&mut BufReader::new(File::open(&png_path).unwrap()))
             .unwrap();
-        assert!(png_exif.get_field(Tag::Model, In::PRIMARY).unwrap().display_value().to_string().contains("ILCE-7RM5"));
+        assert!(
+            png_exif
+                .get_field(Tag::Model, In::PRIMARY)
+                .unwrap()
+                .display_value()
+                .to_string()
+                .contains("ILCE-7RM5")
+        );
     }
 }
