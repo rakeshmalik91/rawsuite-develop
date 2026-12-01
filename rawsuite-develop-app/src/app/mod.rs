@@ -1302,7 +1302,7 @@ impl RawSuiteDevelopApp {
             let mut orig = doc.clone();
             orig.develop = DevelopParams::default();
             orig.crop = CropParams::default();
-            orig.tone_mapper = self.settings.default_tone_mapper;
+            orig.tone_mapper = self.default_tone_mapper_for_path(&doc.source_path);
             HistoryStack::from_parts(
                 vec![orig, doc],
                 vec![
@@ -1331,7 +1331,7 @@ impl RawSuiteDevelopApp {
                     partial_hash: [0; 16],
                 });
                 let mut d = EditDocument::new(path.to_path_buf(), source_id);
-                d.tone_mapper = self.settings.default_tone_mapper;
+                d.tone_mapper = self.default_tone_mapper_for_path(path);
                 d
             }
         };
@@ -1372,7 +1372,7 @@ impl RawSuiteDevelopApp {
             let mut orig = doc.clone();
             orig.develop = DevelopParams::default();
             orig.crop = CropParams::default();
-            orig.tone_mapper = self.settings.default_tone_mapper;
+            orig.tone_mapper = self.default_tone_mapper_for_path(&doc.source_path);
             HistoryStack::from_parts(
                 vec![orig, doc],
                 vec![
@@ -3650,6 +3650,14 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    pub(super) fn default_tone_mapper_for_path(&self, path: &Path) -> ToneMapperChoice {
+        default_tone_mapper_for_path(path, self.settings.default_tone_mapper)
+    }
+
+    pub(super) fn default_tone_mapper_for_current(&self) -> ToneMapperChoice {
+        default_tone_mapper_for_path(&self.doc.source_path, self.settings.default_tone_mapper)
+    }
+
     fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
         if self.is_fullscreen == fullscreen {
             return;
@@ -3686,6 +3694,14 @@ fn load_splash_logo(ctx: &egui::Context) -> Option<TextureHandle> {
         color_img,
         egui::TextureOptions::LINEAR,
     ))
+}
+
+fn default_tone_mapper_for_path(path: &Path, raw_default: ToneMapperChoice) -> ToneMapperChoice {
+    if is_raw_extension(path) {
+        raw_default
+    } else {
+        ToneMapperChoice::Neutral
+    }
 }
 
 fn windows_explorer_path(path: &Path) -> String {
@@ -4134,5 +4150,21 @@ mod tests {
         assert!(!win.starts_with(r"\\?\"));
         assert!(!win.contains('/'));
         assert_eq!(win, r"D:\Photos\Trip\DSC00001.ARW");
+    }
+
+    #[test]
+    fn default_tone_mapper_is_neutral_for_raster_and_setting_for_raw() {
+        assert_eq!(
+            default_tone_mapper_for_path(Path::new("photo.jpg"), ToneMapperChoice::AgX),
+            ToneMapperChoice::Neutral
+        );
+        assert_eq!(
+            default_tone_mapper_for_path(Path::new("photo.png"), ToneMapperChoice::Sigmoid),
+            ToneMapperChoice::Neutral
+        );
+        assert_eq!(
+            default_tone_mapper_for_path(Path::new("photo.ARW"), ToneMapperChoice::AgX),
+            ToneMapperChoice::AgX
+        );
     }
 }

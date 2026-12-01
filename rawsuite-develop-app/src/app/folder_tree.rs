@@ -148,7 +148,7 @@ impl RawSuiteDevelopApp {
             id,
             is_ancestor,
         );
-        if is_ancestor && !state.is_open() {
+        if self.scroll_folder_tree_to_active && is_ancestor && !state.is_open() {
             state.set_open(true);
         }
 

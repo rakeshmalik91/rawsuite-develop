@@ -89,7 +89,7 @@ impl RawSuiteDevelopApp {
                 } else {
                     self.doc.develop = DevelopParams::default();
                     self.doc.crop = CropParams::default();
-                    self.doc.tone_mapper = self.settings.default_tone_mapper;
+                    self.doc.tone_mapper = self.default_tone_mapper_for_current();
                     self.crop_fit_pending = true;
                     self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
                 }
@@ -348,7 +348,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                if self.ai_preview_processing && ui.button("Cancel preview").clicked() {
+                if enabled && self.ai_preview_processing && ui.button("Cancel preview").clicked() {
                     self.cancel_ai_preview();
                 }
 
@@ -359,17 +359,17 @@ impl RawSuiteDevelopApp {
                         RichText::new("AI Denoise is unavailable for raster images.")
                             .color(Color32::LIGHT_RED),
                     );
-                } else if let Some(error) = &self.ai_preview_error {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                } else if self.ai_preview_processing {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Building viewport preview…");
-                    });
-                } else if self.ai_preview_cancelled {
-                    ui.label(RichText::new("Preview cancelled.").weak());
                 } else if enabled {
-                    if let Some(elapsed_ms) = self.last_ai_ms {
+                    if let Some(error) = &self.ai_preview_error {
+                        ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                    } else if self.ai_preview_processing {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Building viewport preview…");
+                        });
+                    } else if self.ai_preview_cancelled {
+                        ui.label(RichText::new("Preview cancelled.").weak());
+                    } else if let Some(elapsed_ms) = self.last_ai_ms {
                         ui.label(
                             RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak(),
                         );
@@ -463,7 +463,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                if self.ai_preview_processing && ui.button("Cancel preview").clicked() {
+                if enabled && self.ai_preview_processing && ui.button("Cancel preview").clicked() {
                     self.cancel_ai_preview();
                 }
 
@@ -474,17 +474,17 @@ impl RawSuiteDevelopApp {
                         RichText::new("AI Sharpen is unavailable for raster images.")
                             .color(Color32::LIGHT_RED),
                     );
-                } else if let Some(error) = &self.ai_preview_error {
-                    ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                } else if self.ai_preview_processing {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Building viewport preview…");
-                    });
-                } else if self.ai_preview_cancelled {
-                    ui.label(RichText::new("Preview cancelled.").weak());
                 } else if enabled {
-                    if let Some(elapsed_ms) = self.last_ai_ms {
+                    if let Some(error) = &self.ai_preview_error {
+                        ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+                    } else if self.ai_preview_processing {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Building viewport preview…");
+                        });
+                    } else if self.ai_preview_cancelled {
+                        ui.label(RichText::new("Preview cancelled.").weak());
+                    } else if let Some(elapsed_ms) = self.last_ai_ms {
                         ui.label(
                             RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak(),
                         );

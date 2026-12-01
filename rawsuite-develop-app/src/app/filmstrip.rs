@@ -238,7 +238,7 @@ impl RawSuiteDevelopApp {
                     }
                     self.doc.develop = DevelopParams::default();
                     self.doc.crop = CropParams::default();
-                    self.doc.tone_mapper = self.settings.default_tone_mapper;
+                    self.doc.tone_mapper = self.default_tone_mapper_for_current();
                     self.crop_fit_pending = true;
                     self.mark_dirty_and_push_history_labeled(None, Some("Reset Develop Edits"));
                 }
