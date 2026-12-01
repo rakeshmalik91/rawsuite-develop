@@ -7,6 +7,8 @@ This document describes the current implementation. For research rationale, data
 future denoising work, see the [AI Denoise plan](plans/2026-11-27-ai-denoise-plan.md). For a
 shared subject/object/sky mask strategy that could later serve denoise, sharpen, and local edits,
 see the [subject detection and masking plan](plans/2026-12-01-subject-detection-and-masking-plan.md).
+For model asset checkout, update, and push procedures, see the
+[Git LFS model asset guide](model-assets-and-git-lfs.md).
 
 ## What Users Can Do Today
 
