@@ -24,6 +24,7 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 - **Persistence, History & RawSuite: Pick XMP Interop:** [docs/persistence-and-interop.md](docs/persistence-and-interop.md)
 - **CLI & Export Reference:** [docs/cli-and-export.md](docs/cli-and-export.md)
 - **Desktop UI & Keyboard Shortcuts:** [docs/desktop-ui.md](docs/desktop-ui.md)
+- **Develop Panel (Right Panel) Reference:** [docs/develop-panel.md](docs/develop-panel.md)
 - **Design Plan (2026-11-27):** [docs/plans/2026-11-27-design.md](docs/plans/2026-11-27-design.md)
 
 ## Workspace Crates

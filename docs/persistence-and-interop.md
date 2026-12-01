@@ -12,30 +12,34 @@ Defined in [RawSuite: Develop-core/src/document.rs](../RawSuite: Develop-core/sr
 | `source_fingerprint` | `SourceId` | Filename, byte size, and 16-byte BLAKE3 prefix hash of the first 64 KB (`compute_source_id`). |
 | `source_path` | `PathBuf` | Original source file path. |
 | `created_at` / `modified_at` | `DateTime<Utc>` | UTC timestamps updated on edits. |
+| `last_exported_at` | `Option<DateTime<Utc>>` | UTC timestamp of the last full-resolution export (used to track `Exported` vs `Stale` status). |
 | `rating` | `u8` | Star rating `0..=5` (synced with `xmp:Rating`). |
 | `pick_flag` | `PickFlag` | `Picked`, `Unmarked`, or `Rejected` (synced with `lr:pick`). |
 | `color_label` | `Option<ColorLabel>` | `Red`, `Yellow`, `Green`, `Blue`, `Purple` (synced with `xmp:Label`). |
-| `develop` | `DevelopParams` | White Balance (`temperature`, `tint`), `exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance`, `texture`, `structure`, `grain`, `vignette`, `clarity`, `dehaze`, `sharpen`, `denoise`, and independent AI Denoise settings including an optional mask ID. |
+| `develop` | `DevelopParams` | White Balance (`temperature`, `tint`), `exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance`, `texture`, `structure`, `grain`, `vignette`, `clarity`, `dehaze`, `sharpen`, `denoise`, `tone_curve`, and independent AI Denoise settings including an optional mask ID. |
 | `crop` | `CropParams` | Optional `aspect_ratio`, `rotation_degrees`, normalized `CropRegion` (`x`, `y`, `width`, `height`), and crop-centered `scale_x`, `scale_y`, `shear_x`, `shear_y`. |
 | `tone_mapper` | `ToneMapperChoice` | `AgX`, `Sigmoid`, or `Neutral`. |
-| `masks` | `Vec<MaskLayer>` | Persisted mask layers (`Brush`, `LinearGradient`, `RadialGradient`, `LuminanceRange`, `HueRange`); Brush layers store normalized source-image strokes, including add/subtract mode, radius, and hardness. |
+| `masks` | `Vec<MaskLayer>` | Persisted mask layers (`Brush`, `AiSelection`, gradients, ranges) storing brush strokes, compressed segmentation rasters, feathering, inversion, and additive `develop_override` deltas. |
 | `snapshots` | `Vec<Snapshot>` | Named checkpoints capturing `develop`, `crop`, and `tone_mapper`. |
 | `virtual_copy_id` | `Option<u32>` | Optional virtual copy identifier. |
+| `edit_history` | `Vec<HistoryEntry>` | Persisted timeline of edit states and labels saved alongside the document. |
+| `edit_history_index` | `usize` | Active index in `edit_history`. |
 
-## 2. In-Memory Undo/Redo & Slider Coalescing (`HistoryStack`)
+## 2. Undo/Redo, Slider Coalescing & History (`HistoryStack`)
 
-Implemented in [RawSuite: Develop-core/src/history.rs](../RawSuite: Develop-core/src/history.rs):
+Implemented in [rawsuite-develop-core/src/history.rs](../rawsuite-develop-core/src/history.rs):
 
-- Maintains a timeline of `EditDocument` snapshots with `undo()`, `redo()`, `can_undo()`, and `can_redo()`.
+- Maintains an **unbounded** timeline of `EditDocument` snapshots (`Vec<EditDocument>`) with `undo()`, `redo()`, `jump_to(index)`, `can_undo()`, and `can_redo()`.
 - **Drag Coalescing:** Calling `begin_coalesce(group)` on slider drag start and `end_coalesce()` on pointer release collapses all intermediate `push_state()` updates during a continuous drag into a single undo step.
-- History is kept strictly in memory per editing session and is not written to sidecars.
+- **Initial State Jump:** The History panel provides a `⏮ Initial` button to jump directly back to state `0` even when the history list is long.
+- History entries and the active index are persisted in `EditDocument` (`edit_history` / `edit_history_index`) inside `<image_path>.rawsuite-develop.json`.
 
 ## 3. Sidecar Files
 
-Implemented in [RawSuite: Develop-io/src/sidecar.rs](../RawSuite: Develop-io/src/sidecar.rs):
+Implemented in [rawsuite-develop-io/src/sidecar.rs](../rawsuite-develop-io/src/sidecar.rs):
 
-- **RawSuite: Develop Edit Sidecar (`<image>.RawSuite: Develop.json`):**
-  - `save_edit_document` / `load_edit_document` serialize and restore the full `EditDocument`, including masks and AI Denoise mask selection, as pretty-printed JSON next to the source photo.
+- **RawSuite: Develop Edit Sidecar (`<image_path>.rawsuite-develop.json`):**
+  - `save_edit_document` / `load_edit_document` serialize and restore the full `EditDocument`—including `develop`, `crop`, `masks`, `snapshots`, and `edit_history`—as pretty-printed JSON next to the source photo.
 - **XMP Sidecar Interop (`<stem>.xmp` / `<filename>.<ext>.xmp`):**
   - `find_xmp_for_image` checks both RawSuite: Pick/Lightroom naming (`photo.xmp`) and Darktable naming (`photo.arw.xmp`) on load.
   - `read_xmp_sidecar` parses `xmp:Rating` (`xap:Rating`), `xmp:Label` (`xap:Label`), and `lr:pick` (`lr:Pick`) via `quick-xml`.
