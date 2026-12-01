@@ -172,7 +172,7 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             if ui
-                .selectable_label(self.ui_state.show_right_inspector, "Inspector")
+                .selectable_label(self.ui_state.show_right_inspector, "Develop")
                 .clicked()
             {
                 self.ui_state.show_right_inspector = !self.ui_state.show_right_inspector;

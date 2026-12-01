@@ -249,24 +249,7 @@ impl RawSuiteDevelopApp {
                     self.save_current_sidecars();
                 }
                 "reveal" => {
-                    #[cfg(target_os = "windows")]
-                    {
-                        let _ = std::process::Command::new("explorer")
-                            .arg(format!("/select,{}", path.display()))
-                            .spawn();
-                    }
-                    #[cfg(target_os = "macos")]
-                    {
-                        let _ = std::process::Command::new("open")
-                            .args(["-R", &path.to_string_lossy()])
-                            .spawn();
-                    }
-                    #[cfg(all(unix, not(target_os = "macos")))]
-                    {
-                        if let Some(parent) = path.parent() {
-                            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-                        }
-                    }
+                    reveal_file_in_explorer(&path);
                 }
                 _ => {}
             }

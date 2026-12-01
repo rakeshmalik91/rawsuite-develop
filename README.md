@@ -1,13 +1,26 @@
+<p align="left">
+  <img src="rawsuite-develop-app/resources/icons/rawsuite-develop-128.png" alt="RawSuite: Develop" width="72" />
+</p>
+
 # RawSuite: Develop
 
 A fast, non-destructive, scene-referred RAW photo editor written in Rust using `wgpu` compute shaders and `eframe`/`egui`.
 
-The desktop app minimizes to the system tray; crop transforms can be constrained to image boundaries, and horizontal swipe navigation is an optional setting disabled by default.
+## Key Features
+
+- **Scene-Referred GPU Pipeline (`wgpu`)**: Fused CAT16 white balance & working color space (Linear Rec.2020 / ACEScg), exposure, contrast, highlights/shadows/whites/blacks, clarity, dehaze, texture, structure, grain, vignette, tone curve, and AgX / Sigmoid / Neutral tone mapping.
+- **Masking & Local Adjustments**: Source-aligned brush masks, point-prompted `AI Select` (MobileSAM), and semantic `Detect Subject` / `Detect Sky` / `Detect Background` (UPerNet ADE20K) with green/red multi-mask overlays, additive whole-image + checked-mask editing, and automatic conflict disabling across checked masks.
+- **Experimental AI Denoise**: Opt-in local RAW denoising (`IvmeLabs/Ivme-Denoise-v1`) via bundled ONNX Runtime CPU with background viewport preview, cancellation, and full-resolution tiled export.
+- **Crop, Transform & Fullscreen**: Freehand/locked aspect crop, rotation, scale, shear (with optional image-bounds constraint), middle-mouse panning, pinch-to-zoom, and touch-friendly fullscreen (`F11`) with the Develop panel open by default.
+- **Export & Interop**: Full-resolution RAW export to JPEG, PNG, or 16-bit TIFF with EXIF metadata preservation, persisted export settings, `.xmp` sidecar interop (compatible with RawSuite: Pick and Lightroom), and `.rawsuite-develop.json` project persistence.
+- **Desktop Integration**: Minimizes to the system tray; horizontal swipe navigation is an optional setting disabled by default.
 
 ## Documentation
 
 - **Architecture & Crate Map:** [docs/architecture.md](docs/architecture.md)
 - **Color & GPU Pipeline (WGSL, AgX, Tiling, Histogram):** [docs/color-and-gpu-pipeline.md](docs/color-and-gpu-pipeline.md)
+- **AI Denoise Implementation:** [docs/ai-denoise-implementation.md](docs/ai-denoise-implementation.md)
+- **Model Assets & Git LFS:** [docs/model-assets-and-git-lfs.md](docs/model-assets-and-git-lfs.md)
 - **Persistence, History & RawSuite: Pick XMP Interop:** [docs/persistence-and-interop.md](docs/persistence-and-interop.md)
 - **CLI & Export Reference:** [docs/cli-and-export.md](docs/cli-and-export.md)
 - **Desktop UI & Keyboard Shortcuts:** [docs/desktop-ui.md](docs/desktop-ui.md)
@@ -17,11 +30,12 @@ The desktop app minimizes to the system tray; crop transforms can be constrained
 
 | Crate | Purpose |
 | :--- | :--- |
-| `rawsuite-develop-core` | Pure-Rust domain model (`EditDocument`, `DevelopParams`, `HistoryStack` with slider coalescing), CIE XYZ / CAT16 / Linear Rec.2020 / ACEScg color math, and overlap-apron `TileLayout` geometry. |
-| `rawsuite-develop-io` | `RawDecoder` trait (`RawlerDecoder` via `rawler` + raster fallback, `StubDecoder` for synthetic tests), EXIF extraction, `.xmp` sidecar interop (compatible with RawSuite: Pick/Lightroom), `.rawsuite-develop.json` persistence, app settings, and JPEG/PNG/16-bit TIFF export. |
-| `rawsuite-develop-gpu` | Portable `wgpu` compute pipeline (`develop.wgsl` with fused CAT16 WB + Working Space, exposure/tone shaping, AgX/Sigmoid/Neutral tone mapping, `histogram.wgsl` scopes, and TDR-safe `TiledPipeline`). |
+| `rawsuite-develop-core` | Pure-Rust domain model (`EditDocument`, `DevelopParams`, additive `combine_develop_params`, `MaskLayer`, `HistoryStack` with slider coalescing), CIE XYZ / CAT16 / Linear Rec.2020 / ACEScg color math, and overlap-apron `TileLayout` geometry. |
+| `rawsuite-develop-io` | `RawDecoder` trait (`RawlerDecoder` via `rawler` + raster fallback, `StubDecoder` for synthetic tests), EXIF extraction & preservation, `.xmp` sidecar interop, `.rawsuite-develop.json` persistence, app settings, and JPEG/PNG/16-bit TIFF export. |
+| `rawsuite-develop-gpu` | Portable `wgpu` compute pipeline (`develop.wgsl`, `histogram.wgsl`, `MaskCompositePipeline`, and TDR-safe `TiledPipeline`). |
+| `rawsuite-develop-ai` | Local ONNX Runtime CPU inference for `IvmeLabs/Ivme-Denoise-v1`, point-prompted MobileSAM segmentation, and semantic UPerNet ADE20K detection with SHA-256 verification and cancellation. |
 | `rawsuite-develop-cli` | Headless batch render (`render`), metadata/sidecar inspection (`info`), and GPU latency benchmark (`bench`) CLI. |
-| `rawsuite-develop-app` | `eframe`/`egui` darkroom desktop application with live GPU viewport, histogram, presets, snapshots, undo/redo, before/after split compare, and filmstrip. |
+| `rawsuite-develop-app` | `eframe`/`egui` darkroom desktop application with live GPU viewport, histogram, Develop panel, masks, presets, snapshots, undo/redo, before/after split compare, filmstrip, fullscreen mode, and system tray. |
 
 ## Build & Test
 

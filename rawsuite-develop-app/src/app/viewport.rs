@@ -541,25 +541,29 @@ impl RawSuiteDevelopApp {
         image_width: u32,
         image_height: u32,
     ) {
-        let Some(mask) = self
+        let visible_masks = self
             .doc
             .masks
             .iter()
-            .find(|mask| Some(mask.id) == self.mask_editor_selected)
-        else {
-            self.mask_overlay_texture = None;
-            self.mask_overlay_key = None;
-            return;
-        };
-        if !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-            || (mask.segmentation.is_none() && mask.brush_strokes.is_empty())
-        {
+            .filter(|mask| {
+                (mask.enabled || Some(mask.id) == self.mask_editor_selected)
+                    && matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
+                    && (mask.segmentation.is_some() || !mask.brush_strokes.is_empty())
+            })
+            .collect::<Vec<_>>();
+        if visible_masks.is_empty() {
             self.mask_overlay_texture = None;
             self.mask_overlay_key = None;
             return;
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        super::mask_layer_revision(Some(mask)).hash(&mut hasher);
+        self.mask_editor_selected.hash(&mut hasher);
+        self.mask_overlay_outline_only.hash(&mut hasher);
+        for mask in &visible_masks {
+            mask.id.hash(&mut hasher);
+            mask.enabled.hash(&mut hasher);
+            super::mask_layer_revision(Some(mask)).hash(&mut hasher);
+        }
         image_width.hash(&mut hasher);
         image_height.hash(&mut hasher);
         self.crop_mode.hash(&mut hasher);
@@ -606,12 +610,16 @@ impl RawSuiteDevelopApp {
             let overlay_scale = 512.0 / image_width.max(image_height).max(1) as f32;
             let overlay_width = ((image_width as f32 * overlay_scale).round() as u32).max(1);
             let overlay_height = ((image_height as f32 * overlay_scale).round() as u32).max(1);
-            let Ok(source_coverage) = rasterize_mask_layer(mask, overlay_width, overlay_height)
-            else {
-                self.mask_overlay_texture = None;
-                self.mask_overlay_key = Some(overlay_key);
-                return;
-            };
+            let mut rasters = Vec::with_capacity(visible_masks.len());
+            for mask in &visible_masks {
+                let Ok(source_coverage) = rasterize_mask_layer(mask, overlay_width, overlay_height)
+                else {
+                    self.mask_overlay_texture = None;
+                    self.mask_overlay_key = Some(overlay_key);
+                    return;
+                };
+                rasters.push((Some(mask.id) == self.mask_editor_selected, source_coverage));
+            }
             let overlay_crop = if self.crop_mode {
                 CropParams {
                     region: None,
@@ -620,7 +628,9 @@ impl RawSuiteDevelopApp {
             } else {
                 self.doc.crop.clone()
             };
-            let mut pixels = Vec::with_capacity(source_coverage.len());
+            let total = (overlay_width * overlay_height) as usize;
+            let mut selected_grid = vec![0u8; total];
+            let mut checked_grid = vec![0u8; total];
             for y in 0..overlay_height {
                 for x in 0..overlay_width {
                     let source_uv = output_uv_to_source_uv(
@@ -632,14 +642,74 @@ impl RawSuiteDevelopApp {
                         image_height,
                         &overlay_crop,
                     );
-                    let coverage =
-                        sample_mask(&source_coverage, overlay_width, overlay_height, source_uv);
-                    pixels.push(Color32::from_rgba_unmultiplied(
-                        62,
-                        220,
-                        118,
-                        (coverage as u16 * 112 / 255) as u8,
-                    ));
+                    let mut selected_cov = 0u8;
+                    let mut checked_cov = 0u8;
+                    for (is_selected, source_coverage) in &rasters {
+                        let cov =
+                            sample_mask(source_coverage, overlay_width, overlay_height, source_uv);
+                        if *is_selected {
+                            selected_cov = selected_cov.max(cov);
+                        } else {
+                            checked_cov = checked_cov.max(cov);
+                        }
+                    }
+                    let idx = (y * overlay_width + x) as usize;
+                    selected_grid[idx] = selected_cov;
+                    checked_grid[idx] = checked_cov;
+                }
+            }
+
+            let is_outline_px = |grid: &[u8], x: u32, y: u32| -> bool {
+                let idx = (y * overlay_width + x) as usize;
+                if grid[idx] < 64 {
+                    return false;
+                }
+                if x == 0 || y == 0 || x + 1 == overlay_width || y + 1 == overlay_height {
+                    return true;
+                }
+                let w = overlay_width as usize;
+                let xi = x as usize;
+                let yi = y as usize;
+                grid[(yi - 1) * w + xi] < 64
+                    || grid[(yi + 1) * w + xi] < 64
+                    || grid[yi * w + (xi - 1)] < 64
+                    || grid[yi * w + (xi + 1)] < 64
+            };
+
+            let mut pixels = Vec::with_capacity(total);
+            for y in 0..overlay_height {
+                for x in 0..overlay_width {
+                    let idx = (y * overlay_width + x) as usize;
+                    let pixel = if self.mask_overlay_outline_only {
+                        if is_outline_px(&selected_grid, x, y) {
+                            Color32::from_rgba_unmultiplied(235, 72, 72, 220)
+                        } else if is_outline_px(&checked_grid, x, y) {
+                            Color32::from_rgba_unmultiplied(62, 220, 118, 220)
+                        } else {
+                            Color32::TRANSPARENT
+                        }
+                    } else {
+                        let selected_cov = selected_grid[idx];
+                        let checked_cov = checked_grid[idx];
+                        if selected_cov > 0 {
+                            Color32::from_rgba_unmultiplied(
+                                235,
+                                72,
+                                72,
+                                (selected_cov as u16 * 120 / 255) as u8,
+                            )
+                        } else if checked_cov > 0 {
+                            Color32::from_rgba_unmultiplied(
+                                62,
+                                220,
+                                118,
+                                (checked_cov as u16 * 112 / 255) as u8,
+                            )
+                        } else {
+                            Color32::TRANSPARENT
+                        }
+                    };
+                    pixels.push(pixel);
                 }
             }
             let image =

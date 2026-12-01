@@ -10,24 +10,24 @@
 ### 01-12-2026
 
 - [x] Add Github Copilot Fusion to co-author in about section of all 3 apps
-- [ ] masking enhancements
-  - [ ] when multiple masks are checked, show overlay for all of them
-  - [ ] use green overlay for all the checked masks and red for only the one selected by highlighting the mask name button
-  - [ ] stop ai select mode automatically, once a selection is done
-  - [ ] masking brush confiugs/sliders are showwing up for every mask, but changes togather. having just one should be enough. layout: 
+- [x] masking enhancements
+  - [x] when multiple masks are checked, show overlay for all of them
+  - [x] use green overlay for all the checked masks and red for only the one selected by highlighting the mask name button
+  - [x] stop ai select mode automatically, once a selection is done
+  - [x] masking brush confiugs/sliders are showwing up for every mask, but changes togather. having just one should be enough. layout: 
   Detect Subject, Detect Sky, Detect Background  (add tooltip for these buttons)
   New Brush Mask, AI Select (add tooltip for these buttons)
   Brush Mask Sliders and buttons (in a collapsable section)
   Show Overlays Checkbox
-  - [ ] move mask Delete button beside the maks name
-  - [ ] when AI Select is activated, make the button blue
-  - [ ] ensure all edit operations apply on all masks that are checked only. 
-  - [ ] if 2 checked masks have different value for any setting, disable that setting, until there is no conflict
-  - [ ] add a button to unselect all masks, to apply edits to whole image, instead of specific masks
-  - [ ] edits on whole image and masks should work togather. not override. e.g. whole image brightness +50 & on mask-1 +50, means Mask-1 has effective +100 brightness
-- [ ] left panel > right click menu of folder > add "open folder in explorer"
-- [ ] BUG: thumbnail list > open containing folder -> always leading to Documents folder
-- [ ] BUG: enabling peak is affecting histogram, possibly th green color of peak is calculated for histoggram too. Verify same issue for mask ovverlays, focus pointetc as well 
+  - [x] move mask Delete button beside the maks name
+  - [x] when AI Select is activated, make the button blue
+  - [x] ensure all edit operations apply on all masks that are checked only. 
+  - [x] if 2 checked masks have different value for any setting, disable that setting, until there is no conflict
+  - [x] add a button to unselect all masks, to apply edits to whole image, instead of specific masks
+  - [x] edits on whole image and masks should work togather. not override. e.g. whole image brightness +50 & on mask-1 +50, means Mask-1 has effective +100 brightness
+- [x] left panel > right click menu of folder > add "open folder in explorer"
+- [x] BUG: thumbnail list > open containing folder -> always leading to Documents folder
+- [x] BUG: enabling peak is affecting histogram, possibly th green color of peak is calculated for histoggram too. Verify same issue for mask ovverlays, focus pointetc as well 
 - [x] improve the docs for sharpen and denoise ai
 
 ### 30-11-2026

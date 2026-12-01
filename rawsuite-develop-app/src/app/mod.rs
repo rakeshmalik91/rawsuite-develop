@@ -22,8 +22,8 @@ use rawsuite_develop_core::{
     CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
     ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
-    apply_masked_rgba8, compress_mask_raster, default_tone_curve, eval_tone_curve,
-    output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output,
+    apply_masked_rgba8, combine_develop_params, compress_mask_raster, default_tone_curve,
+    eval_tone_curve, output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output,
     rasterize_mask_layer_for_output_with_center,
 };
 use rawsuite_develop_gpu::{
@@ -431,6 +431,7 @@ pub struct RawSuiteDevelopApp {
     mask_brush_feather: f32,
     mask_brush_subtract: bool,
     mask_overlay_visible: bool,
+    mask_overlay_outline_only: bool,
     mask_overlay_texture: Option<TextureHandle>,
     mask_overlay_key: Option<u64>,
 
@@ -680,6 +681,7 @@ impl RawSuiteDevelopApp {
             mask_brush_feather: 0.25,
             mask_brush_subtract: false,
             mask_overlay_visible: true,
+            mask_overlay_outline_only: false,
             mask_overlay_texture: None,
             mask_overlay_key: None,
             decode_tx,
@@ -1690,7 +1692,7 @@ impl RawSuiteDevelopApp {
                             label
                         },
                         kind: MaskKind::AiSelection,
-                        develop_override: self.doc.develop.clone(),
+                        develop_override: DevelopParams::default(),
                         local_adjustments_enabled: false,
                         enabled: true,
                         brush_strokes: Vec::new(),
@@ -1700,6 +1702,7 @@ impl RawSuiteDevelopApp {
                         invert: false,
                     });
                     self.mask_editor_selected = Some(id);
+                    self.mask_segment_mode = false;
                     self.mask_overlay_key = None;
                     self.active_mask_cancel = None;
                     self.mask_detection_processing = false;
@@ -1961,12 +1964,6 @@ impl RawSuiteDevelopApp {
                     uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
                 }
             }
-            uniforms.clipping_overlay = u32::from(self.ui_state.clipping_overlay);
-            uniforms.focus_peaking = u32::from(self.ui_state.focus_peaking);
-
-            let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
-            pipe.execute(ctx, develop_input, &loaded.output_tex, &uniforms);
-
             if self.ui_state.view_mode == UiViewMode::SplitCompare {
                 if let Some(before_tex) = &loaded._before_tex {
                     let compare_crop = if self.ui_state.compare_match_crop {
@@ -1994,36 +1991,36 @@ impl RawSuiteDevelopApp {
                 }
             }
 
-            let mut composed_output = None;
-            let mask_rotation_center = self
-                .crop_mode
-                .then_some([uniforms.rot_center_x, uniforms.rot_center_y]);
-            for mask in self.doc.masks.iter().filter(|mask| {
-                mask.enabled
-                    && mask.local_adjustments_enabled
-                    && mask.develop_override != self.doc.develop
-            }) {
-                let coverage = match rasterize_mask_layer_for_output_with_center(
-                    mask,
-                    loaded.proxy_w,
-                    loaded.proxy_h,
-                    loaded.proxy_w,
-                    loaded.proxy_h,
-                    &crop_for_preview,
-                    mask_rotation_center,
-                ) {
-                    Ok(coverage) => coverage,
-                    Err(error) => {
-                        local_render_error = Some(format!(
-                            "Could not render local mask '{}': {error}",
-                            mask.label
-                        ));
-                        break;
-                    }
-                };
-                let mask_texture =
-                    match upload_mask_coverage(ctx, loaded.proxy_w, loaded.proxy_h, &coverage) {
-                        Ok(texture) => texture,
+            let overlays_active = self.ui_state.clipping_overlay || self.ui_state.focus_peaking;
+            let pass_count = if overlays_active { 2 } else { 1 };
+            for pass in 0..pass_count {
+                let with_overlays = overlays_active && pass == 1;
+                uniforms.clipping_overlay = u32::from(with_overlays && self.ui_state.clipping_overlay);
+                uniforms.focus_peaking = u32::from(with_overlays && self.ui_state.focus_peaking);
+
+                let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
+                pipe.execute(ctx, develop_input, &loaded.output_tex, &uniforms);
+
+                let mut composed_output = None;
+                let mask_rotation_center = self
+                    .crop_mode
+                    .then_some([uniforms.rot_center_x, uniforms.rot_center_y]);
+                let default_develop = DevelopParams::default();
+                for mask in self.doc.masks.iter().filter(|mask| {
+                    mask.enabled
+                        && mask.local_adjustments_enabled
+                        && mask.develop_override != default_develop
+                }) {
+                    let coverage = match rasterize_mask_layer_for_output_with_center(
+                        mask,
+                        loaded.proxy_w,
+                        loaded.proxy_h,
+                        loaded.proxy_w,
+                        loaded.proxy_h,
+                        &crop_for_preview,
+                        mask_rotation_center,
+                    ) {
+                        Ok(coverage) => coverage,
                         Err(error) => {
                             local_render_error = Some(format!(
                                 "Could not render local mask '{}': {error}",
@@ -2032,49 +2029,81 @@ impl RawSuiteDevelopApp {
                             break;
                         }
                     };
-                let local_texture = create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
-                let mut local_uniforms = DevelopUniforms::from_params(
-                    &mask.develop_override,
-                    &crop_for_preview,
-                    self.doc.tone_mapper,
-                    self.settings.working_space,
-                    loaded.proxy_w,
-                    loaded.proxy_h,
-                );
-                local_uniforms.crop_rect = uniforms.crop_rect;
-                local_uniforms.rotation_rad = uniforms.rotation_rad;
-                local_uniforms.rot_center_x = uniforms.rot_center_x;
-                local_uniforms.rot_center_y = uniforms.rot_center_y;
-                local_uniforms.scale_x = uniforms.scale_x;
-                local_uniforms.scale_y = uniforms.scale_y;
-                local_uniforms.shear_x = uniforms.shear_x;
-                local_uniforms.shear_y = uniforms.shear_y;
-                local_uniforms.clipping_overlay = uniforms.clipping_overlay;
-                local_uniforms.focus_peaking = uniforms.focus_peaking;
-                pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
-                let composite_texture = create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
-                compositor.execute(
-                    ctx,
-                    composed_output.as_ref().unwrap_or(&loaded.output_tex),
-                    &local_texture,
-                    &mask_texture,
-                    &composite_texture,
-                    loaded.proxy_w,
-                    loaded.proxy_h,
-                );
-                composed_output = Some(composite_texture);
-            }
-            if local_render_error.is_none() {
-                if let Some(output) = composed_output {
-                    loaded.output_tex = output;
+                    let mask_texture =
+                        match upload_mask_coverage(ctx, loaded.proxy_w, loaded.proxy_h, &coverage) {
+                            Ok(texture) => texture,
+                            Err(error) => {
+                                local_render_error = Some(format!(
+                                    "Could not render local mask '{}': {error}",
+                                    mask.label
+                                ));
+                                break;
+                            }
+                        };
+                    let local_texture = create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                    let effective_develop =
+                        combine_develop_params(&self.doc.develop, &mask.develop_override);
+                    let mut local_uniforms = DevelopUniforms::from_params(
+                        &effective_develop,
+                        &crop_for_preview,
+                        self.doc.tone_mapper,
+                        self.settings.working_space,
+                        loaded.proxy_w,
+                        loaded.proxy_h,
+                    );
+                    local_uniforms.crop_rect = uniforms.crop_rect;
+                    local_uniforms.rotation_rad = uniforms.rotation_rad;
+                    local_uniforms.rot_center_x = uniforms.rot_center_x;
+                    local_uniforms.rot_center_y = uniforms.rot_center_y;
+                    local_uniforms.scale_x = uniforms.scale_x;
+                    local_uniforms.scale_y = uniforms.scale_y;
+                    local_uniforms.shear_x = uniforms.shear_x;
+                    local_uniforms.shear_y = uniforms.shear_y;
+                    local_uniforms.clipping_overlay = uniforms.clipping_overlay;
+                    local_uniforms.focus_peaking = uniforms.focus_peaking;
+                    pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
+                    let composite_texture =
+                        create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                    compositor.execute(
+                        ctx,
+                        composed_output.as_ref().unwrap_or(&loaded.output_tex),
+                        &local_texture,
+                        &mask_texture,
+                        &composite_texture,
+                        loaded.proxy_w,
+                        loaded.proxy_h,
+                    );
+                    composed_output = Some(composite_texture);
                 }
-            }
+                if local_render_error.is_none() {
+                    if let Some(output) = composed_output {
+                        let mut encoder =
+                            ctx.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("rawsuite_develop_mask_copy"),
+                                });
+                        encoder.copy_texture_to_texture(
+                            output.as_image_copy(),
+                            loaded.output_tex.as_image_copy(),
+                            wgpu::Extent3d {
+                                width: loaded.proxy_w,
+                                height: loaded.proxy_h,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                        ctx.queue.submit(Some(encoder.finish()));
+                    }
+                }
 
-            if let Some(hist) = &self.hist_compute {
-                if let Ok(bins) =
-                    hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
-                {
-                    loaded.histogram = bins;
+                // Always compute histogram from the clean (non-overlay) render pass.
+                if pass == 0 {
+                    if let Some(hist) = &self.hist_compute {
+                        if let Ok(bins) =
+                            hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
+                        {
+                            loaded.histogram = bins;
+                        }
+                    }
                 }
             }
 
@@ -2342,10 +2371,11 @@ impl RawSuiteDevelopApp {
                                     &gpu_ctx, &prepared, tile_size, &uniforms,
                                 )
                                 .map_err(|error| error.to_string())?;
+                            let default_develop = DevelopParams::default();
                             for mask in masks.iter().filter(|mask| {
                                 mask.enabled
                                     && mask.local_adjustments_enabled
-                                    && mask.develop_override != global_develop
+                                    && mask.develop_override != default_develop
                             }) {
                                 let coverage = rasterize_mask_layer_for_output(
                                     mask,
@@ -2356,8 +2386,10 @@ impl RawSuiteDevelopApp {
                                     &crop,
                                 )
                                 .map_err(|error| error.to_string())?;
+                                let effective_develop =
+                                    combine_develop_params(&global_develop, &mask.develop_override);
                                 let local_uniforms = DevelopUniforms::from_params(
-                                    &mask.develop_override,
+                                    &effective_develop,
                                     &crop,
                                     tone_mapper,
                                     working_space,
@@ -3557,6 +3589,54 @@ fn load_splash_logo(ctx: &egui::Context) -> Option<TextureHandle> {
     ))
 }
 
+fn windows_explorer_path(path: &Path) -> String {
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let s = resolved.to_string_lossy();
+    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    stripped.replace('/', "\\")
+}
+
+fn open_folder_in_explorer(dir: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let win_path = windows_explorer_path(dir);
+        let _ = std::process::Command::new("explorer")
+            .arg(&win_path)
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
+}
+
+fn reveal_file_in_explorer(path: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let win_path = windows_explorer_path(path);
+        let _ = std::process::Command::new("explorer")
+            .arg("/select,")
+            .arg(&win_path)
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .args(["-R", &path.to_string_lossy()])
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = path.parent() {
+            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+        }
+    }
+}
+
 fn empty_doc(path: PathBuf) -> EditDocument {
     let name = path
         .file_name()
@@ -3947,5 +4027,13 @@ mod tests {
         assert_eq!(items[0].pick_flag, PickFlag::Unmarked);
         assert_eq!(items[0].rating, 0);
         assert_eq!(items[0].export_status, ExportStatus::None);
+    }
+
+    #[test]
+    fn windows_explorer_path_normalizes_slashes_and_unc_prefix() {
+        let win = windows_explorer_path(Path::new(r"\\?\D:/Photos/Trip/DSC00001.ARW"));
+        assert!(!win.starts_with(r"\\?\"));
+        assert!(!win.contains('/'));
+        assert_eq!(win, r"D:\Photos\Trip\DSC00001.ARW");
     }
 }

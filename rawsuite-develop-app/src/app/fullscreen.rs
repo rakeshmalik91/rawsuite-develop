@@ -110,7 +110,7 @@ impl RawSuiteDevelopApp {
                             );
                             toggle_panel_button(
                                 ui,
-                                "Inspector",
+                                "Develop",
                                 &mut self.fullscreen_panels.inspector_open,
                             );
                             toggle_panel_button(
@@ -156,7 +156,7 @@ impl RawSuiteDevelopApp {
         self.fullscreen_panels.folders_open = folders_open;
 
         let mut inspector_open = self.fullscreen_panels.inspector_open;
-        egui::Window::new("Inspector")
+        egui::Window::new("Develop")
             .id(egui::Id::unique("develop_fullscreen_inspector"))
             .default_pos(Pos2::new(right, screen.top() + 82.0))
             .default_size(Vec2::new(340.0, 560.0))

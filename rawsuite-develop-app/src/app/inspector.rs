@@ -61,20 +61,31 @@ impl RawSuiteDevelopApp {
             hdr_masks.body(|ui| self.render_masks_editor(ui));
             ui.separator();
 
-            let local_mask_index = self.mask_editor_selected.and_then(|selected| {
-                self.doc.masks.iter().position(|mask| {
-                    mask.id == selected && mask.local_adjustments_enabled && mask.enabled
-                })
-            });
-            let reset_label = if local_mask_index.is_some() {
-                "Reset Mask Develop"
+            let any_checked = self.has_checked_masks();
+            if any_checked {
+                ui.label(
+                    RichText::new(format!(
+                        "Editing {} checked mask(s) (additive to whole image)",
+                        self.checked_mask_count()
+                    ))
+                    .size(11.0)
+                    .color(Color32::from_rgb(134, 239, 172)),
+                );
+            }
+            let reset_label = if any_checked {
+                "Reset Checked Masks"
             } else {
                 "Reset All Develop"
             };
             if ui.button(reset_label).clicked() {
-                if let Some(mask_index) = local_mask_index {
-                    self.doc.masks[mask_index].develop_override = DevelopParams::default();
-                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Mask Develop"));
+                if any_checked {
+                    for mask in &mut self.doc.masks {
+                        if mask.enabled {
+                            mask.develop_override = DevelopParams::default();
+                            mask.local_adjustments_enabled = false;
+                        }
+                    }
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Checked Masks"));
                 } else {
                     self.doc.develop = DevelopParams::default();
                     self.doc.crop = CropParams::default();
@@ -98,7 +109,7 @@ impl RawSuiteDevelopApp {
                 ui.horizontal_wrapped(|ui| {
                     for (name, preset) in builtin_presets() {
                         if ui.button(name).clicked() {
-                            *self.active_develop_params_mut() = preset;
+                            self.apply_develop_edit(|d| *d = preset.clone());
                             self.mark_dirty_and_push_history(None);
                         }
                     }
@@ -293,20 +304,36 @@ impl RawSuiteDevelopApp {
                     .as_ref()
                     .is_some_and(|loaded| is_raw_extension(&loaded.path));
                 let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
-                let response = ui.add_enabled(
-                    has_image && enabled && is_raw,
-                    egui::Slider::new(&mut strength, 0.0..=200.0).text("Strength (%)"),
-                );
-                if response.double_clicked() {
-                    self.doc.develop.ai_denoise.strength = 1.0;
-                    self.mark_dirty_and_push_history(None);
-                } else if response.changed() {
-                    self.doc.develop.ai_denoise.strength = strength / 100.0;
-                    self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
-                }
-                if response.drag_stopped() {
-                    self.end_drag_if_any();
-                }
+                ui.horizontal(|ui| {
+                    let response = ui.add_enabled(
+                        has_image && enabled && is_raw,
+                        egui::Slider::new(&mut strength, 0.0..=200.0).text("Strength (%)"),
+                    );
+                    if response.double_clicked() {
+                        self.doc.develop.ai_denoise.strength = 1.0;
+                        self.mark_dirty_and_push_history(None);
+                    } else if response.changed() {
+                        self.doc.develop.ai_denoise.strength = strength / 100.0;
+                        self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
+                    }
+                    if response.drag_stopped() {
+                        self.end_drag_if_any();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_image
+                                && enabled
+                                && is_raw
+                                && (self.doc.develop.ai_denoise.strength - 1.0).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text("Reset Strength (%)")
+                        .clicked()
+                    {
+                        self.doc.develop.ai_denoise.strength = 1.0;
+                        self.mark_dirty_and_push_history_labeled(None, Some("Reset AI Denoise Strength"));
+                    }
+                });
 
                 let mut selected_mask = self.doc.develop.ai_denoise.mask_id;
                 ui.label("Apply to:");
@@ -746,9 +773,45 @@ impl RawSuiteDevelopApp {
 
     fn render_masks_editor(&mut self, ui: &mut egui::Ui) {
         let has_image = self.loaded.is_some();
+        let can_detect = has_image && !self.mask_detection_processing;
+
+        // Row 1: Semantic AI detection buttons
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(can_detect, egui::Button::new("Detect Subject"))
+                .on_hover_text("Automatically detect and mask the main subject")
+                .clicked()
+            {
+                self.mask_segment_mode = false;
+                self.start_semantic_mask_detection(
+                    rawsuite_develop_ai::SemanticMaskTarget::Subject,
+                );
+            }
+            if ui
+                .add_enabled(can_detect, egui::Button::new("Detect Sky"))
+                .on_hover_text("Automatically detect and mask the sky region")
+                .clicked()
+            {
+                self.mask_segment_mode = false;
+                self.start_semantic_mask_detection(rawsuite_develop_ai::SemanticMaskTarget::Sky);
+            }
+            if ui
+                .add_enabled(can_detect, egui::Button::new("Detect Background"))
+                .on_hover_text("Automatically detect and mask background regions")
+                .clicked()
+            {
+                self.mask_segment_mode = false;
+                self.start_semantic_mask_detection(
+                    rawsuite_develop_ai::SemanticMaskTarget::Background,
+                );
+            }
+        });
+
+        // Row 2: Manual brush & point-prompted AI Select
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(has_image, egui::Button::new("New Brush Mask"))
+                .on_hover_text("Create a new empty brush mask and start painting")
                 .clicked()
             {
                 if let Some(id) = self
@@ -765,7 +828,7 @@ impl RawSuiteDevelopApp {
                         id,
                         label,
                         kind: MaskKind::Brush,
-                        develop_override: self.doc.develop.clone(),
+                        develop_override: DevelopParams::default(),
                         local_adjustments_enabled: false,
                         enabled: true,
                         brush_strokes: Vec::new(),
@@ -776,21 +839,21 @@ impl RawSuiteDevelopApp {
                     });
                     self.mask_editor_selected = Some(id);
                     self.mask_paint_mode = true;
+                    self.mask_segment_mode = false;
                     self.mark_dirty_and_push_history_labeled(None, Some("Create Brush Mask"));
                 } else {
                     self.show_toast("No available mask IDs.", true);
                 }
             }
-            let can_detect = has_image && !self.mask_detection_processing;
+            let ai_select_btn = if self.mask_segment_mode {
+                egui::Button::new(RichText::new("Stop AI Select").color(Color32::WHITE))
+                    .fill(Color32::from_rgb(37, 99, 235))
+            } else {
+                egui::Button::new("AI Select")
+            };
             if ui
-                .add_enabled(
-                    can_detect,
-                    egui::Button::new(if self.mask_segment_mode {
-                        "Stop AI Select"
-                    } else {
-                        "AI Select"
-                    }),
-                )
+                .add_enabled(can_detect, ai_select_btn)
+                .on_hover_text("Click an object or region in the image to generate a mask")
                 .clicked()
             {
                 self.mask_segment_mode = !self.mask_segment_mode;
@@ -798,33 +861,106 @@ impl RawSuiteDevelopApp {
                 self.mask_stroke_active = false;
                 self.mask_detection_error = None;
             }
-            if ui
-                .add_enabled(can_detect, egui::Button::new("Detect Sky"))
-                .clicked()
-            {
-                self.mask_segment_mode = false;
-                self.start_semantic_mask_detection(rawsuite_develop_ai::SemanticMaskTarget::Sky);
-            }
-            if ui
-                .add_enabled(can_detect, egui::Button::new("Detect Subject"))
-                .clicked()
-            {
-                self.mask_segment_mode = false;
-                self.start_semantic_mask_detection(
-                    rawsuite_develop_ai::SemanticMaskTarget::Subject,
+        });
+
+        // Row 3: Shared Brush Mask Sliders & buttons in a collapsible section
+        ui.collapsing("Brush Mask Controls", |ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.mask_brush_radius, 0.002..=0.15)
+                        .text("Brush size")
+                        .logarithmic(true),
                 );
-            }
-            if ui
-                .add_enabled(can_detect, egui::Button::new("Detect Background"))
-                .clicked()
-            {
-                self.mask_segment_mode = false;
-                self.start_semantic_mask_detection(
-                    rawsuite_develop_ai::SemanticMaskTarget::Background,
+                if ui
+                    .add_enabled(
+                        (self.mask_brush_radius - 0.03).abs() > 1e-4,
+                        egui::Button::new("↺").small(),
+                    )
+                    .on_hover_text("Reset Brush size")
+                    .clicked()
+                {
+                    self.mask_brush_radius = 0.03;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.mask_brush_feather, 0.0..=3.0)
+                        .text("Brush feather")
+                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                );
+                if ui
+                    .add_enabled(
+                        (self.mask_brush_feather - 0.5).abs() > 1e-4,
+                        egui::Button::new("↺").small(),
+                    )
+                    .on_hover_text("Reset Brush feather")
+                    .clicked()
+                {
+                    self.mask_brush_feather = 0.5;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.mask_brush_subtract, false, "Brush");
+                ui.selectable_value(&mut self.mask_brush_subtract, true, "Eraser");
+                let can_paint = has_image
+                    && self.mask_editor_selected.is_some_and(|sel| {
+                        self.doc.masks.iter().any(|m| {
+                            m.id == sel && matches!(&m.kind, MaskKind::Brush | MaskKind::AiSelection)
+                        })
+                    });
+                let paint_label = if self.mask_paint_mode {
+                    "Stop painting"
+                } else {
+                    "Paint mask"
+                };
+                if ui
+                    .add_enabled(can_paint, egui::Button::new(paint_label))
+                    .clicked()
+                {
+                    self.mask_paint_mode = !self.mask_paint_mode;
+                    self.mask_segment_mode = false;
+                    self.mask_stroke_active = false;
+                }
+            });
+            if self.mask_paint_mode {
+                ui.label(
+                    RichText::new("Drag on the image to paint; hold Alt to erase temporarily.")
+                        .weak()
+                        .size(10.5),
                 );
             }
         });
-        ui.checkbox(&mut self.mask_overlay_visible, "Show overlay");
+
+        // Row 4: Show Overlays Checkbox, Outline only, & Unselect All Masks button
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.mask_overlay_visible, "Show Overlays");
+            ui.add_enabled(
+                self.mask_overlay_visible,
+                egui::Checkbox::new(&mut self.mask_overlay_outline_only, "Outline only"),
+            )
+            .on_hover_text("Show only the boundary outline of mask overlays");
+            let can_unselect =
+                !self.doc.masks.is_empty() && (self.has_checked_masks() || self.mask_editor_selected.is_some());
+            if ui
+                .add_enabled(can_unselect, egui::Button::new("Unselect All Masks"))
+                .on_hover_text("Uncheck all masks to apply edits to the whole image")
+                .clicked()
+            {
+                let mut changed = false;
+                for mask in &mut self.doc.masks {
+                    if mask.enabled {
+                        mask.enabled = false;
+                        changed = true;
+                    }
+                }
+                self.mask_editor_selected = None;
+                self.mask_paint_mode = false;
+                self.mask_stroke_active = false;
+                if changed {
+                    self.mark_dirty_and_push_history_labeled(None, Some("Unselect All Masks"));
+                }
+            }
+        });
 
         if self.mask_segment_mode {
             ui.label(
@@ -856,12 +992,6 @@ impl RawSuiteDevelopApp {
             return;
         }
 
-        if self
-            .mask_editor_selected
-            .is_none_or(|selected| !self.doc.masks.iter().any(|mask| mask.id == selected))
-        {
-            self.mask_editor_selected = self.doc.masks.first().map(|mask| mask.id);
-        }
         let mask_ids = self
             .doc
             .masks
@@ -875,8 +1005,10 @@ impl RawSuiteDevelopApp {
             let selected = self.mask_editor_selected == Some(id);
             let label = self.doc.masks[mask_index].label.clone();
             let mut enabled = self.doc.masks[mask_index].enabled;
-            let local_enabled = self.doc.masks[mask_index].local_adjustments_enabled;
+            let local_enabled = self.doc.masks[mask_index].local_adjustments_enabled
+                && self.doc.masks[mask_index].develop_override != DevelopParams::default();
             let mut select_mask = false;
+            let mut delete_mask = false;
             let response = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id(("mask_layer", id)),
@@ -888,16 +1020,42 @@ impl RawSuiteDevelopApp {
                         self.doc.masks[mask_index].enabled = enabled;
                         self.mark_dirty_and_push_history(None);
                     }
-                    if ui.selectable_label(selected, &label).clicked() {
+                    let name_btn = if selected {
+                        egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
+                            .fill(Color32::from_rgb(185, 48, 48))
+                    } else {
+                        egui::Button::new(&label).selected(false)
+                    };
+                    if ui.add(name_btn).clicked() {
                         select_mask = true;
+                    }
+                    if ui
+                        .small_button("🗑")
+                        .on_hover_text("Delete mask")
+                        .clicked()
+                    {
+                        delete_mask = true;
                     }
                     if local_enabled {
                         ui.label(RichText::new("Local").weak().size(10.0));
                     }
                 });
             });
+            if delete_mask {
+                self.doc.masks.remove(mask_index);
+                if self.doc.develop.ai_denoise.mask_id == Some(id) {
+                    self.doc.develop.ai_denoise.mask_id = None;
+                }
+                if self.mask_editor_selected == Some(id) {
+                    self.mask_editor_selected = None;
+                    self.mask_paint_mode = false;
+                    self.mask_stroke_active = false;
+                }
+                self.mark_dirty_and_push_history_labeled(None, Some("Delete Mask"));
+                continue;
+            }
             if select_mask {
-                self.mask_editor_selected = Some(id);
+                self.mask_editor_selected = if selected { None } else { Some(id) };
                 self.mask_stroke_active = false;
             }
             response.body(|ui| self.render_mask_layer_controls(ui, id));
@@ -923,133 +1081,58 @@ impl RawSuiteDevelopApp {
             self.end_drag_if_any();
         }
 
-        let mut local_adjustments = self.doc.masks[mask_index].local_adjustments_enabled;
-        if ui
-            .checkbox(&mut local_adjustments, "Edit Develop controls on this mask")
-            .changed()
-        {
-            let global_develop = self.doc.develop.clone();
-            let mask = &mut self.doc.masks[mask_index];
-            if local_adjustments {
-                mask.develop_override = global_develop;
-            }
-            mask.local_adjustments_enabled = local_adjustments;
-            self.mark_dirty_and_push_history_labeled(
-                None,
-                Some(if local_adjustments {
-                    "Enable Mask Adjustments"
-                } else {
-                    "Disable Mask Adjustments"
-                }),
-            );
-        }
-        if local_adjustments {
-            ui.label(
-                RichText::new(
-                    "Develop sliders now edit only this mask; initial values copy the global edit.",
-                )
-                .weak()
-                .size(10.5),
-            );
-        }
-
         let mut inverted = self.doc.masks[mask_index].invert;
         if ui.checkbox(&mut inverted, "Invert mask").changed() {
             self.doc.masks[mask_index].invert = inverted;
             self.mark_dirty_and_push_history(None);
         }
 
-        let is_brush = matches!(
-            &self.doc.masks[mask_index].kind,
-            MaskKind::Brush | MaskKind::AiSelection
-        );
         let has_mask_data = self.doc.masks[mask_index].segmentation.is_some()
             || !self.doc.masks[mask_index].brush_strokes.is_empty();
-        let mut deleted = false;
-        ui.horizontal(|ui| {
-            let paint_label = if self.mask_paint_mode {
-                "Stop painting"
-            } else {
-                "Paint mask"
-            };
-            if ui
-                .add_enabled(
-                    self.loaded.is_some() && is_brush,
-                    egui::Button::new(paint_label),
-                )
-                .clicked()
-            {
-                self.mask_paint_mode = !self.mask_paint_mode;
-                self.mask_stroke_active = false;
-            }
-            if ui
-                .add_enabled(has_mask_data, egui::Button::new("Clear"))
-                .clicked()
-            {
-                let mask = &mut self.doc.masks[mask_index];
-                mask.brush_strokes.clear();
-                mask.segmentation = None;
-                mask.segmentation_model_id = None;
-                self.mask_stroke_active = false;
-                self.mark_dirty_and_push_history_labeled(None, Some("Clear Mask"));
-            }
-            if ui.button("Delete").clicked() {
-                self.doc.masks.remove(mask_index);
-                if self.doc.develop.ai_denoise.mask_id == Some(id) {
-                    self.doc.develop.ai_denoise.mask_id = None;
-                }
-                self.mask_editor_selected = None;
-                self.mask_paint_mode = false;
-                self.mask_stroke_active = false;
-                self.mark_dirty_and_push_history_labeled(None, Some("Delete Mask"));
-                deleted = true;
-            }
-        });
-
-        if deleted {
-            return;
+        if ui
+            .add_enabled(has_mask_data, egui::Button::new("Clear mask strokes/AI"))
+            .clicked()
+        {
+            let mask = &mut self.doc.masks[mask_index];
+            mask.brush_strokes.clear();
+            mask.segmentation = None;
+            mask.segmentation_model_id = None;
+            self.mask_stroke_active = false;
+            self.mark_dirty_and_push_history_labeled(None, Some("Clear Mask"));
         }
-        let Some(mask_index) = self.doc.masks.iter().position(|mask| mask.id == id) else {
-            return;
-        };
+
         if let Some(raster) = &self.doc.masks[mask_index].segmentation {
             let long_edge = raster.width.max(raster.height).max(1) as f32;
+            let default_feather = 4.0 / 1024.0;
             let mut feather_px = self.doc.masks[mask_index].segmentation_feather * long_edge;
-            let response = ui.add(
-                egui::Slider::new(&mut feather_px, 0.0..=128.0)
-                    .text("AI edge feather (px at mask size)"),
-            );
-            if response.changed() {
-                self.doc.masks[mask_index].segmentation_feather = feather_px / long_edge;
-                self.mark_dirty_and_push_history(Some("mask_segmentation_feather"));
-            }
-            if response.drag_stopped() {
-                self.end_drag_if_any();
-            }
-        }
-
-        if is_brush {
-            ui.add(
-                egui::Slider::new(&mut self.mask_brush_radius, 0.002..=0.15)
-                    .text("Brush size")
-                    .logarithmic(true),
-            );
-            ui.add(
-                egui::Slider::new(&mut self.mask_brush_feather, 0.0..=3.0)
-                    .text("Brush feather")
-                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-            );
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.mask_brush_subtract, false, "Brush");
-                ui.selectable_value(&mut self.mask_brush_subtract, true, "Eraser");
-            });
-            if self.mask_paint_mode {
-                ui.label(
-                    RichText::new("Drag on the image to paint; hold Alt to erase temporarily.")
-                        .weak()
-                        .size(10.5),
+                let response = ui.add(
+                    egui::Slider::new(&mut feather_px, 0.0..=128.0)
+                        .text("AI edge feather (px at mask size)"),
                 );
-            }
+                if response.changed() {
+                    self.doc.masks[mask_index].segmentation_feather = feather_px / long_edge;
+                    self.mark_dirty_and_push_history(Some("mask_segmentation_feather"));
+                }
+                if response.drag_stopped() {
+                    self.end_drag_if_any();
+                }
+                if ui
+                    .add_enabled(
+                        (self.doc.masks[mask_index].segmentation_feather - default_feather).abs()
+                            > 1e-5,
+                        egui::Button::new("↺").small(),
+                    )
+                    .on_hover_text("Reset AI edge feather")
+                    .clicked()
+                {
+                    self.doc.masks[mask_index].segmentation_feather = default_feather;
+                    self.mark_dirty_and_push_history_labeled(
+                        None,
+                        Some("Reset AI Edge Feather"),
+                    );
+                }
+            });
         }
     }
 
@@ -1161,12 +1244,25 @@ impl RawSuiteDevelopApp {
             }
         }
 
-        {
-            let curve = &mut self.active_develop_params_mut().tone_curve;
+        let tone_curve_conflict = self.shared_tone_curve().is_none();
+        if tone_curve_conflict {
+            ui.label(
+                RichText::new("Tone curve differs across checked masks (disabled until resolved).")
+                    .weak()
+                    .size(10.5),
+            );
+        } else {
+            let mut curve = self.active_develop_params().tone_curve.clone();
             if curve.len() < 2 {
-                *curve = default_tone_curve();
+                curve = default_tone_curve();
+                self.apply_develop_edit(|d| d.tone_curve = curve.clone());
+            } else {
+                let mut sorted = curve.clone();
+                sorted.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
+                if sorted != curve {
+                    self.apply_develop_edit(|d| d.tone_curve = sorted.clone());
+                }
             }
-            curve.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
         }
 
         let to_screen = |pt: [f32; 2]| -> Pos2 {
@@ -1183,10 +1279,13 @@ impl RawSuiteDevelopApp {
         };
 
         // Curve polyline
+        let display_curve = self
+            .shared_tone_curve()
+            .unwrap_or_else(default_tone_curve);
         let mut line_pts = Vec::with_capacity(65);
         for i in 0..=64 {
             let x = i as f32 / 64.0;
-            let y = eval_tone_curve(&self.active_develop_params().tone_curve, x);
+            let y = eval_tone_curve(&display_curve, x);
             line_pts.push(to_screen([x, y]));
         }
         painter.add(egui::Shape::line(
@@ -1195,11 +1294,9 @@ impl RawSuiteDevelopApp {
         ));
 
         // Handle pointer interaction
-        if resp.drag_started_by(egui::PointerButton::Primary) {
+        if !tone_curve_conflict && resp.drag_started_by(egui::PointerButton::Primary) {
             if let Some(pos) = resp.interact_pointer_pos() {
-                let hit = self
-                    .active_develop_params()
-                    .tone_curve
+                let hit = display_curve
                     .iter()
                     .enumerate()
                     .min_by(|(_, a), (_, b)| {
@@ -1214,24 +1311,21 @@ impl RawSuiteDevelopApp {
                     self.active_curve_point = Some(idx);
                 } else {
                     let norm = to_norm(pos);
-                    let curve = &mut self.active_develop_params_mut().tone_curve;
-                    curve.push(norm);
-                    curve.sort_by(|a, b| {
+                    let mut next_curve = display_curve.clone();
+                    next_curve.push(norm);
+                    next_curve.sort_by(|a, b| {
                         a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal)
                     });
-                    self.active_curve_point = self
-                        .active_develop_params()
-                        .tone_curve
-                        .iter()
-                        .position(|p| {
-                            (p[0] - norm[0]).abs() < 1e-4 && (p[1] - norm[1]).abs() < 1e-4
-                        });
+                    self.active_curve_point = next_curve.iter().position(|p| {
+                        (p[0] - norm[0]).abs() < 1e-4 && (p[1] - norm[1]).abs() < 1e-4
+                    });
+                    self.apply_develop_edit(|d| d.tone_curve = next_curve.clone());
                     self.mark_dirty_and_push_history(Some("tone_curve"));
                 }
             }
-        } else if resp.dragged_by(egui::PointerButton::Primary) {
+        } else if !tone_curve_conflict && resp.dragged_by(egui::PointerButton::Primary) {
             if let (Some(idx), Some(pos)) = (self.active_curve_point, resp.interact_pointer_pos()) {
-                let len = self.active_develop_params().tone_curve.len();
+                let len = display_curve.len();
                 if idx < len {
                     let mut norm = to_norm(pos);
                     if idx == 0 {
@@ -1239,31 +1333,36 @@ impl RawSuiteDevelopApp {
                     } else if idx + 1 == len {
                         norm[0] = 1.0;
                     } else {
-                        let curve = &self.active_develop_params().tone_curve;
-                        let min_x = curve[idx - 1][0] + 0.02;
-                        let max_x = curve[idx + 1][0] - 0.02;
+                        let min_x = display_curve[idx - 1][0] + 0.02;
+                        let max_x = display_curve[idx + 1][0] - 0.02;
                         norm[0] = norm[0].clamp(min_x, max_x);
                     }
-                    self.active_develop_params_mut().tone_curve[idx] = norm;
+                    self.apply_develop_edit(|d| {
+                        if idx < d.tone_curve.len() {
+                            d.tone_curve[idx] = norm;
+                        }
+                    });
                     self.mark_dirty_and_push_history(Some("tone_curve"));
                 }
             }
         } else if resp.drag_stopped() {
             self.active_curve_point = None;
             self.end_drag_if_any();
-        } else if resp.secondary_clicked() || resp.double_clicked() {
+        } else if !tone_curve_conflict && (resp.secondary_clicked() || resp.double_clicked()) {
             if let Some(pos) = resp.interact_pointer_pos() {
-                let len = self.active_develop_params().tone_curve.len();
+                let len = display_curve.len();
                 if len > 2 {
-                    if let Some((idx, _)) = self
-                        .active_develop_params()
-                        .tone_curve
+                    if let Some((idx, _)) = display_curve
                         .iter()
                         .enumerate()
                         .filter(|(i, _)| *i > 0 && *i + 1 < len)
                         .find(|(_, pt)| to_screen(**pt).distance(pos) < 12.0)
                     {
-                        self.active_develop_params_mut().tone_curve.remove(idx);
+                        self.apply_develop_edit(|d| {
+                            if idx < d.tone_curve.len() {
+                                d.tone_curve.remove(idx);
+                            }
+                        });
                         self.mark_dirty_and_push_history(None);
                     }
                 }
@@ -1271,7 +1370,7 @@ impl RawSuiteDevelopApp {
         }
 
         // Draw control points
-        for (i, pt) in self.active_develop_params().tone_curve.iter().enumerate() {
+        for (i, pt) in display_curve.iter().enumerate() {
             let p = to_screen(*pt);
             let active = self.active_curve_point == Some(i);
             painter.circle(
@@ -1292,8 +1391,11 @@ impl RawSuiteDevelopApp {
                     .weak()
                     .size(10.5),
             );
-            if ui.small_button("Reset").clicked() {
-                self.active_develop_params_mut().tone_curve = default_tone_curve();
+            if ui
+                .add_enabled(!tone_curve_conflict, egui::Button::new("Reset").small())
+                .clicked()
+            {
+                self.apply_develop_edit(|d| d.tone_curve = default_tone_curve());
                 self.mark_dirty_and_push_history_labeled(None, Some("Reset Tone Curve"));
             }
         });
@@ -1308,44 +1410,103 @@ impl RawSuiteDevelopApp {
         default_val: f32,
         accessor: impl Fn(&mut DevelopParams) -> &mut f32,
     ) {
-        let mut val = *accessor(self.active_develop_params_mut());
-        let resp = ui.add(egui::Slider::new(&mut val, range).text(label));
-        if resp.double_clicked() {
-            val = default_val;
-            *accessor(self.active_develop_params_mut()) = val;
-            let label = format!("Reset {label}");
-            self.mark_dirty_and_push_history_labeled(None, Some(&label));
-        } else if resp.changed() {
-            *accessor(self.active_develop_params_mut()) = val;
-            self.mark_dirty_and_push_history(Some(group));
-        }
-        if resp.drag_stopped() {
-            self.end_drag_if_any();
+        let shared = self.shared_f32_value(|d| {
+            let mut copy = d.clone();
+            *accessor(&mut copy)
+        });
+        match shared {
+            Ok(mut val) => {
+                ui.horizontal(|ui| {
+                    let resp = ui.add(egui::Slider::new(&mut val, range).text(label));
+                    if resp.double_clicked() {
+                        val = default_val;
+                        self.apply_develop_edit(|d| *accessor(d) = val);
+                        let label = format!("Reset {label}");
+                        self.mark_dirty_and_push_history_labeled(None, Some(&label));
+                    } else if resp.changed() {
+                        self.apply_develop_edit(|d| *accessor(d) = val);
+                        self.mark_dirty_and_push_history(Some(group));
+                    }
+                    if resp.drag_stopped() {
+                        self.end_drag_if_any();
+                    }
+                    if ui
+                        .add_enabled(
+                            (val - default_val).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text(format!("Reset {label}"))
+                        .clicked()
+                    {
+                        self.apply_develop_edit(|d| *accessor(d) = default_val);
+                        let reset_label = format!("Reset {label}");
+                        self.mark_dirty_and_push_history_labeled(None, Some(&reset_label));
+                    }
+                });
+            }
+            Err(()) => {
+                let mut placeholder = default_val;
+                ui.horizontal(|ui| {
+                    ui.add_enabled(false, egui::Slider::new(&mut placeholder, range).text(label))
+                        .on_disabled_hover_text("Conflicting values across checked masks");
+                    ui.add_enabled(false, egui::Button::new("↺").small())
+                        .on_disabled_hover_text("Conflicting values across checked masks");
+                });
+            }
         }
     }
 
-    fn active_develop_params_mut(&mut self) -> &mut DevelopParams {
-        if let Some(selected) = self.mask_editor_selected
-            && let Some(index) = self
-                .doc
-                .masks
-                .iter()
-                .position(|mask| mask.id == selected && mask.local_adjustments_enabled)
-        {
-            return &mut self.doc.masks[index].develop_override;
+    fn has_checked_masks(&self) -> bool {
+        self.doc.masks.iter().any(|mask| mask.enabled)
+    }
+
+    fn checked_mask_count(&self) -> usize {
+        self.doc.masks.iter().filter(|mask| mask.enabled).count()
+    }
+
+    fn shared_f32_value(&self, reader: impl Fn(&DevelopParams) -> f32) -> Result<f32, ()> {
+        let mut checked = self.doc.masks.iter().filter(|mask| mask.enabled);
+        let Some(first) = checked.next() else {
+            return Ok(reader(&self.doc.develop));
+        };
+        let first_val = reader(&first.develop_override);
+        for mask in checked {
+            if (reader(&mask.develop_override) - first_val).abs() > 1e-4 {
+                return Err(());
+            }
         }
-        &mut self.doc.develop
+        Ok(first_val)
+    }
+
+    fn shared_tone_curve(&self) -> Option<Vec<[f32; 2]>> {
+        let mut checked = self.doc.masks.iter().filter(|mask| mask.enabled);
+        let Some(first) = checked.next() else {
+            return Some(self.doc.develop.tone_curve.clone());
+        };
+        for mask in checked {
+            if mask.develop_override.tone_curve != first.develop_override.tone_curve {
+                return None;
+            }
+        }
+        Some(first.develop_override.tone_curve.clone())
+    }
+
+    fn apply_develop_edit(&mut self, mut edit: impl FnMut(&mut DevelopParams)) {
+        if self.has_checked_masks() {
+            for mask in &mut self.doc.masks {
+                if mask.enabled {
+                    mask.local_adjustments_enabled = true;
+                    edit(&mut mask.develop_override);
+                }
+            }
+        } else {
+            edit(&mut self.doc.develop);
+        }
     }
 
     fn active_develop_params(&self) -> &DevelopParams {
-        if let Some(selected) = self.mask_editor_selected
-            && let Some(mask) = self
-                .doc
-                .masks
-                .iter()
-                .find(|mask| mask.id == selected && mask.local_adjustments_enabled)
-        {
-            return &mask.develop_override;
+        if let Some(first) = self.doc.masks.iter().find(|mask| mask.enabled) {
+            return &first.develop_override;
         }
         &self.doc.develop
     }
@@ -1360,28 +1521,44 @@ impl RawSuiteDevelopApp {
         accessor: impl Fn(&mut CropParams) -> &mut f32,
     ) {
         let mut val = *accessor(&mut self.doc.crop);
-        let response = ui.add(egui::Slider::new(&mut val, range).text(label));
-        if response.double_clicked() {
-            *accessor(&mut self.doc.crop) = default_val;
-            self.constrain_crop_to_image();
-            self.crop_fit_pending = true;
-            let label = format!("Reset {label}");
-            self.mark_dirty_and_push_history_labeled(None, Some(&label));
-        } else if response.changed() {
-            *accessor(&mut self.doc.crop) = val;
-            self.mark_dirty_and_push_history(Some(group));
-        }
-        if response.drag_stopped() {
-            let crop_before_clamp = self.doc.crop.clone();
-            self.constrain_crop_to_image();
-            if self.doc.crop != crop_before_clamp {
+        ui.horizontal(|ui| {
+            let response = ui.add(egui::Slider::new(&mut val, range).text(label));
+            if response.double_clicked() {
+                *accessor(&mut self.doc.crop) = default_val;
+                self.constrain_crop_to_image();
+                self.crop_fit_pending = true;
+                let label = format!("Reset {label}");
+                self.mark_dirty_and_push_history_labeled(None, Some(&label));
+            } else if response.changed() {
+                *accessor(&mut self.doc.crop) = val;
                 self.mark_dirty_and_push_history(Some(group));
             }
-            if self.active_drag_group.as_deref() == Some(group) {
-                self.crop_fit_pending = true;
+            if response.drag_stopped() {
+                let crop_before_clamp = self.doc.crop.clone();
+                self.constrain_crop_to_image();
+                if self.doc.crop != crop_before_clamp {
+                    self.mark_dirty_and_push_history(Some(group));
+                }
+                if self.active_drag_group.as_deref() == Some(group) {
+                    self.crop_fit_pending = true;
+                }
+                self.end_drag_if_any();
             }
-            self.end_drag_if_any();
-        }
+            if ui
+                .add_enabled(
+                    (val - default_val).abs() > 1e-4,
+                    egui::Button::new("↺").small(),
+                )
+                .on_hover_text(format!("Reset {label}"))
+                .clicked()
+            {
+                *accessor(&mut self.doc.crop) = default_val;
+                self.constrain_crop_to_image();
+                self.crop_fit_pending = true;
+                let reset_label = format!("Reset {label}");
+                self.mark_dirty_and_push_history_labeled(None, Some(&reset_label));
+            }
+        });
     }
 
     fn constrain_crop_to_image(&mut self) {

@@ -179,6 +179,11 @@ impl RawSuiteDevelopApp {
                     *open_in_new_tab = Some(dir.to_path_buf());
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("📂 Open Folder in Explorer").clicked() {
+                    open_folder_in_explorer(dir);
+                    ui.close();
+                }
             });
         });
 
@@ -294,6 +299,7 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             hdr_hist.body(|ui| {
+                let mut jump_idx: Option<usize> = None;
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
@@ -306,6 +312,16 @@ impl RawSuiteDevelopApp {
                         .clicked()
                     {
                         self.redo();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.history.current_index() > 0,
+                            egui::Button::new("⏮ Initial"),
+                        )
+                        .on_hover_text("Jump back to the initial state")
+                        .clicked()
+                    {
+                        jump_idx = Some(0);
                     }
                 });
                 ui.label(
@@ -320,7 +336,6 @@ impl RawSuiteDevelopApp {
                 ui.add_space(4.0);
                 let cur_idx = self.history.current_index();
                 let labels = self.history.labels().to_vec();
-                let mut jump_idx: Option<usize> = None;
                 egui::ScrollArea::vertical()
                     .id_salt("br_history_list")
                     .wheel_scroll_multiplier(Vec2::new(1.0, 10.0))

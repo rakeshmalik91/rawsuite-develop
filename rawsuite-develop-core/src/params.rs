@@ -189,6 +189,48 @@ impl Default for DevelopParams {
     }
 }
 
+/// Combines whole-image `global` develop parameters with additive `delta` mask adjustments.
+pub fn combine_develop_params(global: &DevelopParams, delta: &DevelopParams) -> DevelopParams {
+    let mut out = global.clone();
+    out.white_balance.temperature =
+        (global.white_balance.temperature + (delta.white_balance.temperature - 5500.0))
+            .clamp(2000.0, 12000.0);
+    out.white_balance.tint =
+        (global.white_balance.tint + delta.white_balance.tint).clamp(-150.0, 150.0);
+    out.exposure = (global.exposure + delta.exposure).clamp(-5.0, 5.0);
+    out.contrast = (global.contrast + delta.contrast).clamp(-100.0, 100.0);
+    out.highlights = (global.highlights + delta.highlights).clamp(-100.0, 100.0);
+    out.shadows = (global.shadows + delta.shadows).clamp(-100.0, 100.0);
+    out.whites = (global.whites + delta.whites).clamp(-100.0, 100.0);
+    out.blacks = (global.blacks + delta.blacks).clamp(-100.0, 100.0);
+    out.saturation = (global.saturation + delta.saturation).clamp(-100.0, 100.0);
+    out.vibrance = (global.vibrance + delta.vibrance).clamp(-100.0, 100.0);
+    out.clarity = (global.clarity + delta.clarity).clamp(-100.0, 100.0);
+    out.dehaze = (global.dehaze + delta.dehaze).clamp(-100.0, 100.0);
+    out.sharpen = (global.sharpen + delta.sharpen).clamp(0.0, 100.0);
+    out.denoise = (global.denoise + delta.denoise).clamp(0.0, 100.0);
+    out.texture = (global.texture + delta.texture).clamp(-100.0, 100.0);
+    out.structure = (global.structure + delta.structure).clamp(-100.0, 100.0);
+    out.grain = (global.grain + delta.grain).clamp(0.0, 100.0);
+    out.vignette = (global.vignette + delta.vignette).clamp(-100.0, 100.0);
+    let identity = default_tone_curve();
+    if delta.tone_curve != identity {
+        if global.tone_curve == identity {
+            out.tone_curve = delta.tone_curve.clone();
+        } else {
+            out.tone_curve = (0..=16)
+                .map(|i| {
+                    let x = i as f32 / 16.0;
+                    let g = eval_tone_curve(&global.tone_curve, x);
+                    let y = eval_tone_curve(&delta.tone_curve, g);
+                    [x, y]
+                })
+                .collect();
+        }
+    }
+    out
+}
+
 /// A normalized crop region where all coordinates are 0.0..=1.0 relative to the source image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CropRegion {
@@ -866,5 +908,28 @@ mod tests {
             assert!((0.0..=1.0).contains(&x), "x={x}");
             assert!((0.0..=1.0).contains(&y), "y={y}");
         }
+    }
+
+    #[test]
+    fn combine_develop_params_is_additive_and_clamped() {
+        let mut global = DevelopParams::default();
+        global.exposure = 1.5;
+        global.contrast = 20.0;
+        global.white_balance.temperature = 6500.0;
+
+        let mut delta = DevelopParams::default();
+        delta.exposure = 1.0;
+        delta.contrast = 90.0;
+        delta.white_balance.temperature = 6000.0; // +500K delta
+
+        let combined = combine_develop_params(&global, &delta);
+        assert!((combined.exposure - 2.5).abs() < 1e-6);
+        assert_eq!(combined.contrast, 100.0); // clamped to 100
+        assert!((combined.white_balance.temperature - 7000.0).abs() < 1e-4);
+
+        assert_eq!(
+            combine_develop_params(&global, &DevelopParams::default()),
+            global
+        );
     }
 }
