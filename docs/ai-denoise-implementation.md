@@ -13,8 +13,12 @@ see the [subject detection and masking plan](plans/2026-12-01-subject-detection-
 - Enable **AI Denoise** separately from the existing GPU `Denoise` control in the right Inspector.
 - Adjust strength from 0% to 200%; double-click the slider to reset it to 100%.
 - Generate a background preview for the visible viewport region and cancel an active preview.
+- Create source-aligned brush masks in the Masks Inspector section; paint/add or subtract strokes,
+  configure feathering for new strokes, show the selected mask overlay, and select an enabled
+  nonempty brush mask for AI Denoise.
 - Export the edited image with AI Denoise run at source resolution before the existing GPU
-  develop/export pipeline.
+  develop/export pipeline. A selected brush mask is applied identically at proxy preview and full
+  source resolution.
 
 AI Denoise is disabled by default and supports RAW files only. Raster inputs show an explicit
 unsupported message. The feature is experimental: current implementation and runtime support do
@@ -68,6 +72,12 @@ model's multiple-of-eight input requirement; overlapping outputs are combined wi
 weighting window. This reduces tile-edge discontinuities, but does not by itself establish
 seam-free output for every image or model revision.
 
+When a brush mask is selected, its normalized source-image strokes are rasterized at the current
+processing resolution and blend the model output with the original only where mask coverage is
+nonzero. Feather is configurable for each new stroke and is persisted with the stroke. Crop,
+rotation, scale, and shear affect viewport painting coordinates; the persisted stroke geometry
+remains source-aligned, so preview and export use the same mask.
+
 Strength is a blend against the original:
 
 - 0% returns the input unchanged.
@@ -105,10 +115,16 @@ AI Denoise path.
 
 ## Persisted Parameters and Existing Denoise
 
-`DevelopParams.ai_denoise` stores enablement, strength, and pinned model ID independently from
-`DevelopParams.denoise`. The existing shader denoiser remains available and retains its behavior.
-AI enablement and strength participate in edit history. Inspector collapse state is stored in
-`UiState`; it is UI state rather than an image-processing parameter.
+`DevelopParams.ai_denoise` stores enablement, strength, pinned model ID, and an optional brush-mask
+ID independently from `DevelopParams.denoise`. Brush strokes live in persisted `MaskLayer` data;
+the existing shader denoiser remains available and retains its behavior. AI settings and mask
+edits participate in edit history. Inspector collapse state is stored in `UiState`; it is UI state
+rather than an image-processing parameter.
+
+The mask foundation currently supports manual brush masks for AI Denoise only. Other mask types
+and brush masks with local Develop overrides are not rendered as local adjustments; export fails
+visibly for enabled unsupported local-adjustment masks. Automatic segmentation, feathering,
+inversion, mask combination, and AI Sharpen integration are not implemented.
 
 ## Validation and Known Gaps
 

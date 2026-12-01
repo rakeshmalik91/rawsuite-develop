@@ -36,6 +36,9 @@ pub struct AiDenoiseParams {
     pub strength: f32,
     /// Pinned model revision used to produce this edit.
     pub model_id: String,
+    /// Optional source-aligned brush mask restricting where AI Denoise is applied.
+    #[serde(default)]
+    pub mask_id: Option<u64>,
 }
 
 impl Default for AiDenoiseParams {
@@ -44,6 +47,7 @@ impl Default for AiDenoiseParams {
             enabled: false,
             strength: 1.0,
             model_id: AI_DENOISE_MODEL_ID.to_string(),
+            mask_id: None,
         }
     }
 }
@@ -393,6 +397,22 @@ pub struct MaskLayer {
     /// Local adjustments applied only within this mask.
     pub develop_override: DevelopParams,
     pub enabled: bool,
+    /// Manual strokes in normalized source-image coordinates.
+    #[serde(default)]
+    pub brush_strokes: Vec<BrushStroke>,
+}
+
+/// One soft-edged manual brush stroke in a source-aligned mask.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrushStroke {
+    /// `true` removes coverage; `false` adds coverage.
+    pub subtract: bool,
+    /// Normalized source coordinates in 0.0..=1.0.
+    pub points: Vec<[f32; 2]>,
+    /// Brush radius as a fraction of the source image's shorter edge.
+    pub radius: f32,
+    /// Hardness from 0.0 (soft falloff) to 1.0 (hard edge).
+    pub hardness: f32,
 }
 
 /// Backdrop luminance mode for the darkroom canvas surround (§7.1).
@@ -597,6 +617,8 @@ pub struct UiState {
     #[serde(default)]
     pub ai_denoise_open: bool,
     #[serde(default = "default_true")]
+    pub masks_open: bool,
+    #[serde(default = "default_true")]
     pub curve_open: bool,
     pub crop_open: bool,
     #[serde(default)]
@@ -662,6 +684,7 @@ impl Default for UiState {
             color_open: true,
             detail_open: true,
             ai_denoise_open: false,
+            masks_open: true,
             curve_open: true,
             crop_open: false,
             export_open: false,

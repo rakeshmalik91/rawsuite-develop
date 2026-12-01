@@ -279,6 +279,34 @@ impl RawSuiteDevelopApp {
                     self.end_drag_if_any();
                 }
 
+                let selected_mask_label = self
+                    .doc
+                    .develop
+                    .ai_denoise
+                    .mask_id
+                    .and_then(|mask_id| self.doc.masks.iter().find(|mask| mask.id == mask_id))
+                    .map(|mask| mask.label.as_str())
+                    .unwrap_or("Whole image");
+                let mut selected_mask = self.doc.develop.ai_denoise.mask_id;
+                egui::ComboBox::from_id_salt("ai_denoise_mask_selection")
+                    .selected_text(selected_mask_label)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut selected_mask, None, "Whole image");
+                        for mask in self.doc.masks.iter().filter(|mask| {
+                            matches!(&mask.kind, MaskKind::Brush)
+                        }) {
+                            ui.selectable_value(
+                                &mut selected_mask,
+                                Some(mask.id),
+                                &mask.label,
+                            );
+                        }
+                    });
+                if selected_mask != self.doc.develop.ai_denoise.mask_id {
+                    self.doc.develop.ai_denoise.mask_id = selected_mask;
+                    self.mark_dirty_and_push_history(None);
+                }
+
                 if self.ai_preview_processing && ui.button("Cancel preview").clicked() {
                     self.cancel_ai_preview();
                 }
@@ -309,6 +337,18 @@ impl RawSuiteDevelopApp {
                     }
                 }
             });
+
+            let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_masks"),
+                self.ui_state.masks_open,
+            )
+            .show_header(ui, |ui| ui.strong("Masks"));
+            if hdr_masks.is_open() != self.ui_state.masks_open {
+                self.ui_state.masks_open = hdr_masks.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_masks.body(|ui| self.render_masks_editor(ui));
 
             let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -700,6 +740,158 @@ impl RawSuiteDevelopApp {
                     .color(Color32::from_rgb(120, 130, 145)),
             );
         });
+    }
+
+    fn render_masks_editor(&mut self, ui: &mut egui::Ui) {
+        let has_image = self.loaded.is_some();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(has_image, egui::Button::new("New Brush Mask"))
+                .clicked()
+            {
+                if let Some(id) = self
+                    .doc
+                    .masks
+                    .iter()
+                    .map(|mask| mask.id)
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                {
+                    let label = format!("Brush Mask {}", self.doc.masks.len() + 1);
+                    self.doc.masks.push(MaskLayer {
+                        id,
+                        label,
+                        kind: MaskKind::Brush,
+                        develop_override: DevelopParams::default(),
+                        enabled: true,
+                        brush_strokes: Vec::new(),
+                    });
+                    self.mask_editor_selected = Some(id);
+                    self.mask_paint_mode = true;
+                    self.mark_dirty_and_push_history_labeled(None, Some("Create Brush Mask"));
+                } else {
+                    self.show_toast("No available mask IDs.", true);
+                }
+            }
+            ui.checkbox(&mut self.mask_overlay_visible, "Show overlay");
+        });
+
+        if self.doc.masks.is_empty() {
+            ui.label(RichText::new("Create a brush mask, then paint on the image.").weak());
+            return;
+        }
+
+        if self
+            .mask_editor_selected
+            .is_none_or(|selected| !self.doc.masks.iter().any(|mask| mask.id == selected))
+        {
+            self.mask_editor_selected = self.doc.masks.first().map(|mask| mask.id);
+        }
+        let mut selected_id = self.mask_editor_selected;
+        egui::ComboBox::from_id_salt("mask_editor_selection")
+            .selected_text(
+                self.doc
+                    .masks
+                    .iter()
+                    .find(|mask| Some(mask.id) == selected_id)
+                    .map(|mask| mask.label.as_str())
+                    .unwrap_or("Select mask"),
+            )
+            .show_ui(ui, |ui| {
+                for mask in &self.doc.masks {
+                    ui.selectable_value(&mut selected_id, Some(mask.id), &mask.label);
+                }
+            });
+        if selected_id != self.mask_editor_selected {
+            self.mask_editor_selected = selected_id;
+            self.mask_stroke_active = false;
+            if self
+                .doc
+                .masks
+                .iter()
+                .find(|mask| Some(mask.id) == selected_id)
+                .is_some_and(|mask| !matches!(&mask.kind, MaskKind::Brush))
+            {
+                self.mask_paint_mode = false;
+            }
+        }
+
+        let Some(mask_index) = self
+            .doc
+            .masks
+            .iter()
+            .position(|mask| Some(mask.id) == self.mask_editor_selected)
+        else {
+            return;
+        };
+        let is_brush = matches!(&self.doc.masks[mask_index].kind, MaskKind::Brush);
+        let mut enabled = self.doc.masks[mask_index].enabled;
+        if ui.checkbox(&mut enabled, "Mask enabled").changed() {
+            self.doc.masks[mask_index].enabled = enabled;
+            self.mark_dirty_and_push_history(None);
+        }
+
+        ui.horizontal(|ui| {
+            let paint_label = if self.mask_paint_mode {
+                "Stop painting"
+            } else {
+                "Paint mask"
+            };
+            if ui
+                .add_enabled(has_image && is_brush, egui::Button::new(paint_label))
+                .clicked()
+            {
+                self.mask_paint_mode = !self.mask_paint_mode;
+                self.mask_stroke_active = false;
+                self.mask_editor_selected = Some(self.doc.masks[mask_index].id);
+            }
+            if ui
+                .add_enabled(
+                    !self.doc.masks[mask_index].brush_strokes.is_empty(),
+                    egui::Button::new("Clear"),
+                )
+                .clicked()
+            {
+                self.doc.masks[mask_index].brush_strokes.clear();
+                self.mask_stroke_active = false;
+                self.mark_dirty_and_push_history_labeled(None, Some("Clear Mask"));
+            }
+            if ui.button("Delete").clicked() {
+                let id = self.doc.masks[mask_index].id;
+                self.doc.masks.remove(mask_index);
+                if self.doc.develop.ai_denoise.mask_id == Some(id) {
+                    self.doc.develop.ai_denoise.mask_id = None;
+                }
+                self.mask_editor_selected = None;
+                self.mask_paint_mode = false;
+                self.mask_stroke_active = false;
+                self.mark_dirty_and_push_history_labeled(None, Some("Delete Mask"));
+            }
+        });
+
+        if is_brush {
+            ui.add(
+                egui::Slider::new(&mut self.mask_brush_radius, 0.002..=0.15)
+                    .text("Brush size")
+                    .logarithmic(true),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.mask_brush_feather, 0.0..=1.0)
+                    .text("Feather edge")
+                    .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+            );
+            ui.checkbox(&mut self.mask_brush_subtract, "Subtract (Alt)");
+            if self.mask_paint_mode {
+                ui.label(
+                    RichText::new("Drag on the image to paint. Feather applies to new strokes; hold Alt to subtract.")
+                        .weak()
+                        .size(10.5),
+                );
+            }
+        } else {
+            ui.label(RichText::new("This mask type is not editable yet.").weak());
+        }
     }
 
     pub(super) fn render_tone_curve_editor(&mut self, ui: &mut egui::Ui) {

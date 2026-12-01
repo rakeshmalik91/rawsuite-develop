@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use rawsuite_develop_core::{BrushStroke, apply_masked_rgb, rasterize_brush_strokes};
 use rawsuite_develop_io::RawImage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub(super) enum Request {
         proxy_max_edge: u32,
         region: PreviewRegion,
         strength: f32,
+        mask_strokes: Option<Vec<BrushStroke>>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -59,6 +61,7 @@ pub(super) fn spawn_worker(
                     proxy_max_edge,
                     region,
                     strength,
+                    mask_strokes,
                     cancel,
                 } = request
                 else {
@@ -85,6 +88,15 @@ pub(super) fn spawn_worker(
                         strength,
                         &cancel,
                     )?;
+                    let denoised_crop = if let Some(strokes) = mask_strokes.as_deref() {
+                        let mask = rasterize_brush_strokes(strokes, width, height)
+                            .map_err(|error| error.to_string())?;
+                        let mask_crop = crop_mask(&mask, width, height, region)?;
+                        apply_masked_rgb(&input_crop, &denoised_crop, &mask_crop)
+                            .map_err(|error| error.to_string())?
+                    } else {
+                        denoised_crop
+                    };
                     paste_rgb(&mut linear_rgb, width, region, &denoised_crop);
                     Ok::<_, String>((width, height, linear_rgb))
                 })();
@@ -148,6 +160,29 @@ fn paste_rgb(rgb: &mut [f32], image_width: u32, region: PreviewRegion, crop: &[f
         rgb[image_start..image_start + row_len]
             .copy_from_slice(&crop[crop_start..crop_start + row_len]);
     }
+}
+
+fn crop_mask(
+    mask: &[u8],
+    image_width: u32,
+    image_height: u32,
+    region: PreviewRegion,
+) -> Result<Vec<u8>, String> {
+    let expected_len = image_width as usize * image_height as usize;
+    if image_width == 0 || image_height == 0 || expected_len != mask.len() {
+        return Err("AI Denoise mask dimensions do not match the preview".into());
+    }
+    if region.x.saturating_add(region.width) > image_width
+        || region.y.saturating_add(region.height) > image_height
+    {
+        return Err("AI Denoise mask region is outside the preview".into());
+    }
+    let mut crop = Vec::with_capacity(region.width as usize * region.height as usize);
+    for y in region.y..region.y + region.height {
+        let start = y as usize * image_width as usize + region.x as usize;
+        crop.extend_from_slice(&mask[start..start + region.width as usize]);
+    }
+    Ok(crop)
 }
 
 pub(super) fn model_path() -> Result<PathBuf, String> {

@@ -81,6 +81,9 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if d0.ai_denoise.model_id != d1.ai_denoise.model_id {
         changes.push("AI Denoise Model".to_string());
     }
+    if d0.ai_denoise.mask_id != d1.ai_denoise.mask_id {
+        changes.push("AI Denoise Mask".to_string());
+    }
     if (d0.texture - d1.texture).abs() > 1e-3 {
         changes.push(format!("Texture: {:+.0}", d1.texture));
     }
@@ -103,6 +106,9 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
         changes.push(format!("Rotate: {:.1}°", next.crop.rotation_degrees));
     } else if prev.crop != next.crop {
         changes.push("Crop".to_string());
+    }
+    if prev.masks != next.masks {
+        changes.push("Mask".to_string());
     }
 
     if changes.is_empty() {

@@ -124,6 +124,7 @@ impl RawSuiteDevelopApp {
             .filter(|touch| response.hovered() && avail.contains(touch.center_pos));
         let is_pinching = pinch.is_some();
         let is_middle_panning = response.dragged_by(egui::PointerButton::Middle);
+        let mask_painting = self.mask_paint_mode && !self.crop_mode;
         if is_middle_panning {
             self.pan += response.drag_delta();
         }
@@ -186,6 +187,8 @@ impl RawSuiteDevelopApp {
         if is_middle_panning {
             self.dragging_split = false;
         } else if is_pinching {
+            self.dragging_split = false;
+        } else if mask_painting {
             self.dragging_split = false;
         } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
@@ -252,6 +255,22 @@ impl RawSuiteDevelopApp {
             },
             &self.doc.crop,
         );
+        let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
+        let after_clip_rect = if self.ui_state.view_mode == ViewMode::SplitCompare {
+            Rect::from_min_max(Pos2::new(split_x, avail.top()), avail.max)
+        } else {
+            avail
+        };
+        if mask_painting && !is_middle_panning && !is_pinching {
+            self.handle_mask_paint_input(
+                ui,
+                &response,
+                img_rect,
+                after_clip_rect,
+                proxy_w,
+                proxy_h,
+            );
+        }
         let before_img_rect = if self.ui_state.view_mode == ViewMode::SplitCompare
             && !self.ui_state.compare_match_crop
         {
@@ -337,6 +356,10 @@ impl RawSuiteDevelopApp {
             }
         }
 
+        if self.mask_overlay_visible {
+            self.render_mask_overlay(&painter, img_rect, after_clip_rect, proxy_w, proxy_h);
+        }
+
         if self.ui_state.show_focus_point && !self.crop_mode {
             if let Some(fp) = focus_point {
                 let (u, v, bw, bh) = if let Some(cr) = &self.doc.crop.region {
@@ -378,6 +401,132 @@ impl RawSuiteDevelopApp {
                 &response,
                 !is_pinching && !is_middle_panning,
             );
+        }
+    }
+
+    fn handle_mask_paint_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        img_rect: Rect,
+        interaction_clip: Rect,
+        image_width: u32,
+        image_height: u32,
+    ) {
+        let Some(mask_index) = self
+            .doc
+            .masks
+            .iter()
+            .position(|mask| Some(mask.id) == self.mask_editor_selected)
+        else {
+            return;
+        };
+        if !matches!(&self.doc.masks[mask_index].kind, MaskKind::Brush) {
+            return;
+        }
+        let to_source_uv = |position: Pos2| {
+            let output_uv = [
+                (position.x - img_rect.left()) / img_rect.width().max(1.0),
+                (position.y - img_rect.top()) / img_rect.height().max(1.0),
+            ];
+            let source_uv =
+                output_uv_to_source_uv(output_uv, image_width, image_height, &self.doc.crop);
+            (source_uv[0].is_finite()
+                && source_uv[1].is_finite()
+                && (0.0..=1.0).contains(&source_uv[0])
+                && (0.0..=1.0).contains(&source_uv[1]))
+            .then_some(source_uv)
+        };
+
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(position) = response.interact_pointer_pos()
+                && interaction_clip.contains(position)
+                && img_rect.contains(position)
+                && let Some(point) = to_source_uv(position)
+            {
+                let subtract = self.mask_brush_subtract || ui.input(|input| input.modifiers.alt);
+                self.doc.masks[mask_index].brush_strokes.push(BrushStroke {
+                    subtract,
+                    points: vec![point],
+                    radius: self.mask_brush_radius,
+                    hardness: 1.0 - self.mask_brush_feather,
+                });
+                self.mask_stroke_active = true;
+            }
+        } else if response.dragged_by(egui::PointerButton::Primary) && self.mask_stroke_active {
+            if let Some(position) = response.interact_pointer_pos()
+                && interaction_clip.contains(position)
+                && img_rect.contains(position)
+                && let Some(point) = to_source_uv(position)
+                && let Some(stroke) = self.doc.masks[mask_index].brush_strokes.last_mut()
+            {
+                let last = stroke.points.last().copied();
+                if last.is_none_or(|last| {
+                    (last[0] - point[0]).abs() + (last[1] - point[1]).abs() > 0.0001
+                }) {
+                    stroke.points.push(point);
+                }
+            }
+        }
+        if response.drag_stopped_by(egui::PointerButton::Primary) && self.mask_stroke_active {
+            self.mask_stroke_active = false;
+            self.mark_dirty_and_push_history_labeled(None, Some("Brush Mask Stroke"));
+        }
+    }
+
+    fn render_mask_overlay(
+        &self,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        clip_rect: Rect,
+        image_width: u32,
+        image_height: u32,
+    ) {
+        let Some(mask) = self
+            .doc
+            .masks
+            .iter()
+            .find(|mask| Some(mask.id) == self.mask_editor_selected)
+        else {
+            return;
+        };
+        if !matches!(&mask.kind, MaskKind::Brush) || mask.brush_strokes.is_empty() {
+            return;
+        }
+        let painter = painter.with_clip_rect(img_rect.intersect(clip_rect));
+        let scale = (img_rect.width() / image_width.max(1) as f32)
+            .min(img_rect.height() / image_height.max(1) as f32);
+        for stroke in &mask.brush_strokes {
+            let color = if stroke.subtract {
+                Color32::from_rgba_unmultiplied(255, 70, 70, 95)
+            } else {
+                Color32::from_rgba_unmultiplied(65, 225, 125, 95)
+            };
+            let radius = stroke.radius * image_width.min(image_height) as f32 * scale;
+            let points = stroke
+                .points
+                .iter()
+                .map(|&source_uv| {
+                    let output_uv = source_uv_to_output_uv(
+                        source_uv,
+                        image_width,
+                        image_height,
+                        &self.doc.crop,
+                    );
+                    Pos2::new(
+                        img_rect.left() + output_uv[0] * img_rect.width(),
+                        img_rect.top() + output_uv[1] * img_rect.height(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if points.len() == 1 {
+                painter.circle_filled(points[0], radius.max(1.0), color);
+            } else {
+                painter.add(egui::Shape::line(
+                    points,
+                    Stroke::new((radius * 2.0).max(2.0), color),
+                ));
+            }
         }
     }
 

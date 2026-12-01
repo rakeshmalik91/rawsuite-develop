@@ -1,7 +1,7 @@
 # Subject Detection and Masking Plan — RawSuite: Develop
 
 **Revised:** 2026-12-01
-**Status:** Research / planned; no segmentation model or inference runtime selected
+**Status:** Manual brush-mask foundation implemented; AI segmentation remains unselected and deferred
 **Scope:** Local, reusable spatial masks for subjects, objects, sky, and future selective editing
 
 ## Goal
@@ -11,10 +11,17 @@ selected object, background, or sky—and turn them into editable masks. The sam
 be consumable by AI Denoise, future AI Sharpen, and local Develop adjustments without coupling
 segmentation to any one effect.
 
-This is a proposal, not an implemented feature. The core currently has legacy geometric and
-luminance mask-layer types, but enabled local-adjustment masks are not yet supported by the
-renderer/export path. AI-based subject/object/sky detection and mask generation are not currently
-available.
+The first model-agnostic foundation is implemented: persisted source-aligned brush strokes can be
+created, added to or subtracted from in the viewport, assigned a configurable feather edge, and
+selected as the region for AI Denoise.
+Preview and full-resolution export use the same brush-mask rasterizer and blend. AI-based
+subject/object/sky detection and mask generation are not currently available. Gradient/range
+mask editing, local Develop adjustments, feather/invert/combine operations, and cross-operation
+reuse remain future work.
+
+The current AI Denoise integration accepts only an enabled, nonempty Brush mask. Missing,
+disabled, empty, or unsupported selections fail visibly rather than falling back to whole-image
+processing. Enabled masks with unsupported local-adjustment behavior also block export.
 
 ## Can Masks Be Reused for Denoise and Sharpen?
 
@@ -100,7 +107,9 @@ invite user review rather than trigger aggressive selective processing.
 
 1. Generate a mask on demand from an available local model; show progress and allow cancellation.
 2. Display mask overlays and clear labels; let users choose a detected subject/object or class.
-3. Provide manual add/subtract brush refinement, feather, invert, visibility, and reset controls.
+3. **Initial slice delivered:** provide manual add/subtract brush painting, a configurable feather
+   edge for new strokes, and a viewport overlay. Invert and mask-combination controls remain future
+   work.
 4. Let the user apply the same mask to denoise, sharpen, or local adjustments while exposing
    independent per-operation settings.
 5. Make before/after comparison possible per operation and provide a clear mask-off fallback.
@@ -132,12 +141,14 @@ should remain useful if the AI model is unavailable or disabled.
    quality, license, latency, and memory.
 2. **Mask prototype:** Define persisted mask coordinates and metadata; display generated masks in
    the viewport and test crop/transform/export alignment.
-3. **Manual refinement:** Add brush add/subtract, feather, invert, combination, and history before
-   relying on automatic masks for pixel-affecting operations.
+3. **Manual refinement:** Initial add/subtract brush painting, configurable stroke feather,
+   visibility, and history are implemented. Invert, combination, and richer mask editing remain
+   before relying on automatic masks for pixel-affecting operations.
 4. **Operation-neutral API:** Make the same masks available to the renderer without embedding
    denoise/sharpen behavior in the segmentation layer.
-5. **First effect integration:** Integrate with one operation behind an opt-in control. Validate
-   boundaries, artifacts, output parity, and a manual fallback before adding another effect.
+5. **First effect integration:** AI Denoise is the initial consumer behind an opt-in mask selector.
+   Preview/export parity has plumbing and focused unit coverage; photographic boundary/artifact
+   validation remains required before production use or another effect.
 6. **Cross-operation reuse and release:** Apply the proven contract to AI Denoise, AI Sharpen, and
    local adjustments independently. Ship only validated mask classes and supported input types.
 

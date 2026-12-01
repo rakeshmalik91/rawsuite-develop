@@ -1,4 +1,6 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,10 +18,12 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
 use rawsuite_develop_core::{
-    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, ColorLabel, CropParams, CropRegion,
-    DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode, ExportWindowParams,
-    HistoryStack, PickFlag, Snapshot, SourceId, ToneMapperChoice, UiFilmstripFilter, UiState,
-    UiViewMode, WorkingColorSpace, default_tone_curve, eval_tone_curve,
+    AI_DENOISE_MODEL_ID, AppSettings, BackdropMode, BrushStroke, ColorLabel, CropParams,
+    CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
+    ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
+    ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
+    default_tone_curve, eval_tone_curve, output_uv_to_source_uv, rasterize_brush_strokes,
+    source_uv_to_output_uv,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -47,6 +51,54 @@ const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
 
 type FilmstripFilter = UiFilmstripFilter;
 type ViewMode = UiViewMode;
+
+fn ai_denoise_mask_strokes(
+    params: &rawsuite_develop_core::AiDenoiseParams,
+    masks: &[MaskLayer],
+) -> Result<Option<Vec<BrushStroke>>, String> {
+    let Some(mask_id) = params.mask_id else {
+        return Ok(None);
+    };
+    let mask = masks
+        .iter()
+        .find(|mask| mask.id == mask_id)
+        .ok_or_else(|| format!("AI Denoise mask {mask_id} no longer exists."))?;
+    if !mask.enabled {
+        return Err(format!("AI Denoise mask '{}' is disabled.", mask.label));
+    }
+    if !matches!(&mask.kind, MaskKind::Brush) {
+        return Err(format!(
+            "AI Denoise mask '{}' is not a supported brush mask.",
+            mask.label
+        ));
+    }
+    if mask.brush_strokes.is_empty() {
+        return Err(format!(
+            "AI Denoise mask '{}' is empty; paint its mask or choose Whole image.",
+            mask.label
+        ));
+    }
+    Ok(Some(mask.brush_strokes.clone()))
+}
+
+fn brush_mask_revision(mask: Option<&MaskLayer>) -> u64 {
+    let Some(mask) = mask else {
+        return 0;
+    };
+    let mut hasher = DefaultHasher::new();
+    mask.id.hash(&mut hasher);
+    mask.enabled.hash(&mut hasher);
+    for stroke in &mask.brush_strokes {
+        stroke.subtract.hash(&mut hasher);
+        stroke.radius.to_bits().hash(&mut hasher);
+        stroke.hardness.to_bits().hash(&mut hasher);
+        for point in &stroke.points {
+            point[0].to_bits().hash(&mut hasher);
+            point[1].to_bits().hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CropDragKind {
@@ -117,6 +169,8 @@ struct AiPreviewKey {
     strength_bits: u32,
     model_id: String,
     region: Option<ai_worker::PreviewRegion>,
+    mask_id: Option<u64>,
+    mask_revision: u64,
 }
 
 enum DecodeRequest {
@@ -310,6 +364,13 @@ pub struct RawSuiteDevelopApp {
     crop_drag_aspect: Option<f32>,
     crop_fit_pending: bool,
     active_curve_point: Option<usize>,
+    mask_editor_selected: Option<u64>,
+    mask_paint_mode: bool,
+    mask_stroke_active: bool,
+    mask_brush_radius: f32,
+    mask_brush_feather: f32,
+    mask_brush_subtract: bool,
+    mask_overlay_visible: bool,
 
     // Background worker & cache
     decode_tx: Sender<DecodeRequest>,
@@ -540,6 +601,13 @@ impl RawSuiteDevelopApp {
             crop_drag_aspect: None,
             crop_fit_pending: false,
             active_curve_point: None,
+            mask_editor_selected: None,
+            mask_paint_mode: false,
+            mask_stroke_active: false,
+            mask_brush_radius: 0.015,
+            mask_brush_feather: 0.25,
+            mask_brush_subtract: false,
+            mask_overlay_visible: true,
             decode_tx,
             decode_rx,
             generation: Arc::new(AtomicU64::new(1)),
@@ -1449,6 +1517,9 @@ impl RawSuiteDevelopApp {
         }
 
         let params = self.doc.develop.ai_denoise.clone();
+        let selected_mask = params
+            .mask_id
+            .and_then(|mask_id| self.doc.masks.iter().find(|mask| mask.id == mask_id));
         let key = AiPreviewKey {
             path: path.clone(),
             enabled: params.enabled,
@@ -1459,6 +1530,8 @@ impl RawSuiteDevelopApp {
             } else {
                 None
             },
+            mask_id: params.mask_id,
+            mask_revision: brush_mask_revision(selected_mask),
         };
         if self.last_ai_key.as_ref() == Some(&key) {
             return;
@@ -1490,6 +1563,13 @@ impl RawSuiteDevelopApp {
             self.ai_preview_error = Some("AI Denoise strength must be between 0 and 200%.".into());
             return;
         }
+        let mask_strokes = match ai_denoise_mask_strokes(&params, &self.doc.masks) {
+            Ok(strokes) => strokes,
+            Err(error) => {
+                self.ai_preview_error = Some(error);
+                return;
+            }
+        };
         let Some(region) = self.ai_view_region else {
             return;
         };
@@ -1504,6 +1584,7 @@ impl RawSuiteDevelopApp {
             proxy_max_edge,
             region,
             strength: params.strength,
+            mask_strokes,
             cancel,
         };
         if let Err(error) = self.ai_tx.send(request) {
@@ -1831,7 +1912,11 @@ impl RawSuiteDevelopApp {
             self.show_toast("No image loaded to export", true);
             return false;
         };
-        if self.doc.masks.iter().any(|mask| mask.enabled) {
+        if self.doc.masks.iter().any(|mask| {
+            mask.enabled
+                && (!matches!(&mask.kind, MaskKind::Brush)
+                    || mask.develop_override != DevelopParams::default())
+        }) {
             self.show_toast(
                 "Export is unavailable because enabled local adjustment masks are not yet supported by the renderer.",
                 true,
@@ -1857,6 +1942,14 @@ impl RawSuiteDevelopApp {
             );
             return false;
         }
+        let ai_mask_strokes = match ai_denoise_mask_strokes(&ai_params, &self.doc.masks) {
+            Ok(strokes) => strokes,
+            Err(error) if ai_params.enabled => {
+                self.show_toast(error, true);
+                return false;
+            }
+            Err(_) => None,
+        };
         let out_path_buf = out_path.to_path_buf();
         let tile_size = self.settings.export_tile_size;
         let uniforms = DevelopUniforms::from_params(
@@ -1892,7 +1985,7 @@ impl RawSuiteDevelopApp {
                     (|| {
                         let model_path = ai_worker::model_path()?;
                         let cancel = AtomicBool::new(false);
-                        let linear_rgb = rawsuite_develop_ai::denoise_linear_rgb(
+                        let denoised_rgb = rawsuite_develop_ai::denoise_linear_rgb(
                             &model_path,
                             &raw.data,
                             raw.width,
@@ -1900,6 +1993,14 @@ impl RawSuiteDevelopApp {
                             ai_params.strength,
                             &cancel,
                         )?;
+                        let linear_rgb = if let Some(strokes) = ai_mask_strokes.as_deref() {
+                            let mask = rasterize_brush_strokes(strokes, raw.width, raw.height)
+                                .map_err(|error| error.to_string())?;
+                            apply_masked_rgb(&raw.data, &denoised_rgb, &mask)
+                                .map_err(|error| error.to_string())?
+                        } else {
+                            denoised_rgb
+                        };
                         raw.linear_rgb_to_xyz_rgba_f32(&linear_rgb)
                     })()
                 } else {
@@ -3227,6 +3328,50 @@ fn _keep_unused_imports_clean(_: ColorLabel, _: HashSet<u8>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_denoise_mask_selection_requires_an_enabled_nonempty_brush() {
+        let params = rawsuite_develop_core::AiDenoiseParams {
+            mask_id: Some(7),
+            ..Default::default()
+        };
+        let brush_mask = MaskLayer {
+            id: 7,
+            label: "Subject".into(),
+            kind: MaskKind::Brush,
+            develop_override: DevelopParams::default(),
+            enabled: true,
+            brush_strokes: vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.5, 0.5]],
+                radius: 0.1,
+                hardness: 0.75,
+            }],
+        };
+
+        assert_eq!(
+            ai_denoise_mask_strokes(&params, std::slice::from_ref(&brush_mask)).unwrap(),
+            Some(brush_mask.brush_strokes.clone())
+        );
+        assert!(ai_denoise_mask_strokes(&params, &[]).is_err());
+
+        let mut disabled_mask = brush_mask.clone();
+        disabled_mask.enabled = false;
+        assert!(ai_denoise_mask_strokes(&params, &[disabled_mask]).is_err());
+
+        let mut empty_mask = brush_mask;
+        empty_mask.brush_strokes.clear();
+        assert!(ai_denoise_mask_strokes(&params, &[empty_mask]).is_err());
+    }
+
+    #[test]
+    fn ai_denoise_without_mask_targets_whole_image() {
+        assert_eq!(
+            ai_denoise_mask_strokes(&rawsuite_develop_core::AiDenoiseParams::default(), &[])
+                .unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn presets_and_uniforms_are_valid() {
