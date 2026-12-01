@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use rawsuite_develop_core::{BrushStroke, apply_masked_rgb, rasterize_brush_strokes};
+use rawsuite_develop_core::{MaskLayer, apply_masked_rgb, rasterize_mask_layer};
 use rawsuite_develop_io::RawImage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub(super) enum Request {
         proxy_max_edge: u32,
         region: PreviewRegion,
         strength: f32,
-        mask_strokes: Option<Vec<BrushStroke>>,
+        mask_layer: Option<MaskLayer>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -61,7 +61,7 @@ pub(super) fn spawn_worker(
                     proxy_max_edge,
                     region,
                     strength,
-                    mask_strokes,
+                    mask_layer,
                     cancel,
                 } = request
                 else {
@@ -88,8 +88,8 @@ pub(super) fn spawn_worker(
                         strength,
                         &cancel,
                     )?;
-                    let denoised_crop = if let Some(strokes) = mask_strokes.as_deref() {
-                        let mask = rasterize_brush_strokes(strokes, width, height)
+                    let denoised_crop = if let Some(mask_layer) = mask_layer.as_ref() {
+                        let mask = rasterize_mask_layer(mask_layer, width, height)
                             .map_err(|error| error.to_string())?;
                         let mask_crop = crop_mask(&mask, width, height, region)?;
                         apply_masked_rgb(&input_crop, &denoised_crop, &mask_crop)

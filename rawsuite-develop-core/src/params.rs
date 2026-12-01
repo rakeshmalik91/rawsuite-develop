@@ -382,6 +382,7 @@ impl ColorLabel {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MaskKind {
     Brush,
+    AiSelection,
     LinearGradient,
     RadialGradient,
     LuminanceRange,
@@ -400,6 +401,24 @@ pub struct MaskLayer {
     /// Manual strokes in normalized source-image coordinates.
     #[serde(default)]
     pub brush_strokes: Vec<BrushStroke>,
+    /// Optional source-aligned segmentation coverage, stored as compressed 8-bit pixels.
+    #[serde(default)]
+    pub segmentation: Option<MaskRaster>,
+    /// Model revision used to generate `segmentation`.
+    #[serde(default)]
+    pub segmentation_model_id: Option<String>,
+    /// Invert the combined segmentation and brush coverage.
+    #[serde(default)]
+    pub invert: bool,
+}
+
+/// Persisted soft mask raster at its stored proxy resolution.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MaskRaster {
+    pub width: u32,
+    pub height: u32,
+    /// Zlib-compressed row-major 8-bit coverage values.
+    pub compressed_coverage: Vec<u8>,
 }
 
 /// One soft-edged manual brush stroke in a source-aligned mask.

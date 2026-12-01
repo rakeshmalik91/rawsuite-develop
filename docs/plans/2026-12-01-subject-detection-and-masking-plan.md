@@ -1,7 +1,7 @@
 # Subject Detection and Masking Plan — RawSuite: Develop
 
 **Revised:** 2026-12-01
-**Status:** Manual brush-mask foundation implemented; AI segmentation remains unselected and deferred
+**Status:** Manual brush masks and local point-prompted AI selection implemented; semantic class detection remains future work
 **Scope:** Local, reusable spatial masks for subjects, objects, sky, and future selective editing
 
 ## Goal
@@ -11,17 +11,22 @@ selected object, background, or sky—and turn them into editable masks. The sam
 be consumable by AI Denoise, future AI Sharpen, and local Develop adjustments without coupling
 segmentation to any one effect.
 
-The first model-agnostic foundation is implemented: persisted source-aligned brush strokes can be
-created, added to or subtracted from in the viewport, assigned a configurable feather edge, and
-selected as the region for AI Denoise.
-Preview and full-resolution export use the same brush-mask rasterizer and blend. AI-based
-subject/object/sky detection and mask generation are not currently available. Gradient/range
-mask editing, local Develop adjustments, feather/invert/combine operations, and cross-operation
-reuse remain future work.
+The reusable mask foundation is implemented: persisted brush strokes can be created, added to or
+subtracted from in the viewport, assigned a configurable feather edge, and selected as the region
+for AI Denoise. A local MobileSAM point-prompted selector can generate a mask from a clicked image
+location; generated masks can be inverted to select the complementary region and refined with
+brush strokes. Preview and full-resolution export use the same mask rasterizer and blend.
 
-The current AI Denoise integration accepts only an enabled, nonempty Brush mask. Missing,
-disabled, empty, or unsupported selections fail visibly rather than falling back to whole-image
-processing. Enabled masks with unsupported local-adjustment behavior also block export.
+Point-prompted selection is not semantic class detection: it does not label regions as sky,
+person, animal, or background, nor does it automatically detect all objects. It proposes a
+region around the user's click; users should inspect and refine its boundaries. Dedicated semantic
+sky/subject detection, gradient/range masks, local Develop adjustments, and mask combination
+remain future work.
+
+The current AI Denoise integration accepts an enabled, nonempty brush or point-prompted selection
+mask. Missing, disabled, empty, or unsupported selections fail visibly rather than falling back
+to whole-image processing. Enabled masks with unsupported local-adjustment behavior also block
+export.
 
 ## Can Masks Be Reused for Denoise and Sharpen?
 
@@ -61,9 +66,12 @@ source and geometry while keeping effect-specific parameters, preview, and histo
   buildings, hair, clouds, reflections, and horizons. It must not be equated with a simple
   top-of-frame region.
 
-Start with a small, explicit set of useful mask types (such as Sky, Subject, and selected
-instances) rather than an unbounded “detect anything” claim. Evaluate open-vocabulary or
-prompt-driven selection only if the models, licensing, latency, and reliability justify it.
+The current prompt-driven selection supports choosing a region by clicking it, without assigning
+a semantic class. Inverting that selection provides its complement, which can be useful for
+background work but is not equivalent to a dedicated background detector. Start any future
+semantic detector with a small, explicit set of useful mask types (such as Sky or Subject) rather
+than an unbounded “detect anything” claim. Evaluate open-vocabulary selection only if the models,
+licensing, latency, and reliability justify it.
 
 ## Proposed Data and Mask Contract
 
@@ -105,11 +113,13 @@ invite user review rather than trigger aggressive selective processing.
 
 ## Proposed UX
 
-1. Generate a mask on demand from an available local model; show progress and allow cancellation.
-2. Display mask overlays and clear labels; let users choose a detected subject/object or class.
-3. **Initial slice delivered:** provide manual add/subtract brush painting, a configurable feather
-   edge for new strokes, and a viewport overlay. Invert and mask-combination controls remain future
-   work.
+1. **Implemented:** enter AI Select mode, click a subject/object/region in the viewport, and
+   generate a local mask with progress, cancellation, stale-request rejection, and visible errors.
+2. **Implemented:** inspect the overlay, invert the mask to its complement, or refine it with
+   add/subtract brush strokes. Point selection does not promise semantic class labels.
+3. **Implemented:** provide manual add/subtract brush painting, a configurable feather edge for
+   new strokes, a viewport overlay, and inversion of generated selection masks. Combining multiple
+   masks remains future work.
 4. Let the user apply the same mask to denoise, sharpen, or local adjustments while exposing
    independent per-operation settings.
 5. Make before/after comparison possible per operation and provide a clear mask-off fallback.
@@ -136,14 +146,15 @@ should remain useful if the AI model is unavailable or disabled.
 
 ## Phases and Exit Criteria
 
-1. **Feasibility:** Compare local semantic segmentation, instance segmentation, and salient-subject
-   candidates on the evaluation set. Choose a narrow class/task scope based on actual boundary
-   quality, license, latency, and memory.
-2. **Mask prototype:** Define persisted mask coordinates and metadata; display generated masks in
-   the viewport and test crop/transform/export alignment.
-3. **Manual refinement:** Initial add/subtract brush painting, configurable stroke feather,
-   visibility, and history are implemented. Invert, combination, and richer mask editing remain
-   before relying on automatic masks for pixel-affecting operations.
+1. **Prompted-selection prototype:** MobileSAM TinyViT point-prompted segmentation, persisted
+   generated coverage, viewport overlays, complement inversion, and add/subtract brush refinement
+   are implemented. Selection quality still needs photographic boundary/artifact validation.
+2. **Mask contract and effect integration:** Persisted mask metadata and preview/export mask
+   rasterization are implemented for AI Denoise; verify transformed crops and full-resolution
+   alignment on representative images.
+3. **Semantic detection feasibility:** Compare local semantic, instance, and salient-subject
+   candidates on an evaluation set before promising named Sky/Subject classes or automatic
+   detection. Check accuracy, license, latency, and memory.
 4. **Operation-neutral API:** Make the same masks available to the renderer without embedding
    denoise/sharpen behavior in the segmentation layer.
 5. **First effect integration:** AI Denoise is the initial consumer behind an opt-in mask selector.

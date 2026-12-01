@@ -17,13 +17,13 @@ pub use document::{EditDocument, ExportStatus, HistoryEntry, Snapshot, SourceId}
 pub use error::CoreError;
 pub use history::HistoryStack;
 pub use mask::{
-    MaskError, apply_masked_rgb, output_uv_to_source_uv, rasterize_brush_strokes,
-    source_uv_to_output_uv,
+    MaskError, apply_masked_rgb, compress_mask_raster, output_uv_to_source_uv,
+    rasterize_brush_strokes, rasterize_mask_layer, source_uv_to_output_uv,
 };
 pub use params::{
     AI_DENOISE_MODEL_ID, AiDenoiseParams, AppSettings, BackdropMode, BrushStroke, ColorLabel,
     CropParams, CropRegion, DemosaicQuality, DevelopParams, ExportFormatKind, ExportTargetDirMode,
-    ExportWindowParams, FocusPoint, MaskKind, MaskLayer, PickFlag, ToneMapperChoice,
+    ExportWindowParams, FocusPoint, MaskKind, MaskLayer, MaskRaster, PickFlag, ToneMapperChoice,
     UiFilmstripFilter, UiState, UiViewMode, WhiteBalance, WorkingColorSpace, bake_tone_curve_lut,
     default_tone_curve, eval_tone_curve,
 };

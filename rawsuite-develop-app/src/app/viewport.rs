@@ -125,12 +125,13 @@ impl RawSuiteDevelopApp {
         let is_pinching = pinch.is_some();
         let is_middle_panning = response.dragged_by(egui::PointerButton::Middle);
         let mask_painting = self.mask_paint_mode && !self.crop_mode;
+        let mask_segmenting = self.mask_segment_mode && !self.crop_mode;
         if is_middle_panning {
             self.pan += response.drag_delta();
         }
 
         // Zoom & Pan interactions
-        if !is_pinching && response.double_clicked() {
+        if !is_pinching && !mask_segmenting && response.double_clicked() {
             self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;
             if !self.ui_state.fit_to_screen {
                 self.ui_state.zoom = 1.0;
@@ -188,7 +189,7 @@ impl RawSuiteDevelopApp {
             self.dragging_split = false;
         } else if is_pinching {
             self.dragging_split = false;
-        } else if mask_painting {
+        } else if mask_painting || mask_segmenting {
             self.dragging_split = false;
         } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
@@ -263,6 +264,16 @@ impl RawSuiteDevelopApp {
         };
         if mask_painting && !is_middle_panning && !is_pinching {
             self.handle_mask_paint_input(
+                ui,
+                &response,
+                img_rect,
+                after_clip_rect,
+                proxy_w,
+                proxy_h,
+            );
+        }
+        if mask_segmenting && !is_middle_panning && !is_pinching {
+            self.handle_mask_segment_input(
                 ui,
                 &response,
                 img_rect,
@@ -357,7 +368,7 @@ impl RawSuiteDevelopApp {
         }
 
         if self.mask_overlay_visible {
-            self.render_mask_overlay(&painter, img_rect, after_clip_rect, proxy_w, proxy_h);
+            self.render_mask_overlay(ui, &painter, img_rect, after_clip_rect, proxy_w, proxy_h);
         }
 
         if self.ui_state.show_focus_point && !self.crop_mode {
@@ -421,7 +432,10 @@ impl RawSuiteDevelopApp {
         else {
             return;
         };
-        if !matches!(&self.doc.masks[mask_index].kind, MaskKind::Brush) {
+        if !matches!(
+            &self.doc.masks[mask_index].kind,
+            MaskKind::Brush | MaskKind::AiSelection
+        ) {
             return;
         }
         let to_source_uv = |position: Pos2| {
@@ -474,8 +488,41 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn handle_mask_segment_input(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        img_rect: Rect,
+        interaction_clip: Rect,
+        image_width: u32,
+        image_height: u32,
+    ) {
+        if !response.clicked_by(egui::PointerButton::Primary) {
+            return;
+        }
+        let Some(position) = response.interact_pointer_pos() else {
+            return;
+        };
+        if !interaction_clip.contains(position) || !img_rect.contains(position) {
+            return;
+        }
+        let output_uv = [
+            (position.x - img_rect.left()) / img_rect.width().max(1.0),
+            (position.y - img_rect.top()) / img_rect.height().max(1.0),
+        ];
+        let point_uv = output_uv_to_source_uv(output_uv, image_width, image_height, &self.doc.crop);
+        if point_uv
+            .iter()
+            .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+        {
+            self.start_mask_detection(point_uv);
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn render_mask_overlay(
-        &self,
+        &mut self,
+        ui: &egui::Ui,
         painter: &egui::Painter,
         img_rect: Rect,
         clip_rect: Rect,
@@ -488,45 +535,112 @@ impl RawSuiteDevelopApp {
             .iter()
             .find(|mask| Some(mask.id) == self.mask_editor_selected)
         else {
+            self.mask_overlay_texture = None;
+            self.mask_overlay_key = None;
             return;
         };
-        if !matches!(&mask.kind, MaskKind::Brush) || mask.brush_strokes.is_empty() {
+        if !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
+            || (mask.segmentation.is_none() && mask.brush_strokes.is_empty())
+        {
+            self.mask_overlay_texture = None;
+            self.mask_overlay_key = None;
             return;
         }
-        let painter = painter.with_clip_rect(img_rect.intersect(clip_rect));
-        let scale = (img_rect.width() / image_width.max(1) as f32)
-            .min(img_rect.height() / image_height.max(1) as f32);
-        for stroke in &mask.brush_strokes {
-            let color = if stroke.subtract {
-                Color32::from_rgba_unmultiplied(255, 70, 70, 95)
-            } else {
-                Color32::from_rgba_unmultiplied(65, 225, 125, 95)
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        super::mask_layer_revision(Some(mask)).hash(&mut hasher);
+        image_width.hash(&mut hasher);
+        image_height.hash(&mut hasher);
+        self.crop_mode.hash(&mut hasher);
+        for value in [
+            self.doc.crop.rotation_degrees,
+            self.doc.crop.scale_x,
+            self.doc.crop.scale_y,
+            self.doc.crop.shear_x,
+            self.doc.crop.shear_y,
+        ] {
+            value.to_bits().hash(&mut hasher);
+        }
+
+        fn sample_mask(coverage: &[u8], width: u32, height: u32, uv: [f32; 2]) -> u8 {
+            if !(0.0..=1.0).contains(&uv[0]) || !(0.0..=1.0).contains(&uv[1]) {
+                return 0;
+            }
+            let width = width as usize;
+            let height = height as usize;
+            if width == 0 || height == 0 || coverage.len() != width * height {
+                return 0;
+            }
+            let x = uv[0] * width as f32 - 0.5;
+            let y = uv[1] * height as f32 - 0.5;
+            let x0 = x.floor().clamp(0.0, (width - 1) as f32) as usize;
+            let y0 = y.floor().clamp(0.0, (height - 1) as f32) as usize;
+            let x1 = (x0 + 1).min(width - 1);
+            let y1 = (y0 + 1).min(height - 1);
+            let fx = (x - x.floor()).clamp(0.0, 1.0);
+            let fy = (y - y.floor()).clamp(0.0, 1.0);
+            let top = coverage[y0 * width + x0] as f32 * (1.0 - fx)
+                + coverage[y0 * width + x1] as f32 * fx;
+            let bottom = coverage[y1 * width + x0] as f32 * (1.0 - fx)
+                + coverage[y1 * width + x1] as f32 * fx;
+            (top * (1.0 - fy) + bottom * fy).round() as u8
+        }
+        if let Some(region) = &self.doc.crop.region {
+            for value in [region.x, region.y, region.width, region.height] {
+                value.to_bits().hash(&mut hasher);
+            }
+        }
+        let overlay_key = hasher.finish();
+        if self.mask_overlay_key != Some(overlay_key) {
+            let overlay_scale = 1024.0 / image_width.max(image_height).max(1) as f32;
+            let overlay_width = ((image_width as f32 * overlay_scale).round() as u32).max(1);
+            let overlay_height = ((image_height as f32 * overlay_scale).round() as u32).max(1);
+            let Ok(source_coverage) = rasterize_mask_layer(mask, overlay_width, overlay_height)
+            else {
+                self.mask_overlay_texture = None;
+                self.mask_overlay_key = Some(overlay_key);
+                return;
             };
-            let radius = stroke.radius * image_width.min(image_height) as f32 * scale;
-            let points = stroke
-                .points
-                .iter()
-                .map(|&source_uv| {
-                    let output_uv = source_uv_to_output_uv(
-                        source_uv,
+            let overlay_crop = if self.crop_mode {
+                CropParams {
+                    region: None,
+                    ..self.doc.crop.clone()
+                }
+            } else {
+                self.doc.crop.clone()
+            };
+            let mut pixels = Vec::with_capacity(source_coverage.len());
+            for y in 0..overlay_height {
+                for x in 0..overlay_width {
+                    let source_uv = output_uv_to_source_uv(
+                        [
+                            (x as f32 + 0.5) / overlay_width.max(1) as f32,
+                            (y as f32 + 0.5) / overlay_height.max(1) as f32,
+                        ],
                         image_width,
                         image_height,
-                        &self.doc.crop,
+                        &overlay_crop,
                     );
-                    Pos2::new(
-                        img_rect.left() + output_uv[0] * img_rect.width(),
-                        img_rect.top() + output_uv[1] * img_rect.height(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            if points.len() == 1 {
-                painter.circle_filled(points[0], radius.max(1.0), color);
-            } else {
-                painter.add(egui::Shape::line(
-                    points,
-                    Stroke::new((radius * 2.0).max(2.0), color),
-                ));
+                    let coverage =
+                        sample_mask(&source_coverage, overlay_width, overlay_height, source_uv);
+                    pixels.push(Color32::from_rgba_unmultiplied(62, 220, 118, coverage));
+                }
             }
+            let image =
+                egui::ColorImage::new([overlay_width as usize, overlay_height as usize], pixels);
+            self.mask_overlay_texture = Some(ui.ctx().load_texture(
+                "develop-mask-overlay",
+                image,
+                egui::TextureOptions::LINEAR,
+            ));
+            self.mask_overlay_key = Some(overlay_key);
+        }
+        if let Some(texture) = &self.mask_overlay_texture {
+            painter.with_clip_rect(img_rect.intersect(clip_rect)).image(
+                texture.id(),
+                img_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
     }
 

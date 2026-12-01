@@ -7,6 +7,13 @@ use ort::value::Tensor;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
+mod segment;
+
+pub use segment::{
+    SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
+    segment_point_linear_rgb,
+};
+
 pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
 pub const MODEL_FILE: &str = "ivme-denoise-v1.onnx";
 pub const MODEL_SHA256: &str = "0968a4e2bd370488cbd8c3b912b001259db44caf967b002eb9cb7768b4513d24";

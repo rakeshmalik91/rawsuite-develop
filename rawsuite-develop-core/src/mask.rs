@@ -1,4 +1,10 @@
-use crate::params::{BrushStroke, CropParams};
+use std::io::{Read, Write};
+
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+
+use crate::params::{BrushStroke, CropParams, MaskLayer, MaskRaster};
+
+const MAX_MASK_RASTER_PIXELS: usize = 64_000_000;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MaskError {
@@ -8,6 +14,8 @@ pub enum MaskError {
     InvalidStroke,
     #[error("mask buffers have inconsistent lengths")]
     BufferMismatch,
+    #[error("segmentation mask data is invalid")]
+    InvalidRaster,
 }
 
 /// Rasterizes normalized brush strokes into 8-bit soft coverage.
@@ -23,25 +31,30 @@ pub fn rasterize_brush_strokes(
         .checked_mul(height as usize)
         .ok_or(MaskError::InvalidDimensions)?;
     let mut coverage = vec![0.0_f32; pixel_count];
-    let short_edge = width.min(height) as f32;
+    apply_brush_strokes(&mut coverage, width as usize, height as usize, strokes)?;
 
+    Ok(coverage
+        .into_iter()
+        .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect())
+}
+
+fn apply_brush_strokes(
+    coverage: &mut [f32],
+    width: usize,
+    height: usize,
+    strokes: &[BrushStroke],
+) -> Result<(), MaskError> {
     for stroke in strokes {
         validate_stroke(stroke)?;
-        let radius = stroke.radius * short_edge;
+        let radius = stroke.radius * width.min(height) as f32;
         let points: Vec<(f32, f32)> = stroke
             .points
             .iter()
             .map(|point| (point[0] * width as f32, point[1] * height as f32))
             .collect();
         if points.len() == 1 {
-            stamp(
-                &mut coverage,
-                width as usize,
-                height as usize,
-                points[0],
-                radius,
-                stroke,
-            );
+            stamp(coverage, width, height, points[0], radius, stroke);
             continue;
         }
         for segment in points.windows(2) {
@@ -52,9 +65,9 @@ pub fn rasterize_brush_strokes(
             for step in 0..=steps {
                 let t = step as f32 / steps as f32;
                 stamp(
-                    &mut coverage,
-                    width as usize,
-                    height as usize,
+                    coverage,
+                    width,
+                    height,
                     (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t),
                     radius,
                     stroke,
@@ -63,10 +76,126 @@ pub fn rasterize_brush_strokes(
         }
     }
 
+    Ok(())
+}
+
+pub fn compress_mask_raster(
+    width: u32,
+    height: u32,
+    coverage: &[u8],
+) -> Result<MaskRaster, MaskError> {
+    let expected_len = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(MaskError::InvalidDimensions)?;
+    if width == 0 || height == 0 {
+        return Err(MaskError::InvalidDimensions);
+    }
+    if expected_len > MAX_MASK_RASTER_PIXELS {
+        return Err(MaskError::InvalidDimensions);
+    }
+    if coverage.len() != expected_len {
+        return Err(MaskError::BufferMismatch);
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+    encoder
+        .write_all(coverage)
+        .map_err(|_| MaskError::InvalidRaster)?;
+    let compressed_coverage = encoder.finish().map_err(|_| MaskError::InvalidRaster)?;
+    Ok(MaskRaster {
+        width,
+        height,
+        compressed_coverage,
+    })
+}
+
+pub fn rasterize_mask_layer(
+    mask: &MaskLayer,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, MaskError> {
+    if width == 0 || height == 0 {
+        return Err(MaskError::InvalidDimensions);
+    }
+    let output_len = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(MaskError::InvalidDimensions)?;
+    if output_len > MAX_MASK_RASTER_PIXELS {
+        return Err(MaskError::InvalidDimensions);
+    }
+    let mut coverage = if let Some(raster) = &mask.segmentation {
+        let raster_len = (raster.width as usize)
+            .checked_mul(raster.height as usize)
+            .ok_or(MaskError::InvalidRaster)?;
+        if raster.width == 0
+            || raster.height == 0
+            || raster_len == 0
+            || raster_len > MAX_MASK_RASTER_PIXELS
+        {
+            return Err(MaskError::InvalidRaster);
+        }
+        let decoder = ZlibDecoder::new(raster.compressed_coverage.as_slice());
+        let mut base = Vec::with_capacity(raster_len);
+        decoder
+            .take(raster_len as u64 + 1)
+            .read_to_end(&mut base)
+            .map_err(|_| MaskError::InvalidRaster)?;
+        if base.len() != raster_len {
+            return Err(MaskError::InvalidRaster);
+        }
+        resize_mask(
+            &base,
+            raster.width as usize,
+            raster.height as usize,
+            width as usize,
+            height as usize,
+        )
+    } else {
+        vec![0.0; output_len]
+    };
+
+    apply_brush_strokes(
+        &mut coverage,
+        width as usize,
+        height as usize,
+        &mask.brush_strokes,
+    )?;
+    if mask.invert {
+        coverage.iter_mut().for_each(|value| *value = 1.0 - *value);
+    }
     Ok(coverage
         .into_iter()
         .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
         .collect())
+}
+
+fn resize_mask(
+    input: &[u8],
+    input_width: usize,
+    input_height: usize,
+    output_width: usize,
+    output_height: usize,
+) -> Vec<f32> {
+    let mut output = vec![0.0; output_width * output_height];
+    for y in 0..output_height {
+        let source_y = ((y as f32 + 0.5) * input_height as f32 / output_height as f32 - 0.5)
+            .clamp(0.0, (input_height - 1) as f32);
+        let y0 = source_y.floor() as usize;
+        let y1 = (y0 + 1).min(input_height - 1);
+        let fy = source_y - y0 as f32;
+        for x in 0..output_width {
+            let source_x = ((x as f32 + 0.5) * input_width as f32 / output_width as f32 - 0.5)
+                .clamp(0.0, (input_width - 1) as f32);
+            let x0 = source_x.floor() as usize;
+            let x1 = (x0 + 1).min(input_width - 1);
+            let fx = source_x - x0 as f32;
+            let top = input[y0 * input_width + x0] as f32 * (1.0 - fx)
+                + input[y0 * input_width + x1] as f32 * fx;
+            let bottom = input[y1 * input_width + x0] as f32 * (1.0 - fx)
+                + input[y1 * input_width + x1] as f32 * fx;
+            output[y * output_width + x] = (top * (1.0 - fy) + bottom * fy) / 255.0;
+        }
+    }
+    output
 }
 
 /// Maps an output-image UV through crop and geometry to source-image UV.
@@ -279,6 +408,27 @@ mod tests {
     }
 
     #[test]
+    fn compressed_segmentation_mask_resizes_and_can_be_inverted() {
+        let raster = compress_mask_raster(2, 2, &[0, 0, 255, 255]).unwrap();
+        let mask = MaskLayer {
+            id: 2,
+            label: "Selection".into(),
+            kind: MaskKind::AiSelection,
+            develop_override: DevelopParams::default(),
+            enabled: true,
+            brush_strokes: Vec::new(),
+            segmentation: Some(raster),
+            segmentation_model_id: Some("test-model".into()),
+            invert: true,
+        };
+        assert_eq!(
+            rasterize_mask_layer(&mask, 2, 2).unwrap(),
+            vec![255, 255, 0, 0]
+        );
+        assert_eq!(rasterize_mask_layer(&mask, 4, 4).unwrap().len(), 16);
+    }
+
+    #[test]
     fn masked_rgb_blends_original_and_processed_values() {
         let original = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let processed = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
@@ -333,12 +483,20 @@ mod tests {
             develop_override: DevelopParams::default(),
             enabled: true,
             brush_strokes: Vec::new(),
+            segmentation: None,
+            segmentation_model_id: None,
+            invert: false,
         });
         let mut value = serde_json::to_value(document).unwrap();
         value["masks"][0]
             .as_object_mut()
             .unwrap()
             .remove("brush_strokes");
+        value["masks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("segmentation");
+        value["masks"][0].as_object_mut().unwrap().remove("invert");
         let parsed: EditDocument = serde_json::from_value(value).unwrap();
         assert!(parsed.masks[0].brush_strokes.is_empty());
     }

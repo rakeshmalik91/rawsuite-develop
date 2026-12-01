@@ -22,8 +22,8 @@ use rawsuite_develop_core::{
     CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
     ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
-    default_tone_curve, eval_tone_curve, output_uv_to_source_uv, rasterize_brush_strokes,
-    source_uv_to_output_uv,
+    compress_mask_raster, default_tone_curve, eval_tone_curve, output_uv_to_source_uv,
+    rasterize_mask_layer,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
@@ -42,6 +42,7 @@ mod filmstrip;
 mod folder_tree;
 mod fullscreen;
 mod inspector;
+mod mask_worker;
 mod shortcuts;
 mod tray;
 mod viewport;
@@ -52,10 +53,10 @@ const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
 type FilmstripFilter = UiFilmstripFilter;
 type ViewMode = UiViewMode;
 
-fn ai_denoise_mask_strokes(
+fn ai_denoise_mask_layer(
     params: &rawsuite_develop_core::AiDenoiseParams,
     masks: &[MaskLayer],
-) -> Result<Option<Vec<BrushStroke>>, String> {
+) -> Result<Option<MaskLayer>, String> {
     let Some(mask_id) = params.mask_id else {
         return Ok(None);
     };
@@ -66,28 +67,35 @@ fn ai_denoise_mask_strokes(
     if !mask.enabled {
         return Err(format!("AI Denoise mask '{}' is disabled.", mask.label));
     }
-    if !matches!(&mask.kind, MaskKind::Brush) {
+    if !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection) {
         return Err(format!(
             "AI Denoise mask '{}' is not a supported brush mask.",
             mask.label
         ));
     }
-    if mask.brush_strokes.is_empty() {
+    if mask.segmentation.is_none() && mask.brush_strokes.is_empty() {
         return Err(format!(
             "AI Denoise mask '{}' is empty; paint its mask or choose Whole image.",
             mask.label
         ));
     }
-    Ok(Some(mask.brush_strokes.clone()))
+    Ok(Some(mask.clone()))
 }
 
-fn brush_mask_revision(mask: Option<&MaskLayer>) -> u64 {
+fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
     let Some(mask) = mask else {
         return 0;
     };
     let mut hasher = DefaultHasher::new();
     mask.id.hash(&mut hasher);
     mask.enabled.hash(&mut hasher);
+    mask.invert.hash(&mut hasher);
+    if let Some(raster) = &mask.segmentation {
+        raster.width.hash(&mut hasher);
+        raster.height.hash(&mut hasher);
+        raster.compressed_coverage.hash(&mut hasher);
+    }
+    mask.segmentation_model_id.hash(&mut hasher);
     for stroke in &mask.brush_strokes {
         stroke.subtract.hash(&mut hasher);
         stroke.radius.to_bits().hash(&mut hasher);
@@ -366,11 +374,14 @@ pub struct RawSuiteDevelopApp {
     active_curve_point: Option<usize>,
     mask_editor_selected: Option<u64>,
     mask_paint_mode: bool,
+    mask_segment_mode: bool,
     mask_stroke_active: bool,
     mask_brush_radius: f32,
     mask_brush_feather: f32,
     mask_brush_subtract: bool,
     mask_overlay_visible: bool,
+    mask_overlay_texture: Option<TextureHandle>,
+    mask_overlay_key: Option<u64>,
 
     // Background worker & cache
     decode_tx: Sender<DecodeRequest>,
@@ -389,6 +400,13 @@ pub struct RawSuiteDevelopApp {
     ai_view_region: Option<ai_worker::PreviewRegion>,
     ai_preview_error: Option<String>,
     last_ai_ms: Option<f32>,
+    mask_tx: Sender<mask_worker::Request>,
+    mask_rx: Receiver<mask_worker::Response>,
+    mask_generation: Arc<AtomicU64>,
+    active_mask_cancel: Option<Arc<AtomicBool>>,
+    mask_detection_processing: bool,
+    mask_detection_error: Option<String>,
+    last_mask_detection_ms: Option<f32>,
     decode_started_at: Instant,
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
@@ -474,6 +492,7 @@ impl RawSuiteDevelopApp {
         let (worker_tx, decode_rx) = unbounded::<DecodeResponse>();
         let (export_tx, export_rx) = unbounded::<ExportResult>();
         let (ai_tx, ai_rx) = ai_worker::spawn_worker(cc.egui_ctx.clone());
+        let (mask_tx, mask_rx) = mask_worker::spawn_worker(cc.egui_ctx.clone());
         let egui_ctx = cc.egui_ctx.clone();
 
         std::thread::Builder::new()
@@ -603,11 +622,14 @@ impl RawSuiteDevelopApp {
             active_curve_point: None,
             mask_editor_selected: None,
             mask_paint_mode: false,
+            mask_segment_mode: false,
             mask_stroke_active: false,
             mask_brush_radius: 0.015,
             mask_brush_feather: 0.25,
             mask_brush_subtract: false,
             mask_overlay_visible: true,
+            mask_overlay_texture: None,
+            mask_overlay_key: None,
             decode_tx,
             decode_rx,
             generation: Arc::new(AtomicU64::new(1)),
@@ -624,6 +646,13 @@ impl RawSuiteDevelopApp {
             ai_view_region: None,
             ai_preview_error: None,
             last_ai_ms: None,
+            mask_tx,
+            mask_rx,
+            mask_generation: Arc::new(AtomicU64::new(1)),
+            active_mask_cancel: None,
+            mask_detection_processing: false,
+            mask_detection_error: None,
+            last_mask_detection_ms: None,
             decode_started_at: Instant::now(),
             last_decode_ms: None,
             last_gpu_ms: None,
@@ -1292,6 +1321,7 @@ impl RawSuiteDevelopApp {
     }
 
     fn request_decode(&mut self, path: PathBuf, synthetic: bool) {
+        self.cancel_mask_detection();
         if let Some(prev_cancel) = self.active_cancel.take() {
             prev_cancel.store(true, Ordering::Relaxed);
         }
@@ -1490,6 +1520,125 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn start_mask_detection(&mut self, point_uv: [f32; 2]) {
+        let Some((path, raw)) = self
+            .loaded
+            .as_ref()
+            .map(|loaded| (loaded.path.clone(), Arc::clone(&loaded.raw)))
+        else {
+            return;
+        };
+        self.cancel_mask_detection();
+        let generation = self.mask_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_mask_cancel = Some(Arc::clone(&cancel));
+        self.mask_detection_processing = true;
+        self.mask_detection_error = None;
+        self.last_mask_detection_ms = None;
+        let request = mask_worker::Request::SegmentPoint {
+            generation,
+            path,
+            raw,
+            proxy_max_edge: 1024,
+            point_uv,
+            cancel,
+        };
+        if let Err(error) = self.mask_tx.send(request) {
+            self.active_mask_cancel = None;
+            self.mask_detection_processing = false;
+            self.mask_detection_error = Some(format!("Mask worker is unavailable: {error}"));
+        }
+    }
+
+    fn cancel_mask_detection(&mut self) {
+        if let Some(cancel) = self.active_mask_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+            self.mask_generation.fetch_add(1, Ordering::SeqCst);
+        }
+        self.mask_detection_processing = false;
+    }
+
+    fn poll_mask_responses(&mut self) {
+        let current_generation = self.mask_generation.load(Ordering::SeqCst);
+        while let Ok(response) = self.mask_rx.try_recv() {
+            match response {
+                mask_worker::Response::Complete {
+                    generation,
+                    path,
+                    width,
+                    height,
+                    coverage,
+                    elapsed_ms,
+                } => {
+                    if generation != current_generation
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    let raster = match compress_mask_raster(width, height, &coverage) {
+                        Ok(raster) => raster,
+                        Err(error) => {
+                            self.active_mask_cancel = None;
+                            self.mask_detection_processing = false;
+                            self.mask_detection_error =
+                                Some(format!("Could not store generated mask: {error}"));
+                            continue;
+                        }
+                    };
+                    let Some(id) = self
+                        .doc
+                        .masks
+                        .iter()
+                        .map(|mask| mask.id)
+                        .max()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                    else {
+                        self.active_mask_cancel = None;
+                        self.mask_detection_processing = false;
+                        self.mask_detection_error = Some("No available mask IDs.".into());
+                        continue;
+                    };
+                    self.doc.masks.push(MaskLayer {
+                        id,
+                        label: format!("AI Selection {}", self.doc.masks.len() + 1),
+                        kind: MaskKind::AiSelection,
+                        develop_override: DevelopParams::default(),
+                        enabled: true,
+                        brush_strokes: Vec::new(),
+                        segmentation: Some(raster),
+                        segmentation_model_id: Some(
+                            rawsuite_develop_ai::SEGMENTATION_MODEL_ID.to_string(),
+                        ),
+                        invert: false,
+                    });
+                    self.mask_editor_selected = Some(id);
+                    self.mask_overlay_key = None;
+                    self.active_mask_cancel = None;
+                    self.mask_detection_processing = false;
+                    self.mask_detection_error = None;
+                    self.last_mask_detection_ms = Some(elapsed_ms);
+                    self.mark_dirty_and_push_history_labeled(None, Some("AI Mask Selection"));
+                }
+                mask_worker::Response::Failed {
+                    generation,
+                    path,
+                    error,
+                } => {
+                    if generation != current_generation
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    self.active_mask_cancel = None;
+                    self.mask_detection_processing = false;
+                    self.mask_detection_error = Some(error.clone());
+                    self.show_toast(format!("Mask segmentation failed: {error}"), true);
+                }
+            }
+        }
+    }
+
     fn sync_ai_preview(&mut self) {
         let Some((path, raw, proxy_max_edge)) = self.loaded.as_ref().map(|loaded| {
             (
@@ -1531,7 +1680,7 @@ impl RawSuiteDevelopApp {
                 None
             },
             mask_id: params.mask_id,
-            mask_revision: brush_mask_revision(selected_mask),
+            mask_revision: mask_layer_revision(selected_mask),
         };
         if self.last_ai_key.as_ref() == Some(&key) {
             return;
@@ -1563,8 +1712,8 @@ impl RawSuiteDevelopApp {
             self.ai_preview_error = Some("AI Denoise strength must be between 0 and 200%.".into());
             return;
         }
-        let mask_strokes = match ai_denoise_mask_strokes(&params, &self.doc.masks) {
-            Ok(strokes) => strokes,
+        let mask_layer = match ai_denoise_mask_layer(&params, &self.doc.masks) {
+            Ok(mask_layer) => mask_layer,
             Err(error) => {
                 self.ai_preview_error = Some(error);
                 return;
@@ -1584,7 +1733,7 @@ impl RawSuiteDevelopApp {
             proxy_max_edge,
             region,
             strength: params.strength,
-            mask_strokes,
+            mask_layer,
             cancel,
         };
         if let Err(error) = self.ai_tx.send(request) {
@@ -1914,7 +2063,7 @@ impl RawSuiteDevelopApp {
         };
         if self.doc.masks.iter().any(|mask| {
             mask.enabled
-                && (!matches!(&mask.kind, MaskKind::Brush)
+                && (!matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
                     || mask.develop_override != DevelopParams::default())
         }) {
             self.show_toast(
@@ -1942,8 +2091,8 @@ impl RawSuiteDevelopApp {
             );
             return false;
         }
-        let ai_mask_strokes = match ai_denoise_mask_strokes(&ai_params, &self.doc.masks) {
-            Ok(strokes) => strokes,
+        let ai_mask_layer = match ai_denoise_mask_layer(&ai_params, &self.doc.masks) {
+            Ok(mask_layer) => mask_layer,
             Err(error) if ai_params.enabled => {
                 self.show_toast(error, true);
                 return false;
@@ -1993,8 +2142,8 @@ impl RawSuiteDevelopApp {
                             ai_params.strength,
                             &cancel,
                         )?;
-                        let linear_rgb = if let Some(strokes) = ai_mask_strokes.as_deref() {
-                            let mask = rasterize_brush_strokes(strokes, raw.width, raw.height)
+                        let linear_rgb = if let Some(mask_layer) = ai_mask_layer.as_ref() {
+                            let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
                                 .map_err(|error| error.to_string())?;
                             apply_masked_rgb(&raw.data, &denoised_rgb, &mask)
                                 .map_err(|error| error.to_string())?
@@ -2292,6 +2441,7 @@ impl eframe::App for RawSuiteDevelopApp {
         self.poll_folder_updates();
         self.poll_decode_responses();
         self.poll_ai_responses();
+        self.poll_mask_responses();
         self.poll_export_responses();
         self.poll_thumb_responses(&ctx);
 
@@ -3146,11 +3296,13 @@ impl RawSuiteDevelopApp {
 
 impl Drop for RawSuiteDevelopApp {
     fn drop(&mut self) {
+        self.cancel_mask_detection();
         if let Some(cancel) = self.active_ai_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
         let _ = save_ui_state(&self.app_paths, &self.ui_state);
         let _ = self.ai_tx.send(ai_worker::Request::Shutdown);
+        let _ = self.mask_tx.send(mask_worker::Request::Shutdown);
         let _ = self.decode_tx.send(DecodeRequest::Shutdown);
         self.free_loaded_egui_textures();
     }
@@ -3347,28 +3499,30 @@ mod tests {
                 radius: 0.1,
                 hardness: 0.75,
             }],
+            segmentation: None,
+            segmentation_model_id: None,
+            invert: false,
         };
 
         assert_eq!(
-            ai_denoise_mask_strokes(&params, std::slice::from_ref(&brush_mask)).unwrap(),
-            Some(brush_mask.brush_strokes.clone())
+            ai_denoise_mask_layer(&params, std::slice::from_ref(&brush_mask)).unwrap(),
+            Some(brush_mask.clone())
         );
-        assert!(ai_denoise_mask_strokes(&params, &[]).is_err());
+        assert!(ai_denoise_mask_layer(&params, &[]).is_err());
 
         let mut disabled_mask = brush_mask.clone();
         disabled_mask.enabled = false;
-        assert!(ai_denoise_mask_strokes(&params, &[disabled_mask]).is_err());
+        assert!(ai_denoise_mask_layer(&params, &[disabled_mask]).is_err());
 
         let mut empty_mask = brush_mask;
         empty_mask.brush_strokes.clear();
-        assert!(ai_denoise_mask_strokes(&params, &[empty_mask]).is_err());
+        assert!(ai_denoise_mask_layer(&params, &[empty_mask]).is_err());
     }
 
     #[test]
     fn ai_denoise_without_mask_targets_whole_image() {
         assert_eq!(
-            ai_denoise_mask_strokes(&rawsuite_develop_core::AiDenoiseParams::default(), &[])
-                .unwrap(),
+            ai_denoise_mask_layer(&rawsuite_develop_core::AiDenoiseParams::default(), &[]).unwrap(),
             None
         );
     }

@@ -16,6 +16,10 @@ see the [subject detection and masking plan](plans/2026-12-01-subject-detection-
 - Create source-aligned brush masks in the Masks Inspector section; paint/add or subtract strokes,
   configure feathering for new strokes, show the selected mask overlay, and select an enabled
   nonempty brush mask for AI Denoise.
+- Use **AI Select** to click a subject or other region in the viewport and generate a local
+  point-prompted MobileSAM mask. Inspect the overlay, invert it to its complement, or refine it
+  with brush strokes. This is not semantic class detection and does not automatically label sky,
+  subject, or object types.
 - Export the edited image with AI Denoise run at source resolution before the existing GPU
   develop/export pipeline. A selected brush mask is applied identically at proxy preview and full
   source resolution.
@@ -46,6 +50,12 @@ The pinned model ID is persisted with the develop parameters. If an edit request
 available in the running app version, preview and export report the mismatch instead of changing
 the result implicitly.
 
+Point-prompted segmentation uses the bundled MobileSAM TinyViT ONNX encoder/decoder from the
+pinned `f706ad9c4eb7f219c00d9050e46328518ffb65d2` revision, licensed under Apache-2.0. The app
+verifies both model file hashes before loading them. Inference is local; model files and ONNX
+Runtime are required from the app's AI resources. The selected point proposes a region, not a
+guaranteed semantic class or perfect object boundary.
+
 ## Processing Path
 
 ```text
@@ -72,11 +82,12 @@ model's multiple-of-eight input requirement; overlapping outputs are combined wi
 weighting window. This reduces tile-edge discontinuities, but does not by itself establish
 seam-free output for every image or model revision.
 
-When a brush mask is selected, its normalized source-image strokes are rasterized at the current
-processing resolution and blend the model output with the original only where mask coverage is
-nonzero. Feather is configurable for each new stroke and is persisted with the stroke. Crop,
-rotation, scale, and shear affect viewport painting coordinates; the persisted stroke geometry
-remains source-aligned, so preview and export use the same mask.
+When a mask is selected, its generated segmentation coverage and normalized source-image brush
+strokes are rasterized at the current processing resolution and blend the model output with the
+original only where mask coverage is nonzero. Generated coverage may be inverted to select its
+complement. Feather is configurable for each new brush stroke and is persisted with the stroke.
+Crop, rotation, scale, and shear affect viewport selection/painting coordinates; persisted mask
+data remains source-aligned, so preview and export use the same mask.
 
 Strength is a blend against the original:
 
@@ -121,10 +132,11 @@ the existing shader denoiser remains available and retains its behavior. AI sett
 edits participate in edit history. Inspector collapse state is stored in `UiState`; it is UI state
 rather than an image-processing parameter.
 
-The mask foundation currently supports manual brush masks for AI Denoise only. Other mask types
-and brush masks with local Develop overrides are not rendered as local adjustments; export fails
-visibly for enabled unsupported local-adjustment masks. Automatic segmentation, feathering,
-inversion, mask combination, and AI Sharpen integration are not implemented.
+The shared mask foundation currently supports manual brush masks and point-prompted AI selections
+as AI Denoise inputs. Other mask types and masks with local Develop overrides are not rendered as
+local adjustments; export fails visibly for enabled unsupported local-adjustment masks. Semantic
+class detection (including dedicated sky/subject labels), mask combination, and AI Sharpen
+integration are not implemented.
 
 ## Validation and Known Gaps
 

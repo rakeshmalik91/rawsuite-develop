@@ -293,7 +293,7 @@ impl RawSuiteDevelopApp {
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut selected_mask, None, "Whole image");
                         for mask in self.doc.masks.iter().filter(|mask| {
-                            matches!(&mask.kind, MaskKind::Brush)
+                            matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
                         }) {
                             ui.selectable_value(
                                 &mut selected_mask,
@@ -766,6 +766,9 @@ impl RawSuiteDevelopApp {
                         develop_override: DevelopParams::default(),
                         enabled: true,
                         brush_strokes: Vec::new(),
+                        segmentation: None,
+                        segmentation_model_id: None,
+                        invert: false,
                     });
                     self.mask_editor_selected = Some(id);
                     self.mask_paint_mode = true;
@@ -774,8 +777,49 @@ impl RawSuiteDevelopApp {
                     self.show_toast("No available mask IDs.", true);
                 }
             }
+            if ui
+                .add_enabled(
+                    has_image && !self.mask_detection_processing,
+                    egui::Button::new(if self.mask_segment_mode {
+                        "Stop AI Select"
+                    } else {
+                        "AI Select"
+                    }),
+                )
+                .clicked()
+            {
+                self.mask_segment_mode = !self.mask_segment_mode;
+                self.mask_paint_mode = false;
+                self.mask_stroke_active = false;
+                self.mask_detection_error = None;
+            }
             ui.checkbox(&mut self.mask_overlay_visible, "Show overlay");
         });
+
+        if self.mask_segment_mode {
+            ui.label(
+                RichText::new("Click a subject, object, sky, or background area in the image.")
+                    .weak()
+                    .size(10.5),
+            );
+        }
+        if self.mask_detection_processing {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Segmenting selection…");
+                if ui.button("Cancel").clicked() {
+                    self.cancel_mask_detection();
+                }
+            });
+        } else if let Some(error) = &self.mask_detection_error {
+            ui.label(RichText::new(error).color(Color32::LIGHT_RED).size(10.5));
+        } else if let Some(elapsed_ms) = self.last_mask_detection_ms {
+            ui.label(
+                RichText::new(format!("AI selection ready · {elapsed_ms:.0} ms"))
+                    .weak()
+                    .size(10.5),
+            );
+        }
 
         if self.doc.masks.is_empty() {
             ui.label(RichText::new("Create a brush mask, then paint on the image.").weak());
@@ -811,7 +855,7 @@ impl RawSuiteDevelopApp {
                 .masks
                 .iter()
                 .find(|mask| Some(mask.id) == selected_id)
-                .is_some_and(|mask| !matches!(&mask.kind, MaskKind::Brush))
+                .is_some_and(|mask| !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection))
             {
                 self.mask_paint_mode = false;
             }
@@ -825,10 +869,21 @@ impl RawSuiteDevelopApp {
         else {
             return;
         };
-        let is_brush = matches!(&self.doc.masks[mask_index].kind, MaskKind::Brush);
+        let is_brush = matches!(
+            &self.doc.masks[mask_index].kind,
+            MaskKind::Brush | MaskKind::AiSelection
+        );
         let mut enabled = self.doc.masks[mask_index].enabled;
         if ui.checkbox(&mut enabled, "Mask enabled").changed() {
             self.doc.masks[mask_index].enabled = enabled;
+            self.mark_dirty_and_push_history(None);
+        }
+        let mut inverted = self.doc.masks[mask_index].invert;
+        if ui
+            .checkbox(&mut inverted, "Invert mask (background)")
+            .changed()
+        {
+            self.doc.masks[mask_index].invert = inverted;
             self.mark_dirty_and_push_history(None);
         }
 
@@ -846,14 +901,14 @@ impl RawSuiteDevelopApp {
                 self.mask_stroke_active = false;
                 self.mask_editor_selected = Some(self.doc.masks[mask_index].id);
             }
+            let has_mask_data = self.doc.masks[mask_index].segmentation.is_some()
+                || !self.doc.masks[mask_index].brush_strokes.is_empty();
             if ui
-                .add_enabled(
-                    !self.doc.masks[mask_index].brush_strokes.is_empty(),
-                    egui::Button::new("Clear"),
-                )
+                .add_enabled(has_mask_data, egui::Button::new("Clear"))
                 .clicked()
             {
                 self.doc.masks[mask_index].brush_strokes.clear();
+                self.doc.masks[mask_index].segmentation = None;
                 self.mask_stroke_active = false;
                 self.mark_dirty_and_push_history_labeled(None, Some("Clear Mask"));
             }
