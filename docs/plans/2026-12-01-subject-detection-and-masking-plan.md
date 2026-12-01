@@ -1,7 +1,7 @@
 # Subject Detection and Masking Plan — RawSuite: Develop
 
 **Revised:** 2026-12-01
-**Status:** Manual brush masks and local point-prompted AI selection implemented; semantic class detection remains future work
+**Status:** Manual and prompted masks, semantic Sky/Subject/Background detection, and mask-local Develop controls implemented; photographic quality validation remains
 **Scope:** Local, reusable spatial masks for subjects, objects, sky, and future selective editing
 
 ## Goal
@@ -11,22 +11,17 @@ selected object, background, or sky—and turn them into editable masks. The sam
 be consumable by AI Denoise, future AI Sharpen, and local Develop adjustments without coupling
 segmentation to any one effect.
 
-The reusable mask foundation is implemented: persisted brush strokes can be created, added to or
-subtracted from in the viewport, assigned a configurable feather edge, and selected as the region
-for AI Denoise. A local MobileSAM point-prompted selector can generate a mask from a clicked image
-location; generated masks can be inverted to select the complementary region and refined with
-brush strokes. Preview and full-resolution export use the same mask rasterizer and blend.
+The reusable mask foundation supports persisted brush/eraser strokes, per-stroke feathering,
+generated-mask feathering, inversion, rename, and translucent overlays. MobileSAM provides local
+point-prompted selection; bundled UPerNet ADE20K semantic segmentation provides Detect Sky,
+Detect Subject, and Detect Background actions. Mask-local Develop adjustments are rendered in
+preview and full-resolution export using the same source-aligned mask geometry.
 
-Point-prompted selection is not semantic class detection: it does not label regions as sky,
-person, animal, or background, nor does it automatically detect all objects. It proposes a
-region around the user's click; users should inspect and refine its boundaries. Dedicated semantic
-sky/subject detection, gradient/range masks, local Develop adjustments, and mask combination
-remain future work.
-
-The current AI Denoise integration accepts an enabled, nonempty brush or point-prompted selection
-mask. Missing, disabled, empty, or unsupported selections fail visibly rather than falling back
-to whole-image processing. Enabled masks with unsupported local-adjustment behavior also block
-export.
+Semantic targets are useful starting selections, not perfect object masks. Sky selects ADE20K's
+sky class. Background groups a documented set of scene-surface classes. Subject selects the
+remaining semantic classes, so it may include objects or structures that are not the photographer's
+intended subject. It does not separate multiple instances of one class. Inspect the overlay and
+refine it before relying on the result.
 
 ## Can Masks Be Reused for Denoise and Sharpen?
 
@@ -66,12 +61,21 @@ source and geometry while keeping effect-specific parameters, preview, and histo
   buildings, hair, clouds, reflections, and horizons. It must not be equated with a simple
   top-of-frame region.
 
-The current prompt-driven selection supports choosing a region by clicking it, without assigning
-a semantic class. Inverting that selection provides its complement, which can be useful for
-background work but is not equivalent to a dedicated background detector. Start any future
-semantic detector with a small, explicit set of useful mask types (such as Sky or Subject) rather
-than an unbounded “detect anything” claim. Evaluate open-vocabulary selection only if the models,
-licensing, latency, and reliability justify it.
+The prompt-driven selector chooses a region by clicking it without assigning a semantic class.
+The bundled local semantic detector adds only three explicit targets: Sky, Subject, and
+Background. Its background grouping includes ADE20K class IDs 0 (wall), 2 (sky), 3 (floor),
+4 (tree), 5 (ceiling), 6 (road), 9 (grass), 11 (sidewalk), 13 (earth), 16 (mountain), 21 (water),
+26 (sea), 29 (field), 34 (rock), 46 (sand), 52 (path), 54 (runway), 60 (river), 68 (hill),
+91 (dirt track), 94 (land), 113 (waterfall), and 128 (lake). Subject is the probability mass of
+all other classes. These broad classes are an initial, inspectable heuristic, not a bespoke
+photography taxonomy.
+
+UPerNet is a semantic segmentation model: it does not separate multiple people, animals, or other
+instances. It takes a fixed 512×512 input, so small details and boundaries may be lost. The
+bundled ONNX export is about 327 MB and runs locally through ONNX Runtime. The pinned upstream
+Hugging Face model card declares MIT; its revision, checksum, attribution, and the limitations of
+the conversion are recorded alongside the asset. Continue to verify model licensing and
+redistribution requirements when updating the weights.
 
 ## Proposed Data and Mask Contract
 
@@ -113,18 +117,21 @@ invite user review rather than trigger aggressive selective processing.
 
 ## Proposed UX
 
-1. **Implemented:** enter AI Select mode, click a subject/object/region in the viewport, and
-   generate a local mask with progress, cancellation, stale-request rejection, and visible errors.
-2. **Implemented:** inspect the overlay, invert the mask to its complement, or refine it with
-   add/subtract brush strokes. Point selection does not promise semantic class labels.
-3. **Implemented:** provide manual add/subtract brush painting, a configurable feather edge for
-   new strokes, a viewport overlay, and inversion of generated selection masks. Combining multiple
-   masks remains future work.
-4. Let the user apply the same mask to denoise, sharpen, or local adjustments while exposing
-   independent per-operation settings.
-5. Make before/after comparison possible per operation and provide a clear mask-off fallback.
-6. Persist masks with the edit document/sidecar and ensure copy/paste, history, and export behavior
-   are deterministic.
+1. **Implemented:** click a subject/object/region for local MobileSAM point-prompted selection,
+   or request semantic Sky, Subject, or Background masks through UPerNet.
+2. **Implemented:** show cancellable background inference with stale-request rejection and visible
+   errors. Inspect the translucent overlay, rename and enable/disable masks, invert, and refine
+   with Brush or Eraser strokes.
+3. **Implemented:** configure brush feathering and AI-mask edge feathering; store generated masks
+   source-aligned and preserve their model ID. Brush input sampling scales with brush radius and
+   retains the final pointer position to reduce unnecessary points without losing the stroke end.
+4. **Implemented:** enable mask-local Develop controls. Sliders, presets, and tone-curve edits
+   update the selected mask; preview and full-resolution export composite those local renders
+   through the transformed mask.
+5. **Implemented:** select a mask for AI Denoise independently of mask-local Develop settings.
+   Denoise retains its own strength and preview/export behavior.
+6. **Future:** mask combination, operation-specific before/after controls, and reuse for AI
+   Sharpen require separate design and validation.
 
 Do not make AI detection mandatory for ordinary editing. Manual brush, gradient, and range masks
 should remain useful if the AI model is unavailable or disabled.
@@ -142,26 +149,24 @@ should remain useful if the AI model is unavailable or disabled.
 - Ensure app preview and CLI/export consume the same persisted masks. If a render path cannot
   honor an enabled mask, fail visibly instead of exporting a misleading result.
 - Verify model weight license, provenance, offline operation, platform packaging, CPU fallback,
-  and resource use before selecting a model.
+  and resource use when updating the bundled model. Current inference is local and CPU-based.
 
 ## Phases and Exit Criteria
 
-1. **Prompted-selection prototype:** MobileSAM TinyViT point-prompted segmentation, persisted
-   generated coverage, viewport overlays, complement inversion, and add/subtract brush refinement
-   are implemented. Selection quality still needs photographic boundary/artifact validation.
-2. **Mask contract and effect integration:** Persisted mask metadata and preview/export mask
-   rasterization are implemented for AI Denoise; verify transformed crops and full-resolution
-   alignment on representative images.
-3. **Semantic detection feasibility:** Compare local semantic, instance, and salient-subject
-   candidates on an evaluation set before promising named Sky/Subject classes or automatic
-   detection. Check accuracy, license, latency, and memory.
-4. **Operation-neutral API:** Make the same masks available to the renderer without embedding
-   denoise/sharpen behavior in the segmentation layer.
-5. **First effect integration:** AI Denoise is the initial consumer behind an opt-in mask selector.
-   Preview/export parity has plumbing and focused unit coverage; photographic boundary/artifact
-   validation remains required before production use or another effect.
-6. **Cross-operation reuse and release:** Apply the proven contract to AI Denoise, AI Sharpen, and
-   local adjustments independently. Ship only validated mask classes and supported input types.
+1. **Implemented:** MobileSAM point prompting, persisted generated coverage, overlays, inversion,
+   and add/subtract brush refinement.
+2. **Implemented:** source-aligned masks with transformed preview/export rasterization, mask-local
+   Develop rendering, and an AI Denoise mask input.
+3. **Implemented experimentally:** bundled UPerNet ADE20K class masks for Sky, Subject, and
+   Background with pinned model provenance and local inference.
+4. **Implemented:** shared mask data is independent of denoise/local Develop behavior; each
+   consumer keeps its own controls.
+5. **Validation remaining:** test semantic boundaries and mask-local output on representative
+   photography, including crop/rotation/shear and full-resolution exports. Existing unit tests
+   verify class grouping, feathering, crop mapping, brush behavior, and pixel blending; they do not
+   establish photographic accuracy.
+6. **Future:** evaluate instance segmentation, mask combination, and AI Sharpen reuse only after
+   quality, performance, and license review.
 
 ## Relationship to Other Plans
 

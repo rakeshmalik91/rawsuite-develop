@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -5,6 +6,8 @@ use std::sync::{Mutex, OnceLock};
 use ort::session::Session;
 use ort::value::Tensor;
 use sha2::{Digest, Sha256};
+
+use crate::ort_environment;
 
 pub const SEGMENTATION_MODEL_ID: &str =
     "MobileSAM-TinyViT@f706ad9c4eb7f219c00d9050e46328518ffb65d2";
@@ -14,15 +17,183 @@ pub const SEGMENTATION_ENCODER_SHA256: &str =
     "8c1494f7dc70b61b15bc7ab8e4291804d47294d881da137b099b04c1776535dd";
 pub const SEGMENTATION_DECODER_SHA256: &str =
     "23c11087a0c1930d863ba37fdf0f2b0080f5a94269191f679ffd16b8415f0a38";
+pub const SEMANTIC_MODEL_ID: &str =
+    "openmmlab/upernet-swin-small@bbf0728d41ee1595c6add925c233c5780a26c126";
+pub const SEMANTIC_MODEL_FILE: &str = "upernet-ade20k-swin-small.onnx";
+pub const SEMANTIC_MODEL_SHA256: &str =
+    "e712007be96da4d47feaefbb83041d7dcb7c760ac4f33cd3514b6c1eccf012eb";
 
 const MODEL_INPUT_SIZE: usize = 1024;
 const MODEL_MASK_INPUT_SIZE: usize = 256;
+const SEMANTIC_INPUT_SIZE: usize = 512;
+const SEMANTIC_CLASS_COUNT: usize = 150;
+const SEMANTIC_SKY_CLASS: usize = 2;
+const SEMANTIC_BACKGROUND_CLASSES: &[usize] = &[
+    0, 2, 3, 4, 5, 6, 9, 11, 13, 16, 21, 26, 29, 34, 46, 52, 54, 60, 68, 91, 94, 113, 128,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticMaskTarget {
+    Sky,
+    Subject,
+    Background,
+}
+
+impl SemanticMaskTarget {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sky => "Sky",
+            Self::Subject => "Subject",
+            Self::Background => "Background",
+        }
+    }
+}
 
 struct Segmenter {
-    _environment: ort::environment::Environment,
     encoder: Session,
     decoder: Session,
     mask_output_index: usize,
+}
+
+struct SemanticSegmenter {
+    session: Session,
+}
+
+impl SemanticSegmenter {
+    fn load(model_path: &Path) -> Result<Self, String> {
+        verify_model(model_path, SEMANTIC_MODEL_SHA256)?;
+        let runtime_path = model_path.with_file_name("onnxruntime.dll");
+        let environment = ort_environment(&runtime_path)?;
+        let threads = std::thread::available_parallelism()
+            .map(|count| count.get().min(4))
+            .unwrap_or(4);
+        let session = Session::builder(&environment)
+            .map_err(|error| format!("Unable to create semantic segmentation session: {error}"))?
+            .with_intra_threads(threads)
+            .map_err(|error| format!("Unable to configure semantic segmentation session: {error}"))?
+            .commit_from_file(model_path)
+            .map_err(|error| format!("Unable to load semantic segmentation model: {error}"))?;
+        require_input(&session, "pixel_values")?;
+        if !session
+            .outputs()
+            .iter()
+            .any(|output| output.name() == "logits")
+        {
+            return Err("Semantic segmentation model is missing its 'logits' output".into());
+        }
+        Ok(Self { session })
+    }
+
+    fn segment(
+        &mut self,
+        rgb: &[f32],
+        width: u32,
+        height: u32,
+        target: SemanticMaskTarget,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        let pixel_count = (width as usize)
+            .checked_mul(height as usize)
+            .ok_or_else(|| "Semantic segmentation image dimensions overflow".to_string())?;
+        if width == 0 || height == 0 || rgb.len() != pixel_count.saturating_mul(3) {
+            return Err("Semantic segmentation received an invalid RGB image".into());
+        }
+        if rgb.iter().any(|value| !value.is_finite()) {
+            return Err("Semantic segmentation input contains non-finite pixels".into());
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Semantic segmentation cancelled".into());
+        }
+
+        let exposure_scale = rgb.iter().copied().fold(1.0_f32, f32::max);
+        let srgb = resize_linear_rgb_to_srgb(
+            rgb,
+            width as usize,
+            height as usize,
+            SEMANTIC_INPUT_SIZE,
+            SEMANTIC_INPUT_SIZE,
+            exposure_scale,
+        );
+        let plane_size = SEMANTIC_INPUT_SIZE * SEMANTIC_INPUT_SIZE;
+        let means = [0.485_f32, 0.456, 0.406];
+        let stds = [0.229_f32, 0.224, 0.225];
+        let mut input = vec![0.0_f32; plane_size * 3];
+        for pixel in 0..plane_size {
+            for channel in 0..3 {
+                input[channel * plane_size + pixel] =
+                    (srgb[pixel * 3 + channel] / 255.0 - means[channel]) / stds[channel];
+            }
+        }
+        let tensor = Tensor::from_array((
+            [1_usize, 3, SEMANTIC_INPUT_SIZE, SEMANTIC_INPUT_SIZE],
+            input.into_boxed_slice(),
+        ))
+        .map_err(|error| format!("Unable to prepare semantic segmentation input: {error}"))?;
+        let output_index = self
+            .session
+            .outputs()
+            .iter()
+            .position(|output| output.name() == "logits")
+            .ok_or_else(|| {
+                "Semantic segmentation model is missing its 'logits' output".to_string()
+            })?;
+        let outputs = self
+            .session
+            .run(ort::inputs!["pixel_values" => tensor])
+            .map_err(|error| format!("Semantic segmentation inference failed: {error}"))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Semantic segmentation cancelled".into());
+        }
+        let (shape, logits) = outputs[output_index]
+            .try_extract_tensor::<f32>()
+            .map_err(|error| format!("Unable to read semantic segmentation logits: {error}"))?;
+        if shape.len() != 4
+            || shape[0] != 1
+            || shape[1] != SEMANTIC_CLASS_COUNT as i64
+            || shape[2] <= 0
+            || shape[3] <= 0
+            || logits.len() != SEMANTIC_CLASS_COUNT * shape[2] as usize * shape[3] as usize
+        {
+            return Err(
+                "Semantic segmentation model returned unsupported logits dimensions".into(),
+            );
+        }
+        let logits_width = shape[3] as usize;
+        let logits_height = shape[2] as usize;
+        let class_plane = logits_width * logits_height;
+        let mut coverage = vec![0.0_f32; class_plane];
+        for pixel in 0..class_plane {
+            let max_logit = (0..SEMANTIC_CLASS_COUNT)
+                .map(|class| logits[class * class_plane + pixel])
+                .fold(f32::NEG_INFINITY, f32::max);
+            let mut total = 0.0_f32;
+            let mut selected = 0.0_f32;
+            for class in 0..SEMANTIC_CLASS_COUNT {
+                let probability = (logits[class * class_plane + pixel] - max_logit).exp();
+                total += probability;
+                let is_selected = match target {
+                    SemanticMaskTarget::Sky => class == SEMANTIC_SKY_CLASS,
+                    SemanticMaskTarget::Subject => !SEMANTIC_BACKGROUND_CLASSES.contains(&class),
+                    SemanticMaskTarget::Background => SEMANTIC_BACKGROUND_CLASSES.contains(&class),
+                };
+                if is_selected {
+                    selected += probability;
+                }
+            }
+            coverage[pixel] = selected / total.max(f32::MIN_POSITIVE);
+        }
+        let coverage = resize_plane(
+            &coverage,
+            logits_width,
+            logits_height,
+            width as usize,
+            height as usize,
+        );
+        Ok(coverage
+            .into_iter()
+            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect())
+    }
 }
 
 impl Segmenter {
@@ -30,16 +201,7 @@ impl Segmenter {
         verify_model(encoder_path, SEGMENTATION_ENCODER_SHA256)?;
         verify_model(decoder_path, SEGMENTATION_DECODER_SHA256)?;
         let runtime_path = encoder_path.with_file_name("onnxruntime.dll");
-        let environment = ort::init_from(&runtime_path)
-            .map_err(|error| {
-                format!(
-                    "Unable to load ONNX Runtime from {}: {error}",
-                    runtime_path.display()
-                )
-            })?
-            .with_name("RawSuite Develop Segmentation")
-            .build()
-            .map_err(|error| format!("Unable to initialize segmentation runtime: {error}"))?;
+        let environment = ort_environment(&runtime_path)?;
 
         let threads = std::thread::available_parallelism()
             .map(|count| count.get().min(4))
@@ -77,7 +239,6 @@ impl Segmenter {
         }
 
         Ok(Self {
-            _environment: environment,
             encoder,
             decoder,
             mask_output_index,
@@ -208,6 +369,7 @@ impl Segmenter {
 }
 
 static SEGMENTER: OnceLock<Mutex<Option<Segmenter>>> = OnceLock::new();
+static SEMANTIC_SEGMENTER: OnceLock<Mutex<Option<SemanticSegmenter>>> = OnceLock::new();
 
 pub fn segment_point_linear_rgb(
     encoder_path: &Path,
@@ -231,6 +393,27 @@ pub fn segment_point_linear_rgb(
         .segment(rgb, width, height, point_uv, cancel)
 }
 
+pub fn segment_semantic_linear_rgb(
+    model_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    target: SemanticMaskTarget,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let segmenter = SEMANTIC_SEGMENTER.get_or_init(|| Mutex::new(None));
+    let mut segmenter = segmenter
+        .lock()
+        .map_err(|_| "Semantic segmentation runtime lock was poisoned".to_string())?;
+    if segmenter.is_none() {
+        *segmenter = Some(SemanticSegmenter::load(model_path)?);
+    }
+    segmenter
+        .as_mut()
+        .expect("semantic segmenter initialized")
+        .segment(rgb, width, height, target, cancel)
+}
+
 fn require_input(session: &Session, name: &str) -> Result<(), String> {
     if session.inputs().iter().any(|input| input.name() == name) {
         Ok(())
@@ -240,13 +423,28 @@ fn require_input(session: &Session, name: &str) -> Result<(), String> {
 }
 
 fn verify_model(path: &Path, expected_digest: &str) -> Result<(), String> {
-    let bytes = std::fs::read(path).map_err(|error| {
+    let file = std::fs::File::open(path).map_err(|error| {
         format!(
             "Unable to read segmentation model {}: {error}",
             path.display()
         )
     })?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let mut reader = std::io::BufReader::new(file);
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).map_err(|error| {
+            format!(
+                "Unable to read segmentation model {}: {error}",
+                path.display()
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = format!("{:x}", hasher.finalize());
     if digest != expected_digest {
         return Err(format!(
             "Segmentation model checksum mismatch for {} (expected {expected_digest}, got {digest})",
@@ -362,5 +560,36 @@ mod tests {
         assert_eq!(mask.len(), 128 * 96);
         assert!(mask.iter().any(|value| *value > 200));
         assert!(mask.iter().any(|value| *value < 50));
+    }
+
+    #[test]
+    fn semantic_targets_include_sky_and_partition_subject_from_background() {
+        assert_eq!(SemanticMaskTarget::Sky.label(), "Sky");
+        assert_eq!(SemanticMaskTarget::Subject.label(), "Subject");
+        assert_eq!(SemanticMaskTarget::Background.label(), "Background");
+        assert!(SEMANTIC_BACKGROUND_CLASSES.contains(&SEMANTIC_SKY_CLASS));
+        assert!(SEMANTIC_BACKGROUND_CLASSES.contains(&0));
+        assert!(!SEMANTIC_BACKGROUND_CLASSES.contains(&12));
+    }
+
+    #[test]
+    fn bundled_semantic_model_returns_source_sized_coverage() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai")
+            .join(SEMANTIC_MODEL_FILE);
+        let image = vec![0.2_f32; 64 * 48 * 3];
+        let coverage = segment_semantic_linear_rgb(
+            &model,
+            &image,
+            64,
+            48,
+            SemanticMaskTarget::Background,
+            &AtomicBool::new(false),
+        )
+        .expect("bundled semantic segmentation model");
+        assert_eq!(coverage.len(), 64 * 48);
     }
 }

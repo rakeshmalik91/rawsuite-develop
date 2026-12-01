@@ -14,12 +14,19 @@ see the [subject detection and masking plan](plans/2026-12-01-subject-detection-
 - Adjust strength from 0% to 200%; double-click the slider to reset it to 100%.
 - Generate a background preview for the visible viewport region and cancel an active preview.
 - Create source-aligned brush masks in the Masks Inspector section; paint/add or subtract strokes,
-  configure feathering for new strokes, show the selected mask overlay, and select an enabled
-  nonempty brush mask for AI Denoise.
+  configure 0–300% brush feathering for new strokes (falloff up to three brush radii), show the
+  selected mask with a translucent overlay, and select an enabled nonempty brush mask for AI
+  Denoise. Brush mode adds coverage; Eraser subtracts it.
 - Use **AI Select** to click a subject or other region in the viewport and generate a local
   point-prompted MobileSAM mask. Inspect the overlay, invert it to its complement, or refine it
   with brush strokes. This is not semantic class detection and does not automatically label sky,
   subject, or object types.
+- Use **Detect Sky**, **Detect Subject**, or **Detect Background** to create a semantic mask with
+  the bundled UPerNet ADE20K model. These are broad class groupings, not instance masks; inspect
+  and refine the result.
+- Enable **Edit Develop controls on this mask** to make Develop sliders, presets, and tone-curve
+  edits local to that mask. Local edits render in preview and full-resolution export.
+- Set generated-mask edge feathering from 0 to 128 pixels at the stored mask resolution.
 - Export the edited image with AI Denoise run at source resolution before the existing GPU
   develop/export pipeline. A selected brush mask is applied identically at proxy preview and full
   source resolution.
@@ -56,6 +63,15 @@ verifies both model file hashes before loading them. Inference is local; model f
 Runtime are required from the app's AI resources. The selected point proposes a region, not a
 guaranteed semantic class or perfect object boundary.
 
+Semantic detection uses `openmmlab/upernet-swin-small`, pinned to revision
+`bbf0728d41ee1595c6add925c233c5780a26c126`, exported as
+`rawsuite-develop-app/resources/ai/upernet-ade20k-swin-small.onnx` (SHA-256
+`e712007be96da4d47feaefbb83041d7dcb7c760ac4f33cd3514b6c1eccf012eb`). The pinned upstream
+Hugging Face model card declares MIT; `UPERNET-ADE20K-LICENSE.txt` and
+`UPERNET-ADE20K-NOTICE.txt` accompany the redistributed asset. The ONNX export uses fixed 512×512
+input and emits 150 class logits at 128×128 resolution; the checkpoint is about 327 MB. This
+semantic model is separate from the point-prompted MobileSAM model.
+
 ## Processing Path
 
 ```text
@@ -88,6 +104,25 @@ original only where mask coverage is nonzero. Generated coverage may be inverted
 complement. Feather is configurable for each new brush stroke and is persisted with the stroke.
 Crop, rotation, scale, and shear affect viewport selection/painting coordinates; persisted mask
 data remains source-aligned, so preview and export use the same mask.
+Brush drags sample points at spacing proportional to brush radius and append the final pointer
+position on release, reducing redundant raster work while preserving the stroke endpoint.
+
+Semantic Sky, Subject, and Background targets use ADE20K class probabilities. Sky selects class 2.
+Background is the grouped class set 0, 2, 3, 4, 5, 6, 9, 11, 13, 16, 21, 26, 29, 34, 46, 52, 54,
+60, 68, 91, 94, 113, and 128 (wall, sky, floor, tree, ceiling, road, grass, sidewalk, earth,
+mountain, water, sea, field, rock, sand, path, runway, river, hill, dirt track, land, waterfall,
+and lake). Subject is the probability mass of all remaining classes. The model predicts semantic
+classes rather than object instances; Subject may therefore include background structures or
+objects that are not the intended photographic subject. Inference resizes the source proxy to
+512×512, and the resulting mask is resized back to the proxy dimensions.
+
+When mask-local Develop is enabled, each enabled mask with a local override is independently
+developed from the same proxy input and composited over the global Develop result using that mask's
+transformed coverage. Full-resolution export prepares crop/rotation/shear geometry once, renders
+the global and local Develop values through the same tiled pipeline, then blends the output using
+source-aligned coverage mapped into the final image dimensions. Overlapping local masks composite
+in mask-list order. AI Denoise's separate selected-mask option remains an independent input and
+does not enable mask-local Develop.
 
 Strength is a blend against the original:
 
@@ -132,16 +167,16 @@ the existing shader denoiser remains available and retains its behavior. AI sett
 edits participate in edit history. Inspector collapse state is stored in `UiState`; it is UI state
 rather than an image-processing parameter.
 
-The shared mask foundation currently supports manual brush masks and point-prompted AI selections
-as AI Denoise inputs. Other mask types and masks with local Develop overrides are not rendered as
-local adjustments; export fails visibly for enabled unsupported local-adjustment masks. Semantic
-class detection (including dedicated sky/subject labels), mask combination, and AI Sharpen
-integration are not implemented.
+The shared mask foundation supports manual brush masks, point-prompted selections, and semantic
+Sky/Subject/Background masks. Mask-local Develop overrides are applied in preview and export.
+AI Denoise still uses its separate optional mask selector. Mask combination, instance-level
+selection, gradient/range masks, and AI Sharpen integration are not implemented.
 
 ## Validation and Known Gaps
 
 Current tests cover sRGB transfer round-tripping, noise-map behavior on a tiny flat image, strength
-extrapolation, a small model inference, preview crop/paste boundaries, and viewport-region
+extrapolation, point-model inference, semantic target grouping, preview crop/paste boundaries,
+brush and AI-mask feathering, transformed mask coverage, RGBA mask blending, and viewport-region
 selection. These checks establish basic execution and plumbing, not broad photographic quality.
 
 Before calling the feature production-ready, validate:

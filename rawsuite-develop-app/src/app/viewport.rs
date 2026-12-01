@@ -475,14 +475,26 @@ impl RawSuiteDevelopApp {
                 && let Some(stroke) = self.doc.masks[mask_index].brush_strokes.last_mut()
             {
                 let last = stroke.points.last().copied();
+                let min_edge = image_width.min(image_height).max(1) as f32;
                 if last.is_none_or(|last| {
-                    (last[0] - point[0]).abs() + (last[1] - point[1]).abs() > 0.0001
+                    let dx = (last[0] - point[0]) * image_width as f32 / min_edge;
+                    let dy = (last[1] - point[1]) * image_height as f32 / min_edge;
+                    dx.hypot(dy) > (self.mask_brush_radius * 0.2).max(0.0002)
                 }) {
                     stroke.points.push(point);
                 }
             }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) && self.mask_stroke_active {
+            if let Some(position) = response.interact_pointer_pos()
+                && interaction_clip.contains(position)
+                && img_rect.contains(position)
+                && let Some(point) = to_source_uv(position)
+                && let Some(stroke) = self.doc.masks[mask_index].brush_strokes.last_mut()
+                && stroke.points.last().is_none_or(|last| *last != point)
+            {
+                stroke.points.push(point);
+            }
             self.mask_stroke_active = false;
             self.mark_dirty_and_push_history_labeled(None, Some("Brush Mask Stroke"));
         }
@@ -591,7 +603,7 @@ impl RawSuiteDevelopApp {
         }
         let overlay_key = hasher.finish();
         if self.mask_overlay_key != Some(overlay_key) {
-            let overlay_scale = 1024.0 / image_width.max(image_height).max(1) as f32;
+            let overlay_scale = 512.0 / image_width.max(image_height).max(1) as f32;
             let overlay_width = ((image_width as f32 * overlay_scale).round() as u32).max(1);
             let overlay_height = ((image_height as f32 * overlay_scale).round() as u32).max(1);
             let Ok(source_coverage) = rasterize_mask_layer(mask, overlay_width, overlay_height)
@@ -622,7 +634,12 @@ impl RawSuiteDevelopApp {
                     );
                     let coverage =
                         sample_mask(&source_coverage, overlay_width, overlay_height, source_uv);
-                    pixels.push(Color32::from_rgba_unmultiplied(62, 220, 118, coverage));
+                    pixels.push(Color32::from_rgba_unmultiplied(
+                        62,
+                        220,
+                        118,
+                        (coverage as u16 * 112 / 255) as u8,
+                    ));
                 }
             }
             let image =

@@ -15,6 +15,14 @@ pub(super) enum Request {
         point_uv: [f32; 2],
         cancel: Arc<AtomicBool>,
     },
+    SegmentSemantic {
+        generation: u64,
+        path: PathBuf,
+        raw: Arc<RawImage>,
+        proxy_max_edge: u32,
+        target: rawsuite_develop_ai::SemanticMaskTarget,
+        cancel: Arc<AtomicBool>,
+    },
     Shutdown,
 }
 
@@ -26,6 +34,8 @@ pub(super) enum Response {
         height: u32,
         coverage: Vec<u8>,
         elapsed_ms: f32,
+        label: String,
+        model_id: String,
     },
     Failed {
         generation: u64,
@@ -43,16 +53,38 @@ pub(super) fn spawn_worker(
         .name("rawsuite-develop-mask-segmentation".into())
         .spawn(move || {
             while let Ok(request) = request_rx.recv() {
-                let Request::SegmentPoint {
-                    generation,
-                    path,
-                    raw,
-                    proxy_max_edge,
-                    point_uv,
-                    cancel,
-                } = request
-                else {
-                    break;
+                let (generation, path, raw, proxy_max_edge, target, cancel) = match request {
+                    Request::SegmentPoint {
+                        generation,
+                        path,
+                        raw,
+                        proxy_max_edge,
+                        point_uv,
+                        cancel,
+                    } => (
+                        generation,
+                        path,
+                        raw,
+                        proxy_max_edge,
+                        SegmentationTarget::Point(point_uv),
+                        cancel,
+                    ),
+                    Request::SegmentSemantic {
+                        generation,
+                        path,
+                        raw,
+                        proxy_max_edge,
+                        target,
+                        cancel,
+                    } => (
+                        generation,
+                        path,
+                        raw,
+                        proxy_max_edge,
+                        SegmentationTarget::Semantic(target),
+                        cancel,
+                    ),
+                    Request::Shutdown => break,
                 };
                 if cancel.load(Ordering::Relaxed) {
                     continue;
@@ -60,24 +92,56 @@ pub(super) fn spawn_worker(
                 let started = Instant::now();
                 let result = (|| {
                     let (width, height, rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
-                    let encoder = model_path(rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE)?;
-                    let decoder = model_path(rawsuite_develop_ai::SEGMENTATION_DECODER_FILE)?;
-                    let coverage = rawsuite_develop_ai::segment_point_linear_rgb(
-                        &encoder, &decoder, &rgb, width, height, point_uv, &cancel,
-                    )?;
-                    Ok::<_, String>((width, height, coverage))
+                    match target {
+                        SegmentationTarget::Point(point_uv) => {
+                            let encoder =
+                                model_path(rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE)?;
+                            let decoder =
+                                model_path(rawsuite_develop_ai::SEGMENTATION_DECODER_FILE)?;
+                            let coverage = rawsuite_develop_ai::segment_point_linear_rgb(
+                                &encoder, &decoder, &rgb, width, height, point_uv, &cancel,
+                            )?;
+                            Ok::<_, String>((
+                                width,
+                                height,
+                                coverage,
+                                "AI Selection".to_string(),
+                                rawsuite_develop_ai::SEGMENTATION_MODEL_ID.to_string(),
+                            ))
+                        }
+                        SegmentationTarget::Semantic(semantic_target) => {
+                            let model = model_path(rawsuite_develop_ai::SEMANTIC_MODEL_FILE)?;
+                            let coverage = rawsuite_develop_ai::segment_semantic_linear_rgb(
+                                &model,
+                                &rgb,
+                                width,
+                                height,
+                                semantic_target,
+                                &cancel,
+                            )?;
+                            Ok::<_, String>((
+                                width,
+                                height,
+                                coverage,
+                                semantic_target.label().to_string(),
+                                rawsuite_develop_ai::SEMANTIC_MODEL_ID.to_string(),
+                            ))
+                        }
+                    }
                 })();
                 if cancel.load(Ordering::Relaxed) {
                     continue;
                 }
                 let response = match result {
-                    Ok((width, height, coverage)) => Response::Complete {
+                    Ok((width, height, coverage, label, model_id)) => Response::Complete {
                         generation,
                         path,
                         width,
                         height,
                         coverage,
                         elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
+                        label,
+                        model_id,
                     },
                     Err(error) => Response::Failed {
                         generation,
@@ -91,6 +155,11 @@ pub(super) fn spawn_worker(
         })
         .expect("spawn mask segmentation worker");
     (request_tx, response_rx)
+}
+
+enum SegmentationTarget {
+    Point([f32; 2]),
+    Semantic(rawsuite_develop_ai::SemanticMaskTarget),
 }
 
 fn model_path(model_file: &str) -> Result<PathBuf, String> {

@@ -5,6 +5,7 @@ use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use crate::params::{BrushStroke, CropParams, MaskLayer, MaskRaster};
 
 const MAX_MASK_RASTER_PIXELS: usize = 64_000_000;
+const MAX_SEGMENTATION_FEATHER: f32 = 0.125;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MaskError {
@@ -142,6 +143,22 @@ pub fn rasterize_mask_layer(
         if base.len() != raster_len {
             return Err(MaskError::InvalidRaster);
         }
+        if !mask.segmentation_feather.is_finite()
+            || !(0.0..=MAX_SEGMENTATION_FEATHER).contains(&mask.segmentation_feather)
+        {
+            return Err(MaskError::InvalidRaster);
+        }
+        if mask.segmentation_feather > 0.0 {
+            let radius = (mask.segmentation_feather * raster.width.max(raster.height) as f32)
+                .round()
+                .max(1.0) as usize;
+            feather_mask(
+                &mut base,
+                raster.width as usize,
+                raster.height as usize,
+                radius,
+            );
+        }
         resize_mask(
             &base,
             raster.width as usize,
@@ -166,6 +183,85 @@ pub fn rasterize_mask_layer(
         .into_iter()
         .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
         .collect())
+}
+
+pub fn rasterize_mask_layer_for_output(
+    mask: &MaskLayer,
+    source_width: u32,
+    source_height: u32,
+    output_width: u32,
+    output_height: u32,
+    crop: &CropParams,
+) -> Result<Vec<u8>, MaskError> {
+    rasterize_mask_layer_for_output_with_center(
+        mask,
+        source_width,
+        source_height,
+        output_width,
+        output_height,
+        crop,
+        None,
+    )
+}
+
+pub fn rasterize_mask_layer_for_output_with_center(
+    mask: &MaskLayer,
+    source_width: u32,
+    source_height: u32,
+    output_width: u32,
+    output_height: u32,
+    crop: &CropParams,
+    rotation_center: Option<[f32; 2]>,
+) -> Result<Vec<u8>, MaskError> {
+    let source = rasterize_mask_layer(mask, source_width, source_height)?;
+    let output_len = (output_width as usize)
+        .checked_mul(output_height as usize)
+        .ok_or(MaskError::InvalidDimensions)?;
+    if output_width == 0 || output_height == 0 || output_len > MAX_MASK_RASTER_PIXELS {
+        return Err(MaskError::InvalidDimensions);
+    }
+    let mut output = vec![0; output_len];
+    for y in 0..output_height {
+        for x in 0..output_width {
+            let source_uv = output_uv_to_source_uv_with_center(
+                [
+                    (x as f32 + 0.5) / output_width as f32,
+                    (y as f32 + 0.5) / output_height as f32,
+                ],
+                source_width,
+                source_height,
+                crop,
+                rotation_center,
+            );
+            output[y as usize * output_width as usize + x as usize] = sample_mask(
+                &source,
+                source_width as usize,
+                source_height as usize,
+                source_uv,
+            );
+        }
+    }
+    Ok(output)
+}
+
+fn sample_mask(coverage: &[u8], width: usize, height: usize, uv: [f32; 2]) -> u8 {
+    if !(0.0..=1.0).contains(&uv[0]) || !(0.0..=1.0).contains(&uv[1]) {
+        return 0;
+    }
+    let x = uv[0] * width as f32 - 0.5;
+    let y = uv[1] * height as f32 - 0.5;
+    let x_floor = x.floor();
+    let y_floor = y.floor();
+    let x0 = (x_floor as isize).clamp(0, width as isize - 1) as usize;
+    let y0 = (y_floor as isize).clamp(0, height as isize - 1) as usize;
+    let x1 = (x_floor as isize + 1).clamp(0, width as isize - 1) as usize;
+    let y1 = (y_floor as isize + 1).clamp(0, height as isize - 1) as usize;
+    let fx = (x - x_floor).clamp(0.0, 1.0);
+    let fy = (y - y_floor).clamp(0.0, 1.0);
+    let top = coverage[y0 * width + x0] as f32 * (1.0 - fx) + coverage[y0 * width + x1] as f32 * fx;
+    let bottom =
+        coverage[y1 * width + x0] as f32 * (1.0 - fx) + coverage[y1 * width + x1] as f32 * fx;
+    (top * (1.0 - fy) + bottom * fy).round() as u8
 }
 
 fn resize_mask(
@@ -205,12 +301,22 @@ pub fn output_uv_to_source_uv(
     image_height: u32,
     crop: &CropParams,
 ) -> [f32; 2] {
+    output_uv_to_source_uv_with_center(output_uv, image_width, image_height, crop, None)
+}
+
+pub fn output_uv_to_source_uv_with_center(
+    output_uv: [f32; 2],
+    image_width: u32,
+    image_height: u32,
+    crop: &CropParams,
+    rotation_center: Option<[f32; 2]>,
+) -> [f32; 2] {
     let aspect = image_width as f32 / image_height.max(1) as f32;
     let region = crop.region.as_ref().cloned().unwrap_or_default();
-    let center = [
+    let center = rotation_center.unwrap_or([
         region.x + region.width * 0.5,
         region.y + region.height * 0.5,
-    ];
+    ]);
     let mut uv = [
         region.x + output_uv[0] * region.width,
         region.y + output_uv[1] * region.height,
@@ -303,13 +409,43 @@ pub fn apply_masked_rgb(
     Ok(output)
 }
 
+pub fn apply_masked_rgba8(
+    base: &[u8],
+    local: &[u8],
+    coverage: &[u8],
+) -> Result<Vec<u8>, MaskError> {
+    let expected_len = coverage
+        .len()
+        .checked_mul(4)
+        .ok_or(MaskError::BufferMismatch)?;
+    if base.len() != expected_len || local.len() != expected_len {
+        return Err(MaskError::BufferMismatch);
+    }
+    let mut output = Vec::with_capacity(expected_len);
+    for (base, local, coverage) in base
+        .chunks_exact(4)
+        .zip(local.chunks_exact(4))
+        .zip(coverage)
+        .map(|((base, local), coverage)| (base, local, coverage))
+    {
+        let amount = *coverage as f32 / 255.0;
+        for channel in 0..4 {
+            output.push(
+                (base[channel] as f32 * (1.0 - amount) + local[channel] as f32 * amount).round()
+                    as u8,
+            );
+        }
+    }
+    Ok(output)
+}
+
 fn validate_stroke(stroke: &BrushStroke) -> Result<(), MaskError> {
     if stroke.points.is_empty()
         || !stroke.radius.is_finite()
         || !(0.0..=0.5).contains(&stroke.radius)
         || stroke.radius == 0.0
         || !stroke.hardness.is_finite()
-        || !(0.0..=1.0).contains(&stroke.hardness)
+        || !(-2.0..=1.0).contains(&stroke.hardness)
         || stroke.points.iter().any(|point| {
             point
                 .iter()
@@ -329,24 +465,25 @@ fn stamp(
     radius: f32,
     stroke: &BrushStroke,
 ) {
-    let min_x = (center.0 - radius).floor().max(0.0) as usize;
-    let max_x = (center.0 + radius).ceil().min(width as f32) as usize;
-    let min_y = (center.1 - radius).floor().max(0.0) as usize;
-    let max_y = (center.1 + radius).ceil().min(height as f32) as usize;
-    let hard_radius = radius * stroke.hardness;
+    let falloff_radius = radius * (1.0 - stroke.hardness.min(0.0));
+    let min_x = (center.0 - falloff_radius).floor().max(0.0) as usize;
+    let max_x = (center.0 + falloff_radius).ceil().min(width as f32) as usize;
+    let min_y = (center.1 - falloff_radius).floor().max(0.0) as usize;
+    let max_y = (center.1 + falloff_radius).ceil().min(height as f32) as usize;
+    let hard_radius = radius * stroke.hardness.max(0.0);
 
     for y in min_y..max_y {
         for x in min_x..max_x {
             let distance =
                 ((x as f32 + 0.5 - center.0).powi(2) + (y as f32 + 0.5 - center.1).powi(2)).sqrt();
-            if distance > radius {
+            if distance > falloff_radius {
                 continue;
             }
             let amount = if distance <= hard_radius || stroke.hardness >= 1.0 {
                 1.0
             } else {
-                let t =
-                    ((distance - hard_radius) / (radius - hard_radius).max(1e-6)).clamp(0.0, 1.0);
+                let t = ((distance - hard_radius) / (falloff_radius - hard_radius).max(1e-6))
+                    .clamp(0.0, 1.0);
                 1.0 - t * t * (3.0 - 2.0 * t)
             };
             let index = y * width + x;
@@ -355,6 +492,56 @@ fn stamp(
             } else {
                 amount + coverage[index] * (1.0 - amount)
             };
+        }
+    }
+}
+
+fn feather_mask(mask: &mut [u8], width: usize, height: usize, radius: usize) {
+    let mut horizontal = vec![0; mask.len()];
+    let mut next = vec![0; mask.len()];
+    for _ in 0..3 {
+        blur_axis(mask, &mut horizontal, width, height, radius, true);
+        blur_axis(&horizontal, &mut next, width, height, radius, false);
+        mask.swap_with_slice(&mut next);
+    }
+}
+
+fn blur_axis(
+    input: &[u8],
+    output: &mut [u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    horizontal: bool,
+) {
+    let (outer, inner) = if horizontal {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let window = radius.saturating_mul(2).saturating_add(1) as u64;
+    for outer_index in 0..outer {
+        let line_start = if horizontal {
+            outer_index * width
+        } else {
+            outer_index
+        };
+        let stride = if horizontal { 1 } else { width };
+        let mut sum = 0_u64;
+        for offset in 0..=radius.saturating_mul(2) {
+            let sample = (offset as isize - radius as isize).clamp(0, inner as isize - 1) as usize;
+            sum += input[line_start + sample * stride] as u64;
+        }
+        for inner_index in 0..inner {
+            if inner_index > 0 {
+                let leaving = (inner_index as isize - radius as isize - 1)
+                    .clamp(0, inner as isize - 1) as usize;
+                let entering = (inner_index + radius).min(inner - 1);
+                sum -= input[line_start + leaving * stride] as u64;
+                sum += input[line_start + entering * stride] as u64;
+            }
+            let index = line_start + inner_index * stride;
+            output[index] = (sum / window).min(255) as u8;
         }
     }
 }
@@ -408,6 +595,20 @@ mod tests {
     }
 
     #[test]
+    fn brush_feather_can_extend_beyond_the_brush_radius() {
+        let stroke = BrushStroke {
+            radius: 0.1,
+            hardness: -1.0,
+            ..stroke(false, vec![[0.5, 0.5]])
+        };
+        let coverage = rasterize_brush_strokes(&[stroke], 100, 100).unwrap();
+        assert!(coverage[50 * 100 + 50] > 240);
+        assert!(coverage[50 * 100 + 50] < 255);
+        assert!(coverage[50 * 100 + 34] > 0);
+        assert_eq!(coverage[50 * 100 + 30], 0);
+    }
+
+    #[test]
     fn compressed_segmentation_mask_resizes_and_can_be_inverted() {
         let raster = compress_mask_raster(2, 2, &[0, 0, 255, 255]).unwrap();
         let mask = MaskLayer {
@@ -415,10 +616,12 @@ mod tests {
             label: "Selection".into(),
             kind: MaskKind::AiSelection,
             develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
             segmentation: Some(raster),
             segmentation_model_id: Some("test-model".into()),
+            segmentation_feather: 0.0,
             invert: true,
         };
         assert_eq!(
@@ -426,6 +629,78 @@ mod tests {
             vec![255, 255, 0, 0]
         );
         assert_eq!(rasterize_mask_layer(&mask, 4, 4).unwrap().len(), 16);
+    }
+
+    #[test]
+    fn generated_mask_feather_softens_edges() {
+        let raster = compress_mask_raster(
+            5,
+            5,
+            &[
+                0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        )
+        .unwrap();
+        let mask = MaskLayer {
+            id: 1,
+            label: "Feathered".into(),
+            kind: MaskKind::AiSelection,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            segmentation: Some(raster),
+            segmentation_model_id: Some("test-model".into()),
+            segmentation_feather: 0.1,
+            invert: false,
+        };
+        let result = rasterize_mask_layer(&mask, 5, 5).unwrap();
+        assert!(result[2 * 5 + 2] > result[2 * 5 + 1]);
+        assert!(result[2 * 5 + 1] > 0);
+        assert!(result[2 * 5 + 1] < 255);
+    }
+
+    #[test]
+    fn rgba8_mask_blend_preserves_unmasked_pixels() {
+        let base = [10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255];
+        let local = [110, 120, 130, 255, 140, 150, 160, 255, 170, 180, 190, 255];
+        let result = apply_masked_rgba8(&base, &local, &[0, 128, 255]).unwrap();
+        assert_eq!(&result[..4], &base[..4]);
+        assert!(result[4] > base[4] && result[4] < local[4]);
+        assert_eq!(&result[8..], &local[8..]);
+        assert!(apply_masked_rgba8(&base, &local, &[0]).is_err());
+    }
+
+    #[test]
+    fn output_mask_raster_follows_crop_transform() {
+        let raster = compress_mask_raster(4, 2, &[0, 0, 255, 255, 0, 0, 255, 255]).unwrap();
+        let mask = MaskLayer {
+            id: 1,
+            label: "Right side".into(),
+            kind: MaskKind::AiSelection,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            segmentation: Some(raster),
+            segmentation_model_id: Some("test-model".into()),
+            segmentation_feather: 0.0,
+            invert: false,
+        };
+        let crop = CropParams {
+            region: Some(CropRegion {
+                x: 0.5,
+                y: 0.0,
+                width: 0.5,
+                height: 1.0,
+            }),
+            ..CropParams::default()
+        };
+
+        assert_eq!(
+            rasterize_mask_layer_for_output(&mask, 4, 2, 2, 2, &crop).unwrap(),
+            vec![255; 4]
+        );
     }
 
     #[test]
@@ -458,6 +733,21 @@ mod tests {
     }
 
     #[test]
+    fn output_mapping_accepts_crop_mode_rotation_center() {
+        let crop = CropParams {
+            rotation_degrees: 90.0,
+            ..CropParams::default()
+        };
+        let default_center = output_uv_to_source_uv([0.5, 0.25], 100, 100, &crop);
+        let crop_center =
+            output_uv_to_source_uv_with_center([0.5, 0.25], 100, 100, &crop, Some([0.25, 0.5]));
+        assert!((default_center[0] - 0.75).abs() < 1e-5);
+        assert!((default_center[1] - 0.5).abs() < 1e-5);
+        assert!((crop_center[0] - 0.5).abs() < 1e-5);
+        assert!((crop_center[1] - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
     fn empty_mask_is_all_zero_and_invalid_dimensions_are_rejected() {
         assert_eq!(rasterize_brush_strokes(&[], 3, 2).unwrap(), vec![0; 6]);
         assert_eq!(
@@ -467,7 +757,7 @@ mod tests {
     }
 
     #[test]
-    fn old_mask_documents_deserialize_without_brush_strokes() {
+    fn old_mask_documents_deserialize_with_mask_field_defaults() {
         let mut document = EditDocument::new(
             PathBuf::from("photo.arw"),
             SourceId {
@@ -481,10 +771,12 @@ mod tests {
             label: "Legacy brush".into(),
             kind: MaskKind::Brush,
             develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
             segmentation: None,
             segmentation_model_id: None,
+            segmentation_feather: 0.0,
             invert: false,
         });
         let mut value = serde_json::to_value(document).unwrap();
@@ -496,8 +788,18 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("segmentation");
+        value["masks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("segmentation_feather");
+        value["masks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("local_adjustments_enabled");
         value["masks"][0].as_object_mut().unwrap().remove("invert");
         let parsed: EditDocument = serde_json::from_value(value).unwrap();
         assert!(parsed.masks[0].brush_strokes.is_empty());
+        assert!(!parsed.masks[0].local_adjustments_enabled);
+        assert!((parsed.masks[0].segmentation_feather - 4.0 / 1024.0).abs() < 1e-6);
     }
 }

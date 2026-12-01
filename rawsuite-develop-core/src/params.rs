@@ -397,6 +397,9 @@ pub struct MaskLayer {
     pub kind: MaskKind,
     /// Local adjustments applied only within this mask.
     pub develop_override: DevelopParams,
+    /// Whether `develop_override` is active for this mask.
+    #[serde(default)]
+    pub local_adjustments_enabled: bool,
     pub enabled: bool,
     /// Manual strokes in normalized source-image coordinates.
     #[serde(default)]
@@ -407,9 +410,16 @@ pub struct MaskLayer {
     /// Model revision used to generate `segmentation`.
     #[serde(default)]
     pub segmentation_model_id: Option<String>,
+    /// Feather radius as a fraction of the segmentation raster's longest edge.
+    #[serde(default = "default_segmentation_feather")]
+    pub segmentation_feather: f32,
     /// Invert the combined segmentation and brush coverage.
     #[serde(default)]
     pub invert: bool,
+}
+
+fn default_segmentation_feather() -> f32 {
+    4.0 / 1024.0
 }
 
 /// Persisted soft mask raster at its stored proxy resolution.
@@ -430,7 +440,7 @@ pub struct BrushStroke {
     pub points: Vec<[f32; 2]>,
     /// Brush radius as a fraction of the source image's shorter edge.
     pub radius: f32,
-    /// Hardness from 0.0 (soft falloff) to 1.0 (hard edge).
+    /// Hardness from -2.0 (falloff to 3x radius) to 1.0 (hard edge).
     pub hardness: f32,
 }
 

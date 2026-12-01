@@ -120,10 +120,11 @@ workstreams:
 3. **Low-light specialization:** Evaluate high-ISO shadow chroma noise, color fidelity, and detail
    retention separately from ordinary noise. Decide from real-capture evidence whether the
    existing pinned model can be adapted or whether a separate model/profile is warranted.
-4. **Subject-aware selectivity:** Consider using shared spatial masks to protect important detail
-   or vary denoise strength by subject/background. See the [subject detection and masking
-   plan](2026-12-01-subject-detection-and-masking-plan.md); it is a proposal, not implemented
-   behavior.
+4. **Subject-aware selectivity:** The current implementation can blend AI Denoise through one
+   selected shared spatial mask, and mask-local Develop controls are implemented. Evaluate
+   photographic quality and boundary artifacts before adding independent subject/background
+   denoise strengths or mask combinations. See the [subject detection and masking
+   plan](2026-12-01-subject-detection-and-masking-plan.md) for the current model and limitations.
 5. **CLI, caching, and platform coverage:** Share a deterministic inference contract with CLI
    export, design cache invalidation for model/settings/source/masks, and package/test supported
    runtimes per operating system.

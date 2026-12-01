@@ -71,6 +71,12 @@ pub struct RenderedImage {
     pub rgba8: Vec<u8>,
 }
 
+pub struct PreparedExportImage {
+    xyz_rgba_f32: Vec<f32>,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Packs a row-major `Mat3` into a WGSL column-major `mat4x4<f32>` (columns in outer array).
 fn mat3_row_major_to_wgsl_mat4(m: &Mat3) -> [[f32; 4]; 4] {
     [
@@ -457,10 +463,21 @@ impl<'a> TiledPipeline<'a> {
         tile_size: u32,
         uniforms: &DevelopUniforms,
     ) -> Result<RenderedImage, GpuError> {
+        let prepared = self.prepare_full_res_export(xyz_rgba_f32, width, height, uniforms)?;
+        self.render_prepared_export_rgba8(ctx, &prepared, tile_size, uniforms)
+    }
+
+    pub fn prepare_full_res_export(
+        &self,
+        xyz_rgba_f32: Vec<f32>,
+        width: u32,
+        height: u32,
+        uniforms: &DevelopUniforms,
+    ) -> Result<PreparedExportImage, GpuError> {
         if width == 0 || height == 0 {
             return Err(GpuError::InvalidDimensions { width, height });
         }
-        let (cropped_xyz, out_width, out_height) = crop_rotate_xyz_rgba32(
+        let (xyz_rgba_f32, width, height) = crop_rotate_xyz_rgba32(
             xyz_rgba_f32,
             width,
             height,
@@ -474,6 +491,20 @@ impl<'a> TiledPipeline<'a> {
                 uniforms.shear_y,
             ],
         );
+        Ok(PreparedExportImage {
+            xyz_rgba_f32,
+            width,
+            height,
+        })
+    }
+
+    pub fn render_prepared_export_rgba8(
+        &self,
+        ctx: &GpuContext,
+        prepared: &PreparedExportImage,
+        tile_size: u32,
+        uniforms: &DevelopUniforms,
+    ) -> Result<RenderedImage, GpuError> {
         let mut color_uniforms = *uniforms;
         color_uniforms.crop_rect = [0.0, 0.0, 1.0, 1.0];
         color_uniforms.rotation_rad = 0.0;
@@ -485,15 +516,15 @@ impl<'a> TiledPipeline<'a> {
         color_uniforms.shear_y = 0.0;
         let developed = self.render_full_res_rgba8(
             ctx,
-            &cropped_xyz,
-            out_width,
-            out_height,
+            &prepared.xyz_rgba_f32,
+            prepared.width,
+            prepared.height,
             tile_size,
             &color_uniforms,
         )?;
         Ok(RenderedImage {
-            width: out_width,
-            height: out_height,
+            width: prepared.width,
+            height: prepared.height,
             rgba8: developed,
         })
     }
@@ -879,7 +910,8 @@ pub fn create_output_texture(ctx: &GpuContext, width: u32, height: u32) -> wgpu:
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
 }

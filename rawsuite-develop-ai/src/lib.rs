@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -9,9 +9,48 @@ use sha2::{Digest, Sha256};
 
 mod segment;
 
+static ORT_ENVIRONMENT: OnceLock<(PathBuf, Result<ort::environment::Environment, String>)> =
+    OnceLock::new();
+
+pub(crate) fn ort_environment(
+    runtime_path: &Path,
+) -> Result<&'static ort::environment::Environment, String> {
+    let runtime_path = std::fs::canonicalize(runtime_path).map_err(|error| {
+        format!(
+            "Unable to access ONNX Runtime at {}: {error}",
+            runtime_path.display()
+        )
+    })?;
+    let (initialized_path, result) = ORT_ENVIRONMENT.get_or_init(|| {
+        let result = ort::init_from(&runtime_path)
+            .map_err(|error| {
+                format!(
+                    "Unable to load ONNX Runtime from {}: {error}",
+                    runtime_path.display()
+                )
+            })
+            .and_then(|builder| {
+                builder
+                    .with_name("RawSuite Develop AI")
+                    .build()
+                    .map_err(|error| format!("Unable to initialize ONNX Runtime: {error}"))
+            });
+        (runtime_path.clone(), result)
+    });
+    if initialized_path != &runtime_path {
+        return Err(format!(
+            "ONNX Runtime is already initialized from {}; cannot load another runtime from {}",
+            initialized_path.display(),
+            runtime_path.display()
+        ));
+    }
+    result.as_ref().map_err(Clone::clone)
+}
+
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
-    segment_point_linear_rgb,
+    SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
+    segment_semantic_linear_rgb,
 };
 
 pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
@@ -23,7 +62,6 @@ const TILE_OVERLAP: usize = 96;
 const MODEL_DIVISOR: usize = 8;
 
 struct Denoiser {
-    _environment: ort::environment::Environment,
     session: Session,
 }
 
@@ -39,16 +77,7 @@ impl Denoiser {
         }
 
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
-        let environment = ort::init_from(&runtime_path)
-            .map_err(|error| {
-                format!(
-                    "Unable to load ONNX Runtime from {}: {error}",
-                    runtime_path.display()
-                )
-            })?
-            .with_name("RawSuite Develop AI Denoise")
-            .build()
-            .map_err(|error| format!("Unable to initialize ONNX Runtime: {error}"))?;
+        let environment = ort_environment(&runtime_path)?;
         let threads = std::thread::available_parallelism()
             .map(|count| count.get().min(4))
             .unwrap_or(4);
@@ -75,10 +104,7 @@ impl Denoiser {
             return Err("AI denoise model has no output".to_string());
         }
 
-        Ok(Self {
-            _environment: environment,
-            session,
-        })
+        Ok(Self { session })
     }
 
     fn denoise_linear_rgb(

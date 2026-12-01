@@ -30,6 +30,12 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - Hardware-accelerated `wgpu` output texture displayed directly via `egui_wgpu::Renderer::register_native_texture`.
    - Smooth scroll-wheel and anchored pinch zoom, click-drag pan, double-click Fit ↔ 1:1 toggle, and draggable Before/After split divider.
 4. **Right Develop Inspector:**
+   - **Masks (top):** Collapsible, enabled-checkbox rows with rename, translucent overlay,
+     inversion, 0–128 px AI edge feather, 0–300% brush feather, Brush/Eraser refinement, and
+     mask-local Develop controls. Reset becomes **Reset Mask Develop** while a local mask is active.
+     Detect Sky, Subject, or Background with local UPerNet semantic segmentation, or use
+     point-prompted AI Select. Local Develop sliders, presets, and tone curves affect only the
+     selected mask; local results are included in preview and full-resolution export.
    - **Live RGB + Luma Histogram:** 256-bin GPU-computed scope rendered above the EXIF metadata & decode/GPU timing readout.
    - **Rating & Pick Controls:** Accessible shape + text badges (`✓ Pick`, `○`, `✕ Reject`) and `0`–`5★` star buttons.
    - **White Balance:** `Temp (K)` (`2000–12000 K`), `Tint` (`-150..+150`).
@@ -38,7 +44,6 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **AI Denoise:** Separate, opt-in CPU model for RAW files, with an independent 0–200% strength control, viewport-region preview generation, and a cancel button. Strength above 100% extrapolates the model's denoised result relative to the original and may increase artifacts. It runs before the GPU color pipeline and does not change the existing `Denoise` control. Full-resolution export uses the pinned local model; raster images are unsupported. See the [implementation notes](ai-denoise-implementation.md).
    - **Color & Tone Mapping:** `Saturation`, `Vibrance`, `Tone Mapper` (`AgX`, `Sigmoid`, `Neutral`), and `Working Space` (`Linear Rec.2020`, `ACEScg`).
    - **Crop & Straighten:** Interactive crop, `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
-   - Enabled legacy local-adjustment mask layers are not yet supported by the renderer; export reports this instead of silently omitting them.
 5. **Bottom Filmstrip:**
    - Horizontal scrollable strip showing filename, pick shape (`✓`/`✕`/`○`), star rating (`N★`), and edited indicator dot (`●`).
    - An export footer displays a spinner and elapsed time while full-resolution export is running.

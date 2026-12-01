@@ -22,12 +22,13 @@ use rawsuite_develop_core::{
     CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
     ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
-    compress_mask_raster, default_tone_curve, eval_tone_curve, output_uv_to_source_uv,
-    rasterize_mask_layer,
+    apply_masked_rgba8, compress_mask_raster, default_tone_curve, eval_tone_curve,
+    output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output,
+    rasterize_mask_layer_for_output_with_center,
 };
 use rawsuite_develop_gpu::{
-    DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, ProxyPipeline, TiledPipeline,
-    create_output_texture, upload_xyz_rgba16f,
+    DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, MaskCompositePipeline,
+    ProxyPipeline, TiledPipeline, create_output_texture, upload_xyz_rgba16f,
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
@@ -82,6 +83,54 @@ fn ai_denoise_mask_layer(
     Ok(Some(mask.clone()))
 }
 
+fn upload_mask_coverage(
+    ctx: &GpuContext,
+    width: u32,
+    height: u32,
+    coverage: &[u8],
+) -> Result<wgpu::Texture, String> {
+    let expected_len = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| "Mask dimensions overflowed.".to_string())?;
+    if width == 0 || height == 0 || coverage.len() != expected_len {
+        return Err("Mask coverage dimensions do not match the render target.".into());
+    }
+    let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("rawsuite_develop_mask_coverage"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    ctx.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        coverage,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    Ok(texture)
+}
+
 fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
     let Some(mask) = mask else {
         return 0;
@@ -96,6 +145,7 @@ fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
         raster.compressed_coverage.hash(&mut hasher);
     }
     mask.segmentation_model_id.hash(&mut hasher);
+    mask.segmentation_feather.to_bits().hash(&mut hasher);
     for stroke in &mask.brush_strokes {
         stroke.subtract.hash(&mut hasher);
         stroke.radius.to_bits().hash(&mut hasher);
@@ -331,6 +381,7 @@ fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<Film
 pub struct RawSuiteDevelopApp {
     gpu_ctx: Option<GpuContext>,
     proxy_pipeline: Option<ProxyPipeline>,
+    mask_composite: Option<MaskCompositePipeline>,
     hist_compute: Option<HistogramCompute>,
     wgpu_renderer: Option<Arc<eframe::egui::mutex::RwLock<egui_wgpu::Renderer>>>,
 
@@ -586,6 +637,7 @@ impl RawSuiteDevelopApp {
         let app = Self {
             gpu_ctx,
             proxy_pipeline: None,
+            mask_composite: None,
             hist_compute: None,
             wgpu_renderer,
             app_paths,
@@ -1550,6 +1602,35 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn start_semantic_mask_detection(&mut self, target: rawsuite_develop_ai::SemanticMaskTarget) {
+        let Some((path, raw)) = self
+            .loaded
+            .as_ref()
+            .map(|loaded| (loaded.path.clone(), Arc::clone(&loaded.raw)))
+        else {
+            return;
+        };
+        self.cancel_mask_detection();
+        let generation = self.mask_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_mask_cancel = Some(Arc::clone(&cancel));
+        self.mask_detection_processing = true;
+        self.mask_detection_error = None;
+        self.last_mask_detection_ms = None;
+        if let Err(error) = self.mask_tx.send(mask_worker::Request::SegmentSemantic {
+            generation,
+            path,
+            raw,
+            proxy_max_edge: 1024,
+            target,
+            cancel,
+        }) {
+            self.active_mask_cancel = None;
+            self.mask_detection_processing = false;
+            self.mask_detection_error = Some(format!("Mask worker is unavailable: {error}"));
+        }
+    }
+
     fn cancel_mask_detection(&mut self) {
         if let Some(cancel) = self.active_mask_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
@@ -1569,6 +1650,8 @@ impl RawSuiteDevelopApp {
                     height,
                     coverage,
                     elapsed_ms,
+                    label,
+                    model_id,
                 } => {
                     if generation != current_generation
                         || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
@@ -1601,15 +1684,19 @@ impl RawSuiteDevelopApp {
                     };
                     self.doc.masks.push(MaskLayer {
                         id,
-                        label: format!("AI Selection {}", self.doc.masks.len() + 1),
+                        label: if label == "AI Selection" {
+                            format!("AI Selection {}", self.doc.masks.len() + 1)
+                        } else {
+                            label
+                        },
                         kind: MaskKind::AiSelection,
-                        develop_override: DevelopParams::default(),
+                        develop_override: self.doc.develop.clone(),
+                        local_adjustments_enabled: false,
                         enabled: true,
                         brush_strokes: Vec::new(),
                         segmentation: Some(raster),
-                        segmentation_model_id: Some(
-                            rawsuite_develop_ai::SEGMENTATION_MODEL_ID.to_string(),
-                        ),
+                        segmentation_model_id: Some(model_id),
+                        segmentation_feather: 4.0 / 1024.0,
                         invert: false,
                     });
                     self.mask_editor_selected = Some(id);
@@ -1837,80 +1924,166 @@ impl RawSuiteDevelopApp {
     }
 
     fn run_gpu_if_dirty(&mut self) {
-        let (Some(ctx), Some(pipe), Some(loaded)) =
-            (&self.gpu_ctx, &self.proxy_pipeline, &mut self.loaded)
-        else {
-            return;
-        };
-        if !loaded.dirty_gpu {
-            return;
-        }
-
-        let t0 = Instant::now();
-        let crop_for_preview = if self.crop_mode {
-            CropParams {
-                region: None,
-                ..self.doc.crop.clone()
+        let mut local_render_error = None;
+        {
+            let (Some(ctx), Some(pipe), Some(compositor), Some(loaded)) = (
+                &self.gpu_ctx,
+                &self.proxy_pipeline,
+                &self.mask_composite,
+                &mut self.loaded,
+            ) else {
+                return;
+            };
+            if !loaded.dirty_gpu {
+                return;
             }
-        } else {
-            self.doc.crop.clone()
-        };
-        let mut uniforms = DevelopUniforms::from_params(
-            &self.doc.develop,
-            &crop_for_preview,
-            self.doc.tone_mapper,
-            self.settings.working_space,
-            loaded.proxy_w,
-            loaded.proxy_h,
-        );
-        if self.crop_mode {
-            if let Some(r) = &self.doc.crop.region {
-                uniforms.rot_center_x = r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
-                uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
+
+            let t0 = Instant::now();
+            let crop_for_preview = if self.crop_mode {
+                CropParams {
+                    region: None,
+                    ..self.doc.crop.clone()
+                }
+            } else {
+                self.doc.crop.clone()
+            };
+            let mut uniforms = DevelopUniforms::from_params(
+                &self.doc.develop,
+                &crop_for_preview,
+                self.doc.tone_mapper,
+                self.settings.working_space,
+                loaded.proxy_w,
+                loaded.proxy_h,
+            );
+            if self.crop_mode {
+                if let Some(r) = &self.doc.crop.region {
+                    uniforms.rot_center_x = r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
+                    uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
+                }
             }
-        }
-        uniforms.clipping_overlay = u32::from(self.ui_state.clipping_overlay);
-        uniforms.focus_peaking = u32::from(self.ui_state.focus_peaking);
+            uniforms.clipping_overlay = u32::from(self.ui_state.clipping_overlay);
+            uniforms.focus_peaking = u32::from(self.ui_state.focus_peaking);
 
-        let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
-        pipe.execute(ctx, develop_input, &loaded.output_tex, &uniforms);
+            let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
+            pipe.execute(ctx, develop_input, &loaded.output_tex, &uniforms);
 
-        if self.ui_state.view_mode == UiViewMode::SplitCompare {
-            if let Some(before_tex) = &loaded._before_tex {
-                let compare_crop = if self.ui_state.compare_match_crop {
-                    crop_for_preview.clone()
-                } else {
-                    CropParams::default()
+            if self.ui_state.view_mode == UiViewMode::SplitCompare {
+                if let Some(before_tex) = &loaded._before_tex {
+                    let compare_crop = if self.ui_state.compare_match_crop {
+                        crop_for_preview.clone()
+                    } else {
+                        CropParams::default()
+                    };
+                    let mut before_uniforms = DevelopUniforms::from_params(
+                        &DevelopParams::default(),
+                        &compare_crop,
+                        self.doc.tone_mapper,
+                        self.settings.working_space,
+                        loaded.proxy_w,
+                        loaded.proxy_h,
+                    );
+                    if self.crop_mode && self.ui_state.compare_match_crop {
+                        if let Some(r) = &self.doc.crop.region {
+                            before_uniforms.rot_center_x =
+                                r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
+                            before_uniforms.rot_center_y =
+                                r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
+                        }
+                    }
+                    pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+                }
+            }
+
+            let mut composed_output = None;
+            let mask_rotation_center = self
+                .crop_mode
+                .then_some([uniforms.rot_center_x, uniforms.rot_center_y]);
+            for mask in self.doc.masks.iter().filter(|mask| {
+                mask.enabled
+                    && mask.local_adjustments_enabled
+                    && mask.develop_override != self.doc.develop
+            }) {
+                let coverage = match rasterize_mask_layer_for_output_with_center(
+                    mask,
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                    &crop_for_preview,
+                    mask_rotation_center,
+                ) {
+                    Ok(coverage) => coverage,
+                    Err(error) => {
+                        local_render_error = Some(format!(
+                            "Could not render local mask '{}': {error}",
+                            mask.label
+                        ));
+                        break;
+                    }
                 };
-                let mut before_uniforms = DevelopUniforms::from_params(
-                    &DevelopParams::default(),
-                    &compare_crop,
+                let mask_texture =
+                    match upload_mask_coverage(ctx, loaded.proxy_w, loaded.proxy_h, &coverage) {
+                        Ok(texture) => texture,
+                        Err(error) => {
+                            local_render_error = Some(format!(
+                                "Could not render local mask '{}': {error}",
+                                mask.label
+                            ));
+                            break;
+                        }
+                    };
+                let local_texture = create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                let mut local_uniforms = DevelopUniforms::from_params(
+                    &mask.develop_override,
+                    &crop_for_preview,
                     self.doc.tone_mapper,
                     self.settings.working_space,
                     loaded.proxy_w,
                     loaded.proxy_h,
                 );
-                if self.crop_mode && self.ui_state.compare_match_crop {
-                    if let Some(r) = &self.doc.crop.region {
-                        before_uniforms.rot_center_x =
-                            r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
-                        before_uniforms.rot_center_y =
-                            r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
-                    }
+                local_uniforms.crop_rect = uniforms.crop_rect;
+                local_uniforms.rotation_rad = uniforms.rotation_rad;
+                local_uniforms.rot_center_x = uniforms.rot_center_x;
+                local_uniforms.rot_center_y = uniforms.rot_center_y;
+                local_uniforms.scale_x = uniforms.scale_x;
+                local_uniforms.scale_y = uniforms.scale_y;
+                local_uniforms.shear_x = uniforms.shear_x;
+                local_uniforms.shear_y = uniforms.shear_y;
+                local_uniforms.clipping_overlay = uniforms.clipping_overlay;
+                local_uniforms.focus_peaking = uniforms.focus_peaking;
+                pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
+                let composite_texture = create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                compositor.execute(
+                    ctx,
+                    composed_output.as_ref().unwrap_or(&loaded.output_tex),
+                    &local_texture,
+                    &mask_texture,
+                    &composite_texture,
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                );
+                composed_output = Some(composite_texture);
+            }
+            if local_render_error.is_none() {
+                if let Some(output) = composed_output {
+                    loaded.output_tex = output;
                 }
-                pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
             }
-        }
 
-        if let Some(hist) = &self.hist_compute {
-            if let Ok(bins) = hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
-            {
-                loaded.histogram = bins;
+            if let Some(hist) = &self.hist_compute {
+                if let Ok(bins) =
+                    hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
+                {
+                    loaded.histogram = bins;
+                }
             }
-        }
 
-        self.last_gpu_ms = Some(t0.elapsed().as_secs_f32() * 1000.0);
-        loaded.dirty_gpu = false;
+            self.last_gpu_ms = Some(t0.elapsed().as_secs_f32() * 1000.0);
+            loaded.dirty_gpu = false;
+        }
+        if let Some(error) = local_render_error {
+            self.show_toast(error, true);
+        }
     }
 
     fn update_active_filmstrip_status(&mut self) {
@@ -2061,22 +2234,15 @@ impl RawSuiteDevelopApp {
             self.show_toast("No image loaded to export", true);
             return false;
         };
-        if self.doc.masks.iter().any(|mask| {
-            mask.enabled
-                && (!matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-                    || mask.develop_override != DevelopParams::default())
-        }) {
-            self.show_toast(
-                "Export is unavailable because enabled local adjustment masks are not yet supported by the renderer.",
-                true,
-            );
-            return false;
-        }
-
         let gpu_ctx = ctx.clone();
         let raw = Arc::clone(&loaded.raw);
         let source_path = loaded.path.clone();
         let ai_params = self.doc.develop.ai_denoise.clone();
+        let masks = self.doc.masks.clone();
+        let crop = self.doc.crop.clone();
+        let global_develop = self.doc.develop.clone();
+        let tone_mapper = self.doc.tone_mapper;
+        let working_space = self.settings.working_space;
         if ai_params.enabled && !is_raw_extension(&source_path) {
             self.show_toast("AI Denoise export is available only for RAW files.", true);
             return false;
@@ -2159,13 +2325,67 @@ impl RawSuiteDevelopApp {
                     Err(error) => (
                         raw.width,
                         raw.height,
-                        Some(format!("AI Denoise export failed: {error}")),
+                        Some(if ai_params.enabled {
+                            format!("AI Denoise export failed: {error}")
+                        } else {
+                            format!("Export preparation failed: {error}")
+                        }),
                     ),
                     Ok(xyz) => {
                         let tiled = TiledPipeline::new(&pipe);
-                        match tiled.render_full_res_export_rgba8(
-                            &gpu_ctx, xyz, raw.width, raw.height, tile_size, &uniforms,
-                        ) {
+                        let rendered = (|| {
+                            let prepared = tiled
+                                .prepare_full_res_export(xyz, raw.width, raw.height, &uniforms)
+                                .map_err(|error| error.to_string())?;
+                            let mut rendered = tiled
+                                .render_prepared_export_rgba8(
+                                    &gpu_ctx, &prepared, tile_size, &uniforms,
+                                )
+                                .map_err(|error| error.to_string())?;
+                            for mask in masks.iter().filter(|mask| {
+                                mask.enabled
+                                    && mask.local_adjustments_enabled
+                                    && mask.develop_override != global_develop
+                            }) {
+                                let coverage = rasterize_mask_layer_for_output(
+                                    mask,
+                                    raw.width,
+                                    raw.height,
+                                    prepared.width,
+                                    prepared.height,
+                                    &crop,
+                                )
+                                .map_err(|error| error.to_string())?;
+                                let local_uniforms = DevelopUniforms::from_params(
+                                    &mask.develop_override,
+                                    &crop,
+                                    tone_mapper,
+                                    working_space,
+                                    raw.width,
+                                    raw.height,
+                                );
+                                let local = tiled
+                                    .render_prepared_export_rgba8(
+                                        &gpu_ctx,
+                                        &prepared,
+                                        tile_size,
+                                        &local_uniforms,
+                                    )
+                                    .map_err(|error| error.to_string())?;
+                                if local.width != rendered.width || local.height != rendered.height
+                                {
+                                    return Err(format!(
+                                        "Local mask '{}' rendered at unexpected dimensions.",
+                                        mask.label
+                                    ));
+                                }
+                                rendered.rgba8 =
+                                    apply_masked_rgba8(&rendered.rgba8, &local.rgba8, &coverage)
+                                        .map_err(|error| error.to_string())?;
+                            }
+                            Ok::<_, String>(rendered)
+                        })();
+                        match rendered {
                             Ok(rendered) => match export_image(
                                 &rendered.rgba8,
                                 rendered.width,
@@ -2186,7 +2406,7 @@ impl RawSuiteDevelopApp {
                             Err(err) => (
                                 raw.width,
                                 raw.height,
-                                Some(format!("GPU tiled render failed: {err}")),
+                                Some(format!("GPU export render failed: {err}")),
                             ),
                         }
                     }
@@ -2446,10 +2666,13 @@ impl eframe::App for RawSuiteDevelopApp {
         self.poll_thumb_responses(&ctx);
 
         if (!self.show_splash || self.splash_painted_once) && self.pending_startup.is_some() {
-            if self.proxy_pipeline.is_none() {
-                if let Some(ctx) = &self.gpu_ctx {
+            if let Some(ctx) = &self.gpu_ctx {
+                if self.proxy_pipeline.is_none() {
                     self.proxy_pipeline = Some(ProxyPipeline::new(ctx));
                     self.hist_compute = Some(HistogramCompute::new(ctx));
+                }
+                if self.mask_composite.is_none() {
+                    self.mask_composite = Some(MaskCompositePipeline::new(ctx));
                 }
             }
             if let Some(init) = self.pending_startup.take() {
@@ -3492,6 +3715,7 @@ mod tests {
             label: "Subject".into(),
             kind: MaskKind::Brush,
             develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: vec![BrushStroke {
                 subtract: false,
@@ -3501,6 +3725,7 @@ mod tests {
             }],
             segmentation: None,
             segmentation_model_id: None,
+            segmentation_feather: 0.0,
             invert: false,
         };
 

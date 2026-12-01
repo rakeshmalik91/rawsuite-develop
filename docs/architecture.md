@@ -59,6 +59,7 @@ flowchart TB
 | `RawSuite: Develop-core` | Pure-Rust domain & math library (zero GUI/GPU/I/O dependencies). |
 | [RawSuite: Develop-core/src/document.rs](../RawSuite: Develop-core/src/document.rs) | `EditDocument`, `SourceId`, `Snapshot` structs and serde JSON serialization. |
 | [RawSuite: Develop-core/src/params.rs](../RawSuite: Develop-core/src/params.rs) | `DevelopParams`, `WhiteBalance`, `CropParams`, `CropRegion`, `ToneMapperChoice`, `WorkingColorSpace`, `DemosaicQuality`, `PickFlag`, `ColorLabel`, `MaskLayer`, `BackdropMode`, `AppSettings`. |
+| [RawSuite: Develop-core/src/mask.rs](../RawSuite: Develop-core/src/mask.rs) | Source-aligned brush and segmentation rasterization, crop/transform coverage mapping, and CPU RGBA mask blending for export. |
 | [RawSuite: Develop-core/src/history.rs](../RawSuite: Develop-core/src/history.rs) | In-memory `HistoryStack` with undo, redo, and slider-drag coalescing (`begin_coalesce` / `end_coalesce`). |
 | [RawSuite: Develop-core/src/color.rs](../RawSuite: Develop-core/src/color.rs) | CIE XYZ, Linear Rec.2020, ACEScg, Linear sRGB, and CAT16 matrices; CIE Daylight + Planckian `cct_to_xy`, `cct_tint_to_xy`, `compute_wb_working_matrix`, `mat3_invert`. |
 | [RawSuite: Develop-core/src/tile.rs](../RawSuite: Develop-core/src/tile.rs) | `TileLayout`, `TileRect`, `compute_apron_px`, and `core_rect_in_apron` overlap subdivision math. |
@@ -72,6 +73,8 @@ flowchart TB
 | [RawSuite: Develop-gpu/src/context.rs](../RawSuite: Develop-gpu/src/context.rs) | `GpuContext` with headless adapter selection (hardware + software fallback) or `from_parts` sharing `eframe`'s `wgpu::Device`/`Queue`. |
 | [RawSuite: Develop-gpu/src/f16.rs](../RawSuite: Develop-gpu/src/f16.rs) | IEEE-754 `f32_to_f16` conversion with finite range clamping for `Rgba16Float` upload. |
 | [RawSuite: Develop-gpu/src/pipeline.rs](../RawSuite: Develop-gpu/src/pipeline.rs) | `DevelopUniforms`, `ProxyPipeline`, `TiledPipeline`, `HistogramCompute`, `upload_xyz_rgba16f`, `create_output_texture`, `readback_rgba8`. |
+| [RawSuite: Develop-gpu/src/mask_composite.rs](../RawSuite: Develop-gpu/src/mask_composite.rs) | `MaskCompositePipeline`, which blends local Develop output over the global preview through an R8 mask. |
+| [RawSuite: Develop-gpu/src/shaders/mask_composite.wgsl](../RawSuite: Develop-gpu/src/shaders/mask_composite.wgsl) | Compute shader for soft mask compositing of global and mask-local Develop previews. |
 | [RawSuite: Develop-gpu/src/shaders/develop.wgsl](../RawSuite: Develop-gpu/src/shaders/develop.wgsl) | Scene-referred WGSL compute shader (crop/rotate, CAT16 WB + working space, tonal shaping, AgX/Sigmoid/Neutral, clipping overlay, sRGB OETF). |
 | [RawSuite: Develop-gpu/src/shaders/histogram.wgsl](../RawSuite: Develop-gpu/src/shaders/histogram.wgsl) | Atomic 256-bin R/G/B/Luma compute histogram shader. |
 | `RawSuite: Develop-cli` | [RawSuite: Develop-cli/src/main.rs](../RawSuite: Develop-cli/src/main.rs) — Headless `render`, `info`, and `bench` CLI binary. |

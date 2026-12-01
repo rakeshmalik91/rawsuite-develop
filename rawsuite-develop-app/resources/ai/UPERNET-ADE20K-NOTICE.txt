@@ -1,0 +1,14 @@
+Model: openmmlab/upernet-swin-small
+Revision: bbf0728d41ee1595c6add925c233c5780a26c126
+Source: https://huggingface.co/openmmlab/upernet-swin-small
+License: MIT (as declared in the upstream model repository metadata)
+
+The bundled ONNX model was exported from the pinned upstream checkpoint for
+fixed 512x512 NCHW inputs. The output contains 150 ADE20K semantic-class logits
+at 128x128 resolution. The export replaces adaptive pooling with equivalent
+fixed-shape pooling to produce an ONNX-compatible graph.
+
+The checkpoint is approximately 326 MB. Inference is local and uses the
+bundled ONNX Runtime. It labels semantic classes; it does not separate
+instances of the same class. The Subject mask groups semantic classes that
+are not in the app's documented scene-surface/background class set.

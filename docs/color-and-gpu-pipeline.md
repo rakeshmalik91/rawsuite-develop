@@ -68,7 +68,19 @@ Implemented in [RawSuite: Develop-gpu/src/shaders/develop.wgsl](../RawSuite: Dev
 6. **Clipping Overlay (`J`):** Highlights clipped whites (`>= 0.996`) in red and crushed blacks (`<= 0.001`) in blue when enabled.
 7. **Output:** Applies the exact sRGB OETF (`srgb_oetf_vec3`) and writes to `Rgba8Unorm`.
 
-## 4. Tiled Full-Resolution Execution & TDR Safety
+## 4. Mask-Local Develop Compositing
+
+The Masks Inspector can enable a `DevelopParams` override per mask. For preview, the app renders
+the global Develop result, renders each enabled local override from the same source texture, and
+uses `MaskCompositePipeline` (`mask_composite.wgsl`) to blend the local result over the current
+composite through transformed `R8Unorm` mask coverage. Masks are applied in list order.
+
+Full-resolution export prepares crop/rotation/scale/shear geometry once in linear XYZ, renders
+global and local Develop values through the same tiled pipeline, then blends their `Rgba8` results
+using source-aligned mask coverage mapped to the final output dimensions. AI Denoise's separate
+optional mask remains an independent preprocessing selection.
+
+## 5. Tiled Full-Resolution Execution & TDR Safety
 
 Implemented in `TiledPipeline::render_full_res_rgba8` ([RawSuite: Develop-gpu/src/pipeline.rs](../RawSuite: Develop-gpu/src/pipeline.rs)) using `TileLayout` ([RawSuite: Develop-core/src/tile.rs](../RawSuite: Develop-core/src/tile.rs)):
 
@@ -76,7 +88,7 @@ Implemented in `TiledPipeline::render_full_res_rgba8` ([RawSuite: Develop-gpu/sr
 - Expands each tile by an overlap halo (`apron_px = max(sharpen, local_contrast, lens_warp, denoise) + safety_margin`, currently `16 px`).
 - Uploads and executes **one tile per `queue.submit()`** to keep individual GPU command buffers well below Windows WDDM's 2-second TDR timeout, then crops the apron back to `core_rect_in_apron` before assembling the final image.
 
-## 5. GPU Histogram (`histogram.wgsl`)
+## 6. GPU Histogram (`histogram.wgsl`)
 
 Implemented in [RawSuite: Develop-gpu/src/shaders/histogram.wgsl](../RawSuite: Develop-gpu/src/shaders/histogram.wgsl) (`HistogramCompute`):
 
