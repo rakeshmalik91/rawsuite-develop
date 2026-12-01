@@ -77,7 +77,7 @@ Windows x64. It does not share `eframe`'s `wgpu` device, require a network downl
 app from opening images when AI Denoise is disabled. Other platforms need their own packaged and
 validated runtime before AI Denoise is offered there.
 
-Keep model execution outside `Develop-core`, which is intentionally pure. A separate optional AI crate or feature can own model loading and inference. Model files must be versioned and checksum-verified; do not bundle large weights in the core binary or fetch unverified artifacts at startup.
+Keep model execution outside `Develop-core`, which is intentionally pure. The [`rawsuite-develop-ai`](../../rawsuite-develop-ai/src/lib.rs) crate owns model loading and inference. Model files must be versioned and checksum-verified (see the [Git LFS model asset guide](../model-assets-and-git-lfs.md)); do not bundle large weights in the core binary or fetch unverified artifacts at startup.
 
 ## Proposed Processing and App Contract
 

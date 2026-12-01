@@ -235,4 +235,20 @@ mod tests {
         );
         assert_eq!(&image[(3 * 5 + 4) * 3..], &[57.0, 58.0, 59.0]);
     }
+
+    #[test]
+    fn crop_and_paste_rgb_handles_full_image_and_corner_regions() {
+        let mut image = (0..4 * 3 * 3).map(|value| value as f32).collect::<Vec<_>>();
+        let corner = PreviewRegion {
+            x: 3,
+            y: 2,
+            width: 1,
+            height: 1,
+        };
+        let cropped = crop_rgb(&image, 4, corner);
+        assert_eq!(cropped, vec![33.0, 34.0, 35.0]);
+        paste_rgb(&mut image, 4, corner, &[99.0, 100.0, 101.0]);
+        assert_eq!(&image[33..36], &[99.0, 100.0, 101.0]);
+        assert_eq!(&image[0..3], &[0.0, 1.0, 2.0]);
+    }
 }

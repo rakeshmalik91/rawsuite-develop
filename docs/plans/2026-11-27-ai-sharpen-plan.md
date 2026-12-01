@@ -60,7 +60,7 @@ Shortlist compact 1× restoration candidates (for example, NAFNet- or Restormer-
 - Results split by blur type and severity, plus halo/ringing, false texture, color changes, noise amplification, and behavior on repeated patterns and bokeh.
 - Weight license, provenance, checksum, size, inference latency, peak memory, and CPU/GPU provider requirements.
 
-The workspace has no inference runtime today. Share a runtime adapter with AI denoise only if its licensing, platform support, CPU fallback, and `wgpu` interoperability are verified. An ONNX execution provider is not guaranteed to use the app's existing `wgpu` device. Model execution must not block the UI or make ordinary editing/export unavailable.
+The workspace already includes [`rawsuite-develop-ai`](../../rawsuite-develop-ai/src/lib.rs) with a bundled Windows x64 ONNX Runtime CPU bundle under `rawsuite-develop-app/resources/ai/` (used by AI Denoise and segmentation). AI Sharpen should reuse that `ort_environment` / SHA-256 verification / cancellation adapter rather than introducing a second runtime, provided licensing, platform support, CPU fallback, and `wgpu` interoperability are verified for any candidate weights. An ONNX execution provider is not guaranteed to use the app's existing `wgpu` device. Model execution must not block the UI or make ordinary editing/export unavailable.
 
 ## Proposed Processing and UX
 
@@ -75,7 +75,7 @@ Raw decode / demosaic
 
 - AI sharpen runs after AI denoise when both are enabled. The existing GPU denoise/sharpen controls remain independent; clearly warn or make it easy to compare when both sharpening methods are active to avoid accidental over-sharpening.
 - Keep AI off by default. Include a restrained strength/blend control only after the model's behavior is understood. Do not promise a generic “Fix Blur” mode or separate “Out of Focus” / “Motion Blur” selectors until the corresponding cases are independently validated. If only optical softness and mild defocus pass, name and document that narrower coverage.
-- Defer subject masks, bokeh segmentation, face/eye enhancement, and super-resolution. They expand data, UX, and review requirements and increase the risk of plausible hallucinations.
+- Defer AI-sharpen-specific subject masking, bokeh segmentation, face/eye enhancement, and super-resolution. While shared brush, point-prompted MobileSAM, and semantic UPerNet masks now exist for local Develop edits and AI Denoise, integrating them with AI Sharpen expands data, UX, and review requirements and increases the risk of plausible hallucinations.
 - Keep output dimensions and pixel alignment unchanged. Use a residual or blend path with limits validated on highlights and edges; never clamp HDR data as an undocumented side effect.
 - Persist a stable model ID/version with the edit or otherwise make model resolution deterministic. Missing weights or inference failures must be visible and must not silently fall back to another model.
 - Run proxy inference in a cancellable background worker. Full-resolution export must use bounded tiles with model-appropriate padding and match app/CLI output.
@@ -84,7 +84,7 @@ Raw decode / demosaic
 
 1. **Baseline and feasibility:** Compare the current unsharp-mask slider with licensed pretrained 1× candidates for optical softness and mild defocus, then separately assess whether any candidate merits motion-blur or blind/general evaluation. Measure latency/memory and inspect held-out real images by blur type and severity. Stop a task path if gains are not clear or artifacts exceed the baseline.
 2. **Data and quality harness:** Build paired sharp/soft fixtures for each evaluated blur type and a labeled mixed/unknown split. Track acutance/detail retention alongside edge overshoot/undershoot, high-frequency noise, color shifts, repeated-pattern artifacts, false detail, and bokeh/subject damage. Metrics such as PSNR/SSIM are supplementary to visual review.
-3. **Inference adapter:** Implement version/checksum checks, CPU fallback, cancellation, error reporting, and optional feature gating. Keep model code out of `Develop-core`.
+3. **Inference adapter:** Add the sharpen model loader and inference entry point to `rawsuite-develop-ai`, reusing its existing version/checksum checks, `ort_environment` initialization, `AtomicBool` cancellation, and explicit error reporting. Keep model code out of `Develop-core`.
 4. **Preview integration:** Add opt-in persisted settings, model status/progress, comparison with the existing `Sharpen` control, and cache invalidation by source/model/parameters.
 5. **Full-resolution integration:** Implement tile padding or overlap/blending based on the model. Compare tiled output with whole-image inference on smaller fixtures and verify seam-free 50–100 MP exports.
 6. **Release gate:** Ship only the blur cases that pass held-out real RAW review, with useful improvement and no unacceptable halos, noise amplification, invented texture, color changes, bokeh/subject damage, or export/preview mismatch. Keep any failing category, generic-blur claim, motion deblur, and masking deferred until independently validated.
@@ -94,4 +94,6 @@ Raw decode / demosaic
 - [NAFNet](https://arxiv.org/abs/2204.03278) — image restoration architecture; verify the selected task-specific weights and license.
 - [Restormer](https://arxiv.org/abs/2111.09881) — restoration architecture; verify tile behavior and input-domain suitability.
 - [MPRNet](https://arxiv.org/abs/2102.02808) — multi-stage restoration reference for deblurring evaluation.
+- [AI Denoise Implementation](../ai-denoise-implementation.md) — current `rawsuite-develop-ai` ONNX Runtime setup, tiling, and preview/export lifecycle.
+- [Git LFS Model Asset Guide](../model-assets-and-git-lfs.md) — procedures for adding, updating, and verifying model weights.
 - [Color & GPU Processing Pipeline](../color-and-gpu-pipeline.md) — current linear data, shader sharpening, and tiled-render behavior.

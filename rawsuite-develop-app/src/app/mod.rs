@@ -3147,9 +3147,11 @@ impl eframe::App for RawSuiteDevelopApp {
                         ui.add_space(10.0);
                         ui.label(RichText::new("Rakesh Malik © 2026").strong().size(13.0));
                         ui.label(
-                            RichText::new("Co-authored by Gemini 4 Hydrogen")
-                                .size(12.0)
-                                .color(Color32::from_rgb(148, 163, 184)),
+                            RichText::new(
+                                "Co-authored by Gemini 4 Hydrogen & GitHub Copilot Fusion",
+                            )
+                            .size(12.0)
+                            .color(Color32::from_rgb(148, 163, 184)),
                         );
                         ui.add_space(10.0);
                         ui.label(
@@ -3823,5 +3825,127 @@ mod tests {
             find_filmstrip_index(&items, Path::new(r"P:\Photos\MISSING.ARW")),
             None
         );
+    }
+
+    #[test]
+    fn ai_denoise_mask_selection_accepts_ai_selection_with_segmentation() {
+        let params = rawsuite_develop_core::AiDenoiseParams {
+            mask_id: Some(11),
+            ..Default::default()
+        };
+        let raster = rawsuite_develop_core::MaskRaster {
+            width: 2,
+            height: 2,
+            compressed_coverage: vec![1, 2, 3],
+        };
+        let ai_mask = MaskLayer {
+            id: 11,
+            label: "Sky".into(),
+            kind: MaskKind::AiSelection,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            segmentation: Some(raster),
+            segmentation_model_id: Some("model".into()),
+            segmentation_feather: 0.02,
+            invert: false,
+        };
+        assert_eq!(
+            ai_denoise_mask_layer(&params, std::slice::from_ref(&ai_mask)).unwrap(),
+            Some(ai_mask)
+        );
+    }
+
+    #[test]
+    fn ai_denoise_mask_selection_rejects_unsupported_mask_kind() {
+        let params = rawsuite_develop_core::AiDenoiseParams {
+            mask_id: Some(12),
+            ..Default::default()
+        };
+        let gradient_mask = MaskLayer {
+            id: 12,
+            label: "Grad".into(),
+            kind: MaskKind::LinearGradient,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.5, 0.5]],
+                radius: 0.1,
+                hardness: 0.5,
+            }],
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+        };
+        assert!(ai_denoise_mask_layer(&params, &[gradient_mask]).is_err());
+    }
+
+    #[test]
+    fn mask_layer_revision_changes_on_mask_edits() {
+        assert_eq!(mask_layer_revision(None), 0);
+        let mut mask = MaskLayer {
+            id: 3,
+            label: "Brush".into(),
+            kind: MaskKind::Brush,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.25, 0.25]],
+                radius: 0.05,
+                hardness: 0.8,
+            }],
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+        };
+        let base = mask_layer_revision(Some(&mask));
+        assert_ne!(base, 0);
+
+        mask.invert = true;
+        let inverted = mask_layer_revision(Some(&mask));
+        assert_ne!(inverted, base);
+
+        mask.enabled = false;
+        assert_ne!(mask_layer_revision(Some(&mask)), inverted);
+    }
+
+    #[test]
+    fn compute_fit_zoom_handles_zero_dimensions_and_caps_at_2x() {
+        assert_eq!(compute_fit_zoom(Vec2::new(800.0, 600.0), 0, 1000), 1.0);
+        assert_eq!(compute_fit_zoom(Vec2::new(800.0, 600.0), 1000, 0), 1.0);
+        assert_eq!(compute_fit_zoom(Vec2::new(4000.0, 4000.0), 100, 100), 2.0);
+    }
+
+    #[test]
+    fn empty_doc_sets_filename_and_default_params() {
+        let doc = empty_doc(PathBuf::from(r"P:\Photos\DSC01234.ARW"));
+        assert_eq!(doc.source_fingerprint.filename, "DSC01234.ARW");
+        assert_eq!(doc.develop, DevelopParams::default());
+        assert!(doc.masks.is_empty());
+    }
+
+    #[test]
+    fn build_filmstrip_items_populates_filenames_and_defaults() {
+        let items = build_filmstrip_items(
+            None,
+            vec![
+                PathBuf::from(r"P:\NonExistent\A.ARW"),
+                PathBuf::from(r"P:\NonExistent\B.DNG"),
+            ],
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].filename, "A.ARW");
+        assert_eq!(items[1].filename, "B.DNG");
+        assert!(!items[0].has_edits);
+        assert_eq!(items[0].pick_flag, PickFlag::Unmarked);
+        assert_eq!(items[0].rating, 0);
+        assert_eq!(items[0].export_status, ExportStatus::None);
     }
 }

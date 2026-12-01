@@ -9,8 +9,8 @@
 
 ### 01-12-2026
 
-- [ ] Add Github Copilot Fusion to co-author in about section of all 3 apps
-- [ ] making enhancements
+- [x] Add Github Copilot Fusion to co-author in about section of all 3 apps
+- [ ] masking enhancements
   - [ ] when multiple masks are checked, show overlay for all of them
   - [ ] use green overlay for all the checked masks and red for only the one selected by highlighting the mask name button
   - [ ] stop ai select mode automatically, once a selection is done
@@ -28,7 +28,7 @@
 - [ ] left panel > right click menu of folder > add "open folder in explorer"
 - [ ] BUG: thumbnail list > open containing folder -> always leading to Documents folder
 - [ ] BUG: enabling peak is affecting histogram, possibly th green color of peak is calculated for histoggram too. Verify same issue for mask ovverlays, focus pointetc as well 
-- [ ] improve the docs for sharpen and denoise ai
+- [x] improve the docs for sharpen and denoise ai
 
 ### 30-11-2026
 

@@ -1163,4 +1163,77 @@ mod tests {
         ));
         assert_eq!(zoom, 8.0);
     }
+
+    #[test]
+    fn ai_preview_region_returns_none_when_viewport_misses_image() {
+        let region = viewport_ai_preview_region(
+            Rect::from_min_max(Pos2::new(2000.0, 0.0), Pos2::new(2500.0, 500.0)),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)),
+            1000,
+            1000,
+            None,
+            &CropParams::default(),
+        );
+        assert!(region.is_none());
+    }
+
+    #[test]
+    fn ai_preview_region_maps_cropped_viewport_with_context() {
+        let crop = CropRegion {
+            x: 0.2,
+            y: 0.2,
+            width: 0.6,
+            height: 0.6,
+        };
+        let region = viewport_ai_preview_region(
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1000.0, 1000.0)),
+            1000,
+            1000,
+            Some(&crop),
+            &CropParams::default(),
+        )
+        .expect("cropped viewport region");
+        assert_eq!(
+            region,
+            ai_worker::PreviewRegion {
+                x: 104,
+                y: 104,
+                width: 792,
+                height: 792,
+            }
+        );
+    }
+
+    #[test]
+    fn apply_zoom_at_anchor_rejects_invalid_and_unchanged_zooms() {
+        let mut zoom = 8.0;
+        let mut pan = Vec2::new(10.0, -5.0);
+        assert!(!apply_zoom_at_anchor(
+            &mut zoom,
+            &mut pan,
+            Vec2::ZERO,
+            2.0,
+            0.05,
+            8.0
+        ));
+        assert!(!apply_zoom_at_anchor(
+            &mut zoom,
+            &mut pan,
+            Vec2::ZERO,
+            f32::NAN,
+            0.05,
+            8.0
+        ));
+        assert!(!apply_zoom_at_anchor(
+            &mut zoom,
+            &mut pan,
+            Vec2::ZERO,
+            -1.5,
+            0.05,
+            8.0
+        ));
+        assert_eq!(zoom, 8.0);
+        assert_eq!(pan, Vec2::new(10.0, -5.0));
+    }
 }
