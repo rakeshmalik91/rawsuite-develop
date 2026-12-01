@@ -48,6 +48,39 @@ pub(crate) fn ort_environment(
     result.as_ref().map_err(Clone::clone)
 }
 
+pub(crate) fn create_ort_session(
+    environment: &ort::environment::Environment,
+    model_path: &Path,
+    label: &str,
+) -> Result<Session, String> {
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get().min(4))
+        .unwrap_or(4);
+    let build_base = || {
+        Session::builder(environment)
+            .map_err(|error| format!("Unable to create {label} session: {error}"))?
+            .with_intra_threads(threads)
+            .map_err(|error| format!("Unable to configure {label} session: {error}"))
+    };
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(mut builder) = build_base().and_then(|b| {
+            b.with_execution_providers([
+                ort::ep::DirectML::default().build(),
+                ort::ep::CPU::default().build(),
+            ])
+            .map_err(|error| format!("Unable to configure DirectML for {label}: {error}"))
+        }) {
+            if let Ok(session) = builder.commit_from_file(model_path) {
+                return Ok(session);
+            }
+        }
+    }
+    build_base()?
+        .commit_from_file(model_path)
+        .map_err(|error| format!("Unable to load {label} model: {error}"))
+}
+
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
     SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
@@ -55,6 +88,7 @@ pub use segment::{
 };
 pub use sharpen::{
     SHARPEN_MODEL_FILE, SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, sharpen_linear_rgb,
+    sharpen_linear_rgb_with_progress,
 };
 
 pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
@@ -82,16 +116,7 @@ impl Denoiser {
 
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get().min(4))
-            .unwrap_or(4);
-        let mut builder = Session::builder(&environment)
-            .map_err(|error| format!("Unable to create AI denoise session: {error}"))?
-            .with_intra_threads(threads)
-            .map_err(|error| format!("Unable to configure AI denoise session: {error}"))?;
-        let session = builder
-            .commit_from_file(model_path)
-            .map_err(|error| format!("Unable to load AI denoise model: {error}"))?;
+        let session = create_ort_session(environment, model_path, "AI denoise")?;
 
         for required in ["image", "sigma_map"] {
             if !session
@@ -118,6 +143,7 @@ impl Denoiser {
         height: u32,
         strength: f32,
         cancel: &AtomicBool,
+        on_progress: &mut impl FnMut(usize, usize),
     ) -> Result<Vec<f32>, String> {
         let width = width as usize;
         let height = height as usize;
@@ -231,6 +257,7 @@ impl Denoiser {
                     }
                 }
                 completed_tiles += 1;
+                on_progress(completed_tiles, total_tiles);
             }
         }
 
@@ -274,6 +301,18 @@ pub fn denoise_linear_rgb(
     strength: f32,
     cancel: &AtomicBool,
 ) -> Result<Vec<f32>, String> {
+    denoise_linear_rgb_with_progress(model_path, rgb, width, height, strength, cancel, &mut |_, _| {})
+}
+
+pub fn denoise_linear_rgb_with_progress(
+    model_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
     let denoiser = DENOISER.get_or_init(|| Mutex::new(None));
     let mut denoiser = denoiser
         .lock()
@@ -284,7 +323,7 @@ pub fn denoise_linear_rgb(
     denoiser
         .as_mut()
         .expect("denoiser initialized")
-        .denoise_linear_rgb(rgb, width, height, strength, cancel)
+        .denoise_linear_rgb(rgb, width, height, strength, cancel, on_progress)
 }
 
 fn build_srgb_luma(

@@ -348,35 +348,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                if enabled && self.ai_preview_processing && ui.button("Cancel preview").clicked() {
-                    self.cancel_ai_preview();
-                }
-
-                if !has_image {
-                    ui.label(RichText::new("Open a RAW file to use AI Denoise.").weak());
-                } else if !is_raw {
-                    ui.label(
-                        RichText::new("AI Denoise is unavailable for raster images.")
-                            .color(Color32::LIGHT_RED),
-                    );
-                } else if enabled {
-                    if let Some(error) = &self.ai_preview_error {
-                        ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                    } else if self.ai_preview_processing {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Building viewport preview…");
-                        });
-                    } else if self.ai_preview_cancelled {
-                        ui.label(RichText::new("Preview cancelled.").weak());
-                    } else if let Some(elapsed_ms) = self.last_ai_ms {
-                        ui.label(
-                            RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak(),
-                        );
-                    } else {
-                        ui.label(RichText::new("AI preview will update shortly.").weak());
-                    }
-                }
+                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Denoise");
             });
 
             let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -463,35 +435,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                if enabled && self.ai_preview_processing && ui.button("Cancel preview").clicked() {
-                    self.cancel_ai_preview();
-                }
-
-                if !has_image {
-                    ui.label(RichText::new("Open a RAW file to use AI Sharpen.").weak());
-                } else if !is_raw {
-                    ui.label(
-                        RichText::new("AI Sharpen is unavailable for raster images.")
-                            .color(Color32::LIGHT_RED),
-                    );
-                } else if enabled {
-                    if let Some(error) = &self.ai_preview_error {
-                        ui.label(RichText::new(error).color(Color32::LIGHT_RED));
-                    } else if self.ai_preview_processing {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Building viewport preview…");
-                        });
-                    } else if self.ai_preview_cancelled {
-                        ui.label(RichText::new("Preview cancelled.").weak());
-                    } else if let Some(elapsed_ms) = self.last_ai_ms {
-                        ui.label(
-                            RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak(),
-                        );
-                    } else {
-                        ui.label(RichText::new("AI preview will update shortly.").weak());
-                    }
-                }
+                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Sharpen");
             });
 
             let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -1251,6 +1195,64 @@ impl RawSuiteDevelopApp {
                     );
                 }
             });
+        }
+    }
+
+    fn render_ai_preview_status(
+        &mut self,
+        ui: &mut egui::Ui,
+        enabled: bool,
+        is_raw: bool,
+        has_image: bool,
+        feature_name: &str,
+    ) {
+        if enabled && self.ai_preview_processing && ui.button("Cancel preview").clicked() {
+            self.cancel_ai_preview();
+        }
+
+        if !has_image {
+            ui.label(RichText::new(format!("Open a RAW file to use {feature_name}.")).weak());
+        } else if !is_raw {
+            ui.label(
+                RichText::new(format!("{feature_name} is unavailable for raster images."))
+                    .color(Color32::LIGHT_RED),
+            );
+        } else if enabled {
+            if let Some(error) = &self.ai_preview_error {
+                ui.label(RichText::new(error).color(Color32::LIGHT_RED));
+            } else if self.ai_preview_processing {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Building viewport preview…");
+                });
+                if let Some((stage, completed, total)) = self.ai_preview_progress {
+                    let frac = if total > 0 {
+                        (completed as f32 / total as f32).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let eta_text = if completed > 0
+                        && completed < total
+                        && let Some(started) = self.ai_preview_started_at
+                    {
+                        let elapsed = started.elapsed().as_secs_f32();
+                        let remaining = elapsed * ((total - completed) as f32 / completed as f32);
+                        format!(" · ~{remaining:.0}s left")
+                    } else {
+                        String::new()
+                    };
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .text(format!("{stage}: {completed}/{total}{eta_text}")),
+                    );
+                }
+            } else if self.ai_preview_cancelled {
+                ui.label(RichText::new("Preview cancelled.").weak());
+            } else if let Some(elapsed_ms) = self.last_ai_ms {
+                ui.label(RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak());
+            } else {
+                ui.label(RichText::new("AI preview will update shortly.").weak());
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use rayon::prelude::*;
 
 use crate::params::{BrushStroke, CropParams, MaskLayer, MaskRaster};
 
@@ -396,16 +397,18 @@ pub fn apply_masked_rgb(
     {
         return Err(MaskError::BufferMismatch);
     }
-    let mut output = Vec::with_capacity(original.len());
-    for (pixel, (original, processed)) in coverage
-        .iter()
-        .zip(original.chunks_exact(3).zip(processed.chunks_exact(3)))
-    {
-        let amount = *pixel as f32 / 255.0;
-        for channel in 0..3 {
-            output.push(original[channel] + (processed[channel] - original[channel]) * amount);
-        }
-    }
+    let mut output = vec![0.0_f32; original.len()];
+    output
+        .par_chunks_exact_mut(3)
+        .zip(coverage.par_iter())
+        .zip(original.par_chunks_exact(3))
+        .zip(processed.par_chunks_exact(3))
+        .for_each(|(((out, pixel), orig), proc_px)| {
+            let amount = *pixel as f32 / 255.0;
+            for channel in 0..3 {
+                out[channel] = orig[channel] + (proc_px[channel] - orig[channel]) * amount;
+            }
+        });
     Ok(output)
 }
 
@@ -421,21 +424,20 @@ pub fn apply_masked_rgba8(
     if base.len() != expected_len || local.len() != expected_len {
         return Err(MaskError::BufferMismatch);
     }
-    let mut output = Vec::with_capacity(expected_len);
-    for (base, local, coverage) in base
-        .chunks_exact(4)
-        .zip(local.chunks_exact(4))
-        .zip(coverage)
-        .map(|((base, local), coverage)| (base, local, coverage))
-    {
-        let amount = *coverage as f32 / 255.0;
-        for channel in 0..4 {
-            output.push(
-                (base[channel] as f32 * (1.0 - amount) + local[channel] as f32 * amount).round()
-                    as u8,
-            );
-        }
-    }
+    let mut output = vec![0_u8; expected_len];
+    output
+        .par_chunks_exact_mut(4)
+        .zip(base.par_chunks_exact(4))
+        .zip(local.par_chunks_exact(4))
+        .zip(coverage.par_iter())
+        .for_each(|(((out, base_px), local_px), cov)| {
+            let amount = *cov as f32 / 255.0;
+            for channel in 0..4 {
+                out[channel] =
+                    (base_px[channel] as f32 * (1.0 - amount) + local_px[channel] as f32 * amount)
+                        .round() as u8;
+            }
+        });
     Ok(output)
 }
 

@@ -7,7 +7,7 @@ use ort::session::Session;
 use ort::value::Tensor;
 use sha2::{Digest, Sha256};
 
-use crate::ort_environment;
+use crate::{create_ort_session, ort_environment};
 
 pub const SEGMENTATION_MODEL_ID: &str =
     "MobileSAM-TinyViT@f706ad9c4eb7f219c00d9050e46328518ffb65d2";
@@ -64,15 +64,7 @@ impl SemanticSegmenter {
         verify_model(model_path, SEMANTIC_MODEL_SHA256)?;
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get().min(4))
-            .unwrap_or(4);
-        let session = Session::builder(&environment)
-            .map_err(|error| format!("Unable to create semantic segmentation session: {error}"))?
-            .with_intra_threads(threads)
-            .map_err(|error| format!("Unable to configure semantic segmentation session: {error}"))?
-            .commit_from_file(model_path)
-            .map_err(|error| format!("Unable to load semantic segmentation model: {error}"))?;
+        let session = create_ort_session(environment, model_path, "semantic segmentation")?;
         require_input(&session, "pixel_values")?;
         if !session
             .outputs()
@@ -203,21 +195,8 @@ impl Segmenter {
         let runtime_path = encoder_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
 
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get().min(4))
-            .unwrap_or(4);
-        let encoder = Session::builder(&environment)
-            .map_err(|error| format!("Unable to create segmentation encoder: {error}"))?
-            .with_intra_threads(threads)
-            .map_err(|error| format!("Unable to configure segmentation encoder: {error}"))?
-            .commit_from_file(encoder_path)
-            .map_err(|error| format!("Unable to load segmentation encoder: {error}"))?;
-        let decoder = Session::builder(&environment)
-            .map_err(|error| format!("Unable to create segmentation decoder: {error}"))?
-            .with_intra_threads(threads)
-            .map_err(|error| format!("Unable to configure segmentation decoder: {error}"))?
-            .commit_from_file(decoder_path)
-            .map_err(|error| format!("Unable to load segmentation decoder: {error}"))?;
+        let encoder = create_ort_session(environment, encoder_path, "segmentation encoder")?;
+        let decoder = create_ort_session(environment, decoder_path, "segmentation decoder")?;
 
         require_input(&encoder, "input_image")?;
         require_input(&decoder, "point_coords")?;

@@ -30,6 +30,12 @@ pub(super) enum Request {
 }
 
 pub(super) enum Response {
+    Progress {
+        generation: u64,
+        stage: &'static str,
+        completed: usize,
+        total: usize,
+    },
     Complete {
         generation: u64,
         path: PathBuf,
@@ -53,6 +59,7 @@ pub(super) fn spawn_worker(
     std::thread::Builder::new()
         .name("rawsuite-develop-ai-denoise".into())
         .spawn(move || {
+            let mut proxy_cache: Option<(PathBuf, u32, u32, u32, Vec<f32>)> = None;
             while let Ok(request) = request_rx.recv() {
                 let Request::Process {
                     generation,
@@ -73,21 +80,45 @@ pub(super) fn spawn_worker(
 
                 let started = Instant::now();
                 let result = (|| {
-                    let (width, height, mut linear_rgb) =
-                        raw.build_linear_proxy_rgb(proxy_max_edge);
+                    let cached_hit = proxy_cache
+                        .as_ref()
+                        .is_some_and(|(p, edge, _, _, _)| p == &path && *edge == proxy_max_edge);
+                    if !cached_hit {
+                        let (w, h, rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
+                        proxy_cache = Some((path.clone(), proxy_max_edge, w, h, rgb));
+                    }
+                    let (_, _, width, height, ref cached_rgb) =
+                        *proxy_cache.as_ref().expect("proxy cache populated");
+                    let mut linear_rgb = cached_rgb.clone();
                     let region = region.clamp_to(width, height).ok_or_else(|| {
                         "AI preview region is outside the source image".to_string()
                     })?;
                     let mut working_crop = crop_rgb(&linear_rgb, width, region);
                     if let Some((strength, mask_layer)) = denoise {
                         let model = model_path()?;
-                        let denoised_crop = rawsuite_develop_ai::denoise_linear_rgb(
+                        let _ = response_tx.send(Response::Progress {
+                            generation,
+                            stage: "AI Denoise",
+                            completed: 0,
+                            total: 1,
+                        });
+                        egui_ctx.request_repaint();
+                        let denoised_crop = rawsuite_develop_ai::denoise_linear_rgb_with_progress(
                             &model,
                             &working_crop,
                             region.width,
                             region.height,
                             strength,
                             &cancel,
+                            &mut |completed, total| {
+                                let _ = response_tx.send(Response::Progress {
+                                    generation,
+                                    stage: "AI Denoise",
+                                    completed,
+                                    total,
+                                });
+                                egui_ctx.request_repaint();
+                            },
                         )?;
                         working_crop = if let Some(mask_layer) = mask_layer.as_ref() {
                             let mask = rasterize_mask_layer(mask_layer, width, height)
@@ -101,13 +132,29 @@ pub(super) fn spawn_worker(
                     }
                     if let Some((strength, mask_layer)) = sharpen {
                         let model = sharpen_model_path()?;
-                        let sharpened_crop = rawsuite_develop_ai::sharpen_linear_rgb(
+                        let _ = response_tx.send(Response::Progress {
+                            generation,
+                            stage: "AI Sharpen",
+                            completed: 0,
+                            total: 1,
+                        });
+                        egui_ctx.request_repaint();
+                        let sharpened_crop = rawsuite_develop_ai::sharpen_linear_rgb_with_progress(
                             &model,
                             &working_crop,
                             region.width,
                             region.height,
                             strength,
                             &cancel,
+                            &mut |completed, total| {
+                                let _ = response_tx.send(Response::Progress {
+                                    generation,
+                                    stage: "AI Sharpen",
+                                    completed,
+                                    total,
+                                });
+                                egui_ctx.request_repaint();
+                            },
                         )?;
                         working_crop = if let Some(mask_layer) = mask_layer.as_ref() {
                             let mask = rasterize_mask_layer(mask_layer, width, height)

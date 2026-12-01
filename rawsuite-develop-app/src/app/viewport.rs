@@ -607,18 +607,33 @@ impl RawSuiteDevelopApp {
         }
         let overlay_key = hasher.finish();
         if self.mask_overlay_key != Some(overlay_key) {
+            use rayon::prelude::*;
+
             let overlay_scale = 512.0 / image_width.max(image_height).max(1) as f32;
             let overlay_width = ((image_width as f32 * overlay_scale).round() as u32).max(1);
             let overlay_height = ((image_height as f32 * overlay_scale).round() as u32).max(1);
-            let mut rasters = Vec::with_capacity(visible_masks.len());
+            if self.mask_raster_cache.len() > 64 {
+                self.mask_raster_cache.clear();
+            }
+            let mut rasters: Vec<(bool, Vec<u8>)> = Vec::with_capacity(visible_masks.len());
             for mask in &visible_masks {
-                let Ok(source_coverage) = rasterize_mask_layer(mask, overlay_width, overlay_height)
-                else {
-                    self.mask_overlay_texture = None;
-                    self.mask_overlay_key = Some(overlay_key);
-                    return;
+                let rev = super::mask_layer_revision(Some(mask));
+                let cache_key = (rev, overlay_width, overlay_height);
+                let coverage = if let Some(cached) = self.mask_raster_cache.get(&cache_key) {
+                    cached.clone()
+                } else {
+                    let Ok(source_coverage) =
+                        rasterize_mask_layer(mask, overlay_width, overlay_height)
+                    else {
+                        self.mask_overlay_texture = None;
+                        self.mask_overlay_key = Some(overlay_key);
+                        return;
+                    };
+                    self.mask_raster_cache
+                        .insert(cache_key, source_coverage.clone());
+                    source_coverage
                 };
-                rasters.push((Some(mask.id) == self.mask_editor_selected, source_coverage));
+                rasters.push((Some(mask.id) == self.mask_editor_selected, coverage));
             }
             let overlay_crop = if self.crop_mode {
                 CropParams {
@@ -631,87 +646,95 @@ impl RawSuiteDevelopApp {
             let total = (overlay_width * overlay_height) as usize;
             let mut selected_grid = vec![0u8; total];
             let mut checked_grid = vec![0u8; total];
-            for y in 0..overlay_height {
-                for x in 0..overlay_width {
-                    let source_uv = output_uv_to_source_uv(
-                        [
-                            (x as f32 + 0.5) / overlay_width.max(1) as f32,
-                            (y as f32 + 0.5) / overlay_height.max(1) as f32,
-                        ],
-                        image_width,
-                        image_height,
-                        &overlay_crop,
-                    );
-                    let mut selected_cov = 0u8;
-                    let mut checked_cov = 0u8;
-                    for (is_selected, source_coverage) in &rasters {
-                        let cov =
-                            sample_mask(source_coverage, overlay_width, overlay_height, source_uv);
-                        if *is_selected {
-                            selected_cov = selected_cov.max(cov);
-                        } else {
-                            checked_cov = checked_cov.max(cov);
+            let w_usize = overlay_width as usize;
+            selected_grid
+                .par_chunks_mut(w_usize)
+                .zip(checked_grid.par_chunks_mut(w_usize))
+                .enumerate()
+                .for_each(|(y, (sel_row, chk_row))| {
+                    for x in 0..w_usize {
+                        let source_uv = output_uv_to_source_uv(
+                            [
+                                (x as f32 + 0.5) / overlay_width.max(1) as f32,
+                                (y as f32 + 0.5) / overlay_height.max(1) as f32,
+                            ],
+                            image_width,
+                            image_height,
+                            &overlay_crop,
+                        );
+                        let mut selected_cov = 0u8;
+                        let mut checked_cov = 0u8;
+                        for (is_selected, source_coverage) in &rasters {
+                            let cov = sample_mask(
+                                source_coverage,
+                                overlay_width,
+                                overlay_height,
+                                source_uv,
+                            );
+                            if *is_selected {
+                                selected_cov = selected_cov.max(cov);
+                            } else {
+                                checked_cov = checked_cov.max(cov);
+                            }
                         }
+                        sel_row[x] = selected_cov;
+                        chk_row[x] = checked_cov;
                     }
-                    let idx = (y * overlay_width + x) as usize;
-                    selected_grid[idx] = selected_cov;
-                    checked_grid[idx] = checked_cov;
-                }
-            }
+                });
 
-            let is_outline_px = |grid: &[u8], x: u32, y: u32| -> bool {
-                let idx = (y * overlay_width + x) as usize;
+            let is_outline_px = |grid: &[u8], x: usize, y: usize| -> bool {
+                let idx = y * w_usize + x;
                 if grid[idx] < 64 {
                     return false;
                 }
-                if x == 0 || y == 0 || x + 1 == overlay_width || y + 1 == overlay_height {
+                if x == 0 || y == 0 || x + 1 == w_usize || y + 1 == overlay_height as usize {
                     return true;
                 }
-                let w = overlay_width as usize;
-                let xi = x as usize;
-                let yi = y as usize;
-                grid[(yi - 1) * w + xi] < 64
-                    || grid[(yi + 1) * w + xi] < 64
-                    || grid[yi * w + (xi - 1)] < 64
-                    || grid[yi * w + (xi + 1)] < 64
+                grid[(y - 1) * w_usize + x] < 64
+                    || grid[(y + 1) * w_usize + x] < 64
+                    || grid[y * w_usize + (x - 1)] < 64
+                    || grid[y * w_usize + (x + 1)] < 64
             };
 
-            let mut pixels = Vec::with_capacity(total);
-            for y in 0..overlay_height {
-                for x in 0..overlay_width {
-                    let idx = (y * overlay_width + x) as usize;
-                    let pixel = if self.mask_overlay_outline_only {
-                        if is_outline_px(&selected_grid, x, y) {
-                            Color32::from_rgba_unmultiplied(235, 72, 72, 220)
-                        } else if is_outline_px(&checked_grid, x, y) {
-                            Color32::from_rgba_unmultiplied(62, 220, 118, 220)
+            let outline_only = self.mask_overlay_outline_only;
+            let mut pixels = vec![Color32::TRANSPARENT; total];
+            pixels
+                .par_chunks_mut(w_usize)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    for (x, pixel) in row.iter_mut().enumerate() {
+                        let idx = y * w_usize + x;
+                        *pixel = if outline_only {
+                            if is_outline_px(&selected_grid, x, y) {
+                                Color32::from_rgba_unmultiplied(235, 72, 72, 220)
+                            } else if is_outline_px(&checked_grid, x, y) {
+                                Color32::from_rgba_unmultiplied(62, 220, 118, 220)
+                            } else {
+                                Color32::TRANSPARENT
+                            }
                         } else {
-                            Color32::TRANSPARENT
-                        }
-                    } else {
-                        let selected_cov = selected_grid[idx];
-                        let checked_cov = checked_grid[idx];
-                        if selected_cov > 0 && selected_cov >= checked_cov {
-                            Color32::from_rgba_unmultiplied(
-                                235,
-                                72,
-                                72,
-                                (selected_cov as u16 * 120 / 255) as u8,
-                            )
-                        } else if checked_cov > 0 {
-                            Color32::from_rgba_unmultiplied(
-                                62,
-                                220,
-                                118,
-                                (checked_cov as u16 * 112 / 255) as u8,
-                            )
-                        } else {
-                            Color32::TRANSPARENT
-                        }
-                    };
-                    pixels.push(pixel);
-                }
-            }
+                            let selected_cov = selected_grid[idx];
+                            let checked_cov = checked_grid[idx];
+                            if selected_cov > 0 && selected_cov >= checked_cov {
+                                Color32::from_rgba_unmultiplied(
+                                    235,
+                                    72,
+                                    72,
+                                    (selected_cov as u16 * 120 / 255) as u8,
+                                )
+                            } else if checked_cov > 0 {
+                                Color32::from_rgba_unmultiplied(
+                                    62,
+                                    220,
+                                    118,
+                                    (checked_cov as u16 * 112 / 255) as u8,
+                                )
+                            } else {
+                                Color32::TRANSPARENT
+                            }
+                        };
+                    }
+                });
             let image =
                 egui::ColorImage::new([overlay_width as usize, overlay_height as usize], pixels);
             self.mask_overlay_texture = Some(ui.ctx().load_texture(

@@ -230,6 +230,25 @@ struct LoadedImageState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct ExportProgress {
+    stage: &'static str,
+    completed: usize,
+    total: usize,
+    stage_started_at: Instant,
+}
+
+impl Default for ExportProgress {
+    fn default() -> Self {
+        Self {
+            stage: "Preparing",
+            completed: 0,
+            total: 0,
+            stage_started_at: Instant::now(),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
 struct AiPreviewKey {
     path: PathBuf,
     enabled: bool,
@@ -465,7 +484,10 @@ pub struct RawSuiteDevelopApp {
     ai_preview_cancelled: bool,
     ai_view_region: Option<ai_worker::PreviewRegion>,
     ai_preview_error: Option<String>,
+    ai_preview_progress: Option<(&'static str, usize, usize)>,
+    ai_preview_started_at: Option<Instant>,
     last_ai_ms: Option<f32>,
+    mask_raster_cache: HashMap<(u64, u32, u32), Vec<u8>>,
     mask_tx: Sender<mask_worker::Request>,
     mask_rx: Receiver<mask_worker::Response>,
     mask_generation: Arc<AtomicU64>,
@@ -482,6 +504,7 @@ pub struct RawSuiteDevelopApp {
     export_rx: Receiver<ExportResult>,
     is_exporting: bool,
     export_started_at: Instant,
+    export_progress: Arc<std::sync::Mutex<ExportProgress>>,
 
     // Filmstrip thumbnails
     thumb_tx: Sender<(u64, PathBuf)>,
@@ -713,7 +736,10 @@ impl RawSuiteDevelopApp {
             ai_preview_cancelled: false,
             ai_view_region: None,
             ai_preview_error: None,
+            ai_preview_progress: None,
+            ai_preview_started_at: None,
             last_ai_ms: None,
+            mask_raster_cache: HashMap::new(),
             mask_tx,
             mask_rx,
             mask_generation: Arc::new(AtomicU64::new(1)),
@@ -728,6 +754,7 @@ impl RawSuiteDevelopApp {
             export_rx,
             is_exporting: false,
             export_started_at: Instant::now(),
+            export_progress: Arc::new(std::sync::Mutex::new(ExportProgress::default())),
             thumb_tx,
             thumb_rx,
             thumb_generation,
@@ -1870,6 +1897,8 @@ impl RawSuiteDevelopApp {
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_ai_cancel = Some(Arc::clone(&cancel));
         self.ai_preview_processing = true;
+        self.ai_preview_progress = None;
+        self.ai_preview_started_at = Some(Instant::now());
         let request = ai_worker::Request::Process {
             generation,
             path,
@@ -1892,6 +1921,16 @@ impl RawSuiteDevelopApp {
         let gpu_ctx = self.gpu_ctx.clone();
         while let Ok(response) = self.ai_rx.try_recv() {
             match response {
+                ai_worker::Response::Progress {
+                    generation,
+                    stage,
+                    completed,
+                    total,
+                } => {
+                    if generation == current_generation {
+                        self.ai_preview_progress = Some((stage, completed, total));
+                    }
+                }
                 ai_worker::Response::Complete {
                     generation,
                     path,
@@ -1946,6 +1985,8 @@ impl RawSuiteDevelopApp {
                             }
                             self.active_ai_cancel = None;
                             self.ai_preview_processing = false;
+                            self.ai_preview_progress = None;
+                            self.ai_preview_started_at = None;
                             self.ai_preview_error = None;
                             self.last_ai_ms = Some(elapsed_ms);
                         }
@@ -2386,6 +2427,15 @@ impl RawSuiteDevelopApp {
 
         self.is_exporting = true;
         self.export_started_at = Instant::now();
+        if let Ok(mut prog) = self.export_progress.lock() {
+            *prog = ExportProgress {
+                stage: "Preparing RAW",
+                completed: 0,
+                total: 0,
+                stage_started_at: Instant::now(),
+            };
+        }
+        let export_progress = Arc::clone(&self.export_progress);
         self.show_toast(
             format!(
                 "Exporting {} in background...",
@@ -2407,15 +2457,32 @@ impl RawSuiteDevelopApp {
                         let cancel = AtomicBool::new(false);
                         let mut linear_rgb = raw.data.clone();
                         if ai_params.enabled {
+                            if let Ok(mut prog) = export_progress.lock() {
+                                *prog = ExportProgress {
+                                    stage: "AI Denoise",
+                                    completed: 0,
+                                    total: 1,
+                                    stage_started_at: Instant::now(),
+                                };
+                            }
+                            egui_ctx.request_repaint();
                             let model_path = ai_worker::model_path()?;
-                            let denoised_rgb = rawsuite_develop_ai::denoise_linear_rgb(
-                                &model_path,
-                                &linear_rgb,
-                                raw.width,
-                                raw.height,
-                                ai_params.strength,
-                                &cancel,
-                            )?;
+                            let denoised_rgb =
+                                rawsuite_develop_ai::denoise_linear_rgb_with_progress(
+                                    &model_path,
+                                    &linear_rgb,
+                                    raw.width,
+                                    raw.height,
+                                    ai_params.strength,
+                                    &cancel,
+                                    &mut |completed, total| {
+                                        if let Ok(mut prog) = export_progress.lock() {
+                                            prog.completed = completed;
+                                            prog.total = total;
+                                        }
+                                        egui_ctx.request_repaint();
+                                    },
+                                )?;
                             linear_rgb = if let Some(mask_layer) = ai_mask_layer.as_ref() {
                                 let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
                                     .map_err(|error| error.to_string())?;
@@ -2426,15 +2493,32 @@ impl RawSuiteDevelopApp {
                             };
                         }
                         if ai_sharpen_params.enabled {
+                            if let Ok(mut prog) = export_progress.lock() {
+                                *prog = ExportProgress {
+                                    stage: "AI Sharpen",
+                                    completed: 0,
+                                    total: 1,
+                                    stage_started_at: Instant::now(),
+                                };
+                            }
+                            egui_ctx.request_repaint();
                             let model_path = ai_worker::sharpen_model_path()?;
-                            let sharpened_rgb = rawsuite_develop_ai::sharpen_linear_rgb(
-                                &model_path,
-                                &linear_rgb,
-                                raw.width,
-                                raw.height,
-                                ai_sharpen_params.strength,
-                                &cancel,
-                            )?;
+                            let sharpened_rgb =
+                                rawsuite_develop_ai::sharpen_linear_rgb_with_progress(
+                                    &model_path,
+                                    &linear_rgb,
+                                    raw.width,
+                                    raw.height,
+                                    ai_sharpen_params.strength,
+                                    &cancel,
+                                    &mut |completed, total| {
+                                        if let Ok(mut prog) = export_progress.lock() {
+                                            prog.completed = completed;
+                                            prog.total = total;
+                                        }
+                                        egui_ctx.request_repaint();
+                                    },
+                                )?;
                             linear_rgb = if let Some(mask_layer) = ai_sharpen_mask_layer.as_ref() {
                                 let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
                                     .map_err(|error| error.to_string())?;
@@ -2460,6 +2544,15 @@ impl RawSuiteDevelopApp {
                         }),
                     ),
                     Ok(xyz) => {
+                        if let Ok(mut prog) = export_progress.lock() {
+                            *prog = ExportProgress {
+                                stage: "GPU Tiled Render",
+                                completed: 0,
+                                total: 0,
+                                stage_started_at: Instant::now(),
+                            };
+                        }
+                        egui_ctx.request_repaint();
                         let tiled = TiledPipeline::new(&pipe);
                         let rendered = (|| {
                             let prepared = tiled
@@ -2914,12 +3007,35 @@ impl eframe::App for RawSuiteDevelopApp {
                         .inner_margin(egui::Margin::symmetric(12, 4)),
                 )
                 .show(ui, |ui| {
+                    let (stage, completed, total, stage_elapsed) = self
+                        .export_progress
+                        .lock()
+                        .map(|p| (p.stage, p.completed, p.total, p.stage_started_at.elapsed().as_secs_f32()))
+                        .unwrap_or(("Exporting", 0, 0, 0.0));
                     ui.horizontal(|ui| {
                         ui.spinner();
+                        let total_elapsed = self.export_started_at.elapsed().as_secs_f32();
+                        if total > 0 {
+                            let frac = (completed as f32 / total as f32).clamp(0.0, 1.0);
+                            let eta_text = if completed > 0 && completed < total {
+                                let remaining =
+                                    stage_elapsed * ((total - completed) as f32 / completed as f32);
+                                format!(" · ~{remaining:.0}s left")
+                            } else {
+                                String::new()
+                            };
+                            ui.add(
+                                egui::ProgressBar::new(frac)
+                                    .desired_width(260.0)
+                                    .text(format!(
+                                        "{stage}: {completed}/{total} ({:.0}%){eta_text}",
+                                        frac * 100.0
+                                    )),
+                            );
+                        }
                         ui.label(
                             RichText::new(format!(
-                                "Exporting full-resolution image… {:.1}s",
-                                self.export_started_at.elapsed().as_secs_f32()
+                                "Exporting full-resolution image ({stage})… {total_elapsed:.1}s"
                             ))
                             .weak(),
                         );

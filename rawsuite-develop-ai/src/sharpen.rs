@@ -8,8 +8,8 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    blend_denoised_value, hann_window, linear_to_srgb, ort_environment, reflect_index,
-    srgb_to_linear,
+    blend_denoised_value, create_ort_session, hann_window, linear_to_srgb, ort_environment,
+    reflect_index, srgb_to_linear,
 };
 
 pub const SHARPEN_MODEL_ID: &str =
@@ -39,16 +39,7 @@ impl Sharpener {
 
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get().min(4))
-            .unwrap_or(4);
-        let mut builder = Session::builder(&environment)
-            .map_err(|error| format!("Unable to create AI sharpen session: {error}"))?
-            .with_intra_threads(threads)
-            .map_err(|error| format!("Unable to configure AI sharpen session: {error}"))?;
-        let session = builder
-            .commit_from_file(model_path)
-            .map_err(|error| format!("Unable to load AI sharpen model: {error}"))?;
+        let session = create_ort_session(environment, model_path, "AI sharpen")?;
 
         let input_name = session
             .inputs()
@@ -72,6 +63,7 @@ impl Sharpener {
         height: u32,
         strength: f32,
         cancel: &AtomicBool,
+        on_progress: &mut impl FnMut(usize, usize),
     ) -> Result<Vec<f32>, String> {
         let width = width as usize;
         let height = height as usize;
@@ -173,6 +165,7 @@ impl Sharpener {
                     }
                 }
                 completed_tiles += 1;
+                on_progress(completed_tiles, total_tiles);
             }
         }
 
@@ -227,6 +220,18 @@ pub fn sharpen_linear_rgb(
     strength: f32,
     cancel: &AtomicBool,
 ) -> Result<Vec<f32>, String> {
+    sharpen_linear_rgb_with_progress(model_path, rgb, width, height, strength, cancel, &mut |_, _| {})
+}
+
+pub fn sharpen_linear_rgb_with_progress(
+    model_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
     let sharpener = SHARPENER.get_or_init(|| Mutex::new(None));
     let mut sharpener = sharpener
         .lock()
@@ -237,7 +242,7 @@ pub fn sharpen_linear_rgb(
     sharpener
         .as_mut()
         .expect("sharpener initialized")
-        .sharpen_linear_rgb(rgb, width, height, strength, cancel)
+        .sharpen_linear_rgb(rgb, width, height, strength, cancel, on_progress)
 }
 
 #[cfg(test)]
