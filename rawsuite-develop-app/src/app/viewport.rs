@@ -691,7 +691,7 @@ impl RawSuiteDevelopApp {
                     } else {
                         let selected_cov = selected_grid[idx];
                         let checked_cov = checked_grid[idx];
-                        if selected_cov > 0 {
+                        if selected_cov > 0 && selected_cov >= checked_cov {
                             Color32::from_rgba_unmultiplied(
                                 235,
                                 72,
