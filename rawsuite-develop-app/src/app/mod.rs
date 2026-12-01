@@ -2722,12 +2722,13 @@ impl eframe::App for RawSuiteDevelopApp {
                 });
         }
 
+        let panel_layout_width = ui.available_width().max(0.0);
         if !self.is_fullscreen && self.ui_state.show_left_drawer {
             let resp = egui::Panel::left("left_drawer")
                 .resizable(true)
                 .default_size(self.ui_state.left_drawer_width)
                 .min_size(170.0)
-                .max_size(480.0)
+                .max_size((panel_layout_width * 0.32).clamp(170.0, 480.0))
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(0x1E, 0x1E, 0x1E))
@@ -2743,12 +2744,18 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
+        let left_panel_width = if !self.is_fullscreen && self.ui_state.show_left_drawer {
+            self.ui_state.left_drawer_width
+        } else {
+            0.0
+        };
         if !self.is_fullscreen && self.ui_state.show_right_inspector {
+            let right_panel_max_width = (panel_layout_width - left_panel_width - 320.0).max(240.0);
             let resp = egui::Panel::right("right_inspector")
                 .resizable(true)
                 .default_size(self.ui_state.right_inspector_width)
                 .min_size(240.0)
-                .max_size(700.0)
+                .max_size(right_panel_max_width)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(0x1E, 0x1E, 0x1E))
@@ -2757,7 +2764,11 @@ impl eframe::App for RawSuiteDevelopApp {
                 .show(ui, |ui| {
                     self.render_right_inspector(ui);
                 });
-            let w = resp.response.rect.width().clamp(240.0, 700.0);
+            let w = resp
+                .response
+                .rect
+                .width()
+                .clamp(240.0, right_panel_max_width);
             if (w - self.ui_state.right_inspector_width).abs() > 0.5 {
                 self.ui_state.right_inspector_width = w;
                 self.ui_state_dirty = true;

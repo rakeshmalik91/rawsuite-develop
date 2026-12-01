@@ -2,23 +2,11 @@ use super::*;
 
 impl RawSuiteDevelopApp {
     pub(super) fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().slider_width = (ui.available_width() - 185.0).clamp(75.0, 420.0);
-        egui::ScrollArea::vertical()
+        ui.spacing_mut().slider_width = (ui.available_width() - 260.0).clamp(30.0, 320.0);
+        egui::ScrollArea::both()
+            .auto_shrink([false, true])
             .wheel_scroll_multiplier(Vec2::new(1.0, 10.0))
             .show(ui, |ui| {
-            let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_masks"),
-                self.ui_state.masks_open,
-            )
-            .show_header(ui, |ui| ui.strong("Masks"));
-            if hdr_masks.is_open() != self.ui_state.masks_open {
-                self.ui_state.masks_open = hdr_masks.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_masks.body(|ui| self.render_masks_editor(ui));
-            ui.separator();
-
             // Histogram
             ui.heading("Histogram");
             if let Some(loaded) = &self.loaded {
@@ -60,6 +48,19 @@ impl RawSuiteDevelopApp {
             }
 
             ui.separator();
+            let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_masks"),
+                self.ui_state.masks_open,
+            )
+            .show_header(ui, |ui| ui.strong("Masks"));
+            if hdr_masks.is_open() != self.ui_state.masks_open {
+                self.ui_state.masks_open = hdr_masks.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_masks.body(|ui| self.render_masks_editor(ui));
+            ui.separator();
+
             let local_mask_index = self.mask_editor_selected.and_then(|selected| {
                 self.doc.masks.iter().position(|mask| {
                     mask.id == selected && mask.local_adjustments_enabled && mask.enabled
