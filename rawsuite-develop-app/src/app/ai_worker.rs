@@ -14,8 +14,10 @@ struct AiResultCacheKey {
     path: PathBuf,
     proxy_max_edge: u32,
     region: PreviewRegion,
+    denoise_model_id: Option<String>,
     denoise_strength_bits: Option<u32>,
     denoise_mask_revs: Vec<u64>,
+    sharpen_model_id: Option<String>,
     sharpen_strength_bits: Option<u32>,
     sharpen_mask_revs: Vec<u64>,
 }
@@ -35,8 +37,8 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         region: PreviewRegion,
-        denoise: Option<(f32, Vec<MaskLayer>)>,
-        sharpen: Option<(f32, Vec<MaskLayer>)>,
+        denoise: Option<(String, f32, Vec<MaskLayer>)>,
+        sharpen: Option<(String, f32, Vec<MaskLayer>)>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -98,20 +100,22 @@ pub(super) fn spawn_worker(
                     path: path.clone(),
                     proxy_max_edge,
                     region,
-                    denoise_strength_bits: denoise.as_ref().map(|(s, _)| s.to_bits()),
+                    denoise_model_id: denoise.as_ref().map(|(id, _, _)| id.clone()),
+                    denoise_strength_bits: denoise.as_ref().map(|(_, s, _)| s.to_bits()),
                     denoise_mask_revs: denoise
                         .as_ref()
-                        .map(|(_, masks)| {
+                        .map(|(_, _, masks)| {
                             masks
                                 .iter()
                                 .map(|m| super::mask_layer_revision(Some(m)))
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    sharpen_strength_bits: sharpen.as_ref().map(|(s, _)| s.to_bits()),
+                    sharpen_model_id: sharpen.as_ref().map(|(id, _, _)| id.clone()),
+                    sharpen_strength_bits: sharpen.as_ref().map(|(_, s, _)| s.to_bits()),
                     sharpen_mask_revs: sharpen
                         .as_ref()
-                        .map(|(_, masks)| {
+                        .map(|(_, _, masks)| {
                             masks
                                 .iter()
                                 .map(|m| super::mask_layer_revision(Some(m)))
@@ -146,8 +150,7 @@ pub(super) fn spawn_worker(
                         "AI preview region is outside the source image".to_string()
                     })?;
                     let mut working_crop = crop_rgb(&linear_rgb, width, region);
-                    if let Some((strength, mask_layers)) = denoise {
-                        let model = model_path()?;
+                    if let Some((model_id, strength, mask_layers)) = denoise {
                         let _ = response_tx.send(Response::Progress {
                             generation,
                             stage: "AI Denoise",
@@ -155,8 +158,8 @@ pub(super) fn spawn_worker(
                             total: 1,
                         });
                         egui_ctx.request_repaint();
-                        let denoised_crop = rawsuite_develop_ai::denoise_linear_rgb_with_progress(
-                            &model,
+                        let denoised_crop = run_ai_denoise(
+                            &model_id,
                             &working_crop,
                             region.width,
                             region.height,
@@ -181,8 +184,7 @@ pub(super) fn spawn_worker(
                             denoised_crop
                         };
                     }
-                    if let Some((strength, mask_layers)) = sharpen {
-                        let model = sharpen_model_path()?;
+                    if let Some((model_id, strength, mask_layers)) = sharpen {
                         let _ = response_tx.send(Response::Progress {
                             generation,
                             stage: "AI Sharpen",
@@ -190,8 +192,8 @@ pub(super) fn spawn_worker(
                             total: 1,
                         });
                         egui_ctx.request_repaint();
-                        let sharpened_crop = rawsuite_develop_ai::sharpen_linear_rgb_with_progress(
-                            &model,
+                        let sharpened_crop = run_ai_sharpen(
+                            &model_id,
                             &working_crop,
                             region.width,
                             region.height,
@@ -341,8 +343,136 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
     resolve_ai_model_path(rawsuite_develop_ai::MODEL_FILE, "AI denoise")
 }
 
-pub(super) fn sharpen_model_path() -> Result<PathBuf, String> {
-    resolve_ai_model_path(rawsuite_develop_ai::SHARPEN_MODEL_FILE, "AI sharpen")
+pub(super) fn run_ai_denoise(
+    model_id: &str,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    match model_id {
+        rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::SCUNET_PSNR_MODEL_FILE,
+                "SCUNet PSNR",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::SCUNET_PSNR_MODEL_SHA256,
+                "SCUNet PSNR",
+                rgb,
+                width,
+                height,
+                strength,
+                20.0,
+                cancel,
+                on_progress,
+            )
+        }
+        rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE,
+                "SCUNet GAN",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
+                "SCUNet GAN",
+                rgb,
+                width,
+                height,
+                strength,
+                20.0,
+                cancel,
+                on_progress,
+            )
+        }
+        _ => {
+            let path = model_path()?;
+            rawsuite_develop_ai::denoise_linear_rgb_with_progress(
+                &path,
+                rgb,
+                width,
+                height,
+                strength,
+                cancel,
+                on_progress,
+            )
+        }
+    }
+}
+
+pub(super) fn run_ai_sharpen(
+    model_id: &str,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    match model_id {
+        rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => {
+            rawsuite_develop_ai::deconvolve_linear_rgb_with_progress(
+                rgb,
+                width,
+                height,
+                strength,
+                cancel,
+                on_progress,
+            )
+        }
+        rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::NAFNET_REDS_MODEL_FILE,
+                "NAFNet REDS",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::NAFNET_REDS_MODEL_SHA256,
+                "NAFNet REDS",
+                rgb,
+                width,
+                height,
+                strength,
+                5.0,
+                cancel,
+                on_progress,
+            )
+        }
+        rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE,
+                "SCUNet GAN",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
+                "SCUNet GAN",
+                rgb,
+                width,
+                height,
+                strength,
+                5.0,
+                cancel,
+                on_progress,
+            )
+        }
+        _ => {
+            let path = resolve_ai_model_path(rawsuite_develop_ai::SHARPEN_MODEL_FILE, "AI sharpen")?;
+            rawsuite_develop_ai::sharpen_linear_rgb_with_progress(
+                &path,
+                rgb,
+                width,
+                height,
+                strength,
+                cancel,
+                on_progress,
+            )
+        }
+    }
 }
 
 fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<PathBuf, String> {

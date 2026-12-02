@@ -263,8 +263,6 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             hdr_ai.body(|ui| {
-                ui.label("Pinned model: Ivme Denoise v1");
-                ui.label("Automatic noise estimate · CPU inference");
                 ui.label(
                     RichText::new("RAW only · processed before the GPU color pipeline")
                         .weak()
@@ -281,6 +279,50 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
+                let denoise_label = match self.doc.develop.ai_denoise.model_id.as_str() {
+                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
+                        "SCUNet PSNR (ONNX · Blind)"
+                    }
+                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => {
+                        "SCUNet GAN (ONNX · Detail)"
+                    }
+                    _ => "Ivme Denoise v1 (DirectML)",
+                };
+                ui.add_enabled_ui(has_image, |ui| {
+                    egui::ComboBox::from_label("Denoise Mode")
+                        .selected_text(denoise_label)
+                        .show_ui(ui, |ui| {
+                            for (id, label, hist) in [
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_MODEL_ID,
+                                    "Ivme Denoise v1 (DirectML)",
+                                    "AI Denoise Mode: Ivme Denoise v1",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID,
+                                    "SCUNet PSNR (ONNX · Blind)",
+                                    "AI Denoise Mode: SCUNet PSNR",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
+                                    "SCUNet GAN (ONNX · Detail)",
+                                    "AI Denoise Mode: SCUNet GAN",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.doc.develop.ai_denoise.model_id,
+                                        id.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
+                                }
+                            }
+                        });
+                });
+
                 let is_raw = self
                     .loaded
                     .as_ref()
@@ -289,7 +331,7 @@ impl RawSuiteDevelopApp {
                 ui.horizontal(|ui| {
                     let response = ui.add_enabled(
                         has_image && enabled && is_raw,
-                        egui::Slider::new(&mut strength, 0.0..=1000.0).text("Strength (%)"),
+                        egui::Slider::new(&mut strength, 0.0..=2000.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
                         self.doc.develop.ai_denoise.strength = 1.0;
@@ -355,6 +397,56 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
+                let selected_label = match self.doc.develop.ai_sharpen.model_id.as_str() {
+                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
+                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
+                        "NAFNet REDS (ONNX · Restoration)"
+                    }
+                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => {
+                        "SCUNet GAN (ONNX · Crisp Detail)"
+                    }
+                    _ => "NAFNet Deblur (ONNX · Slow)",
+                };
+                ui.add_enabled_ui(has_image, |ui| {
+                    egui::ComboBox::from_label("Sharpen Mode")
+                        .selected_text(selected_label)
+                        .show_ui(ui, |ui| {
+                            for (id, label, hist) in [
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
+                                    "Fast Deconvolution",
+                                    "AI Sharpen Mode: Fast Deconvolution",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID,
+                                    "NAFNet REDS (ONNX · Restoration)",
+                                    "AI Sharpen Mode: NAFNet REDS",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID,
+                                    "SCUNet GAN (ONNX · Crisp Detail)",
+                                    "AI Sharpen Mode: SCUNet GAN",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_MODEL_ID,
+                                    "NAFNet Deblur (ONNX · Slow)",
+                                    "AI Sharpen Mode: NAFNet Deblur",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.doc.develop.ai_sharpen.model_id,
+                                        id.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
+                                }
+                            }
+                        });
+                });
+
                 let is_raw = self
                     .loaded
                     .as_ref()
@@ -363,7 +455,7 @@ impl RawSuiteDevelopApp {
                 ui.horizontal(|ui| {
                     let response = ui.add_enabled(
                         has_image && enabled && is_raw,
-                        egui::Slider::new(&mut strength, 0.0..=150.0).text("Strength (%)"),
+                        egui::Slider::new(&mut strength, 0.0..=500.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
                         self.doc.develop.ai_sharpen.strength = 0.75;
@@ -1217,9 +1309,21 @@ impl RawSuiteDevelopApp {
         has_image: bool,
         feature_name: &str,
     ) {
+        let active_stage = self
+            .ai_preview_progress
+            .map(|(stage, _, _)| stage)
+            .unwrap_or_else(|| {
+                if self.doc.develop.ai_denoise.enabled {
+                    "AI Denoise"
+                } else {
+                    "AI Sharpen"
+                }
+            });
+        let is_active_stage = active_stage == feature_name;
+
         if enabled && is_raw {
             if self.ai_preview_processing {
-                if ui.button("Cancel preview").clicked() {
+                if is_active_stage && ui.button("Cancel preview").clicked() {
                     self.cancel_ai_preview();
                 }
             } else if !self.settings.auto_ai_preview {
@@ -1241,11 +1345,22 @@ impl RawSuiteDevelopApp {
             if let Some(error) = &self.ai_preview_error {
                 ui.label(RichText::new(error).color(Color32::LIGHT_RED));
             } else if self.ai_preview_processing {
+                if !is_active_stage {
+                    let status = if feature_name == "AI Denoise" {
+                        "Applied; finishing AI Sharpen…"
+                    } else {
+                        "Queued after AI Denoise…"
+                    };
+                    ui.label(RichText::new(status).weak());
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.label("Building viewport preview…");
                 });
-                if let Some((stage, completed, total)) = self.ai_preview_progress {
+                if let Some((stage, completed, total)) = self.ai_preview_progress
+                    && stage == feature_name
+                {
                     let frac = if total > 0 {
                         (completed as f32 / total as f32).clamp(0.0, 1.0)
                     } else {

@@ -23,7 +23,10 @@ pub use mask::{
     source_uv_to_output_uv,
 };
 pub use params::{
-    AI_DENOISE_MODEL_ID, AI_SHARPEN_MODEL_ID, AiDenoiseParams, AiSharpenParams, AppSettings,
+    AI_DENOISE_MODEL_ID, AI_DENOISE_SCUNET_GAN_MODEL_ID, AI_DENOISE_SCUNET_PSNR_MODEL_ID,
+    AI_SHARPEN_FAST_MODEL_ID, AI_SHARPEN_MODEL_ID, AI_SHARPEN_REDS_MODEL_ID,
+    AI_SHARPEN_SCUNET_GAN_MODEL_ID, AiDenoiseParams, AiSharpenParams, AppSettings,
+    is_supported_ai_denoise_model_id, is_supported_ai_sharpen_model_id,
     BackdropMode, BrushStroke, ColorLabel,
     CropParams, CropRegion, DemosaicQuality, DevelopParams, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, FocusPoint, MaskKind, MaskLayer, MaskRaster, PickFlag, ToneMapperChoice,

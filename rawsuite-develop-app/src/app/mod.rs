@@ -18,7 +18,8 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
 use rawsuite_develop_core::{
-    AI_DENOISE_MODEL_ID, AI_SHARPEN_MODEL_ID, AppSettings, BackdropMode, BrushStroke, ColorLabel,
+    AppSettings, BackdropMode, BrushStroke, ColorLabel, is_supported_ai_denoise_model_id,
+    is_supported_ai_sharpen_model_id,
     CropParams,
     CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
@@ -490,6 +491,8 @@ pub struct RawSuiteDevelopApp {
     ai_generation: Arc<AtomicU64>,
     active_ai_cancel: Option<Arc<AtomicBool>>,
     last_ai_key: Option<AiPreviewKey>,
+    pending_ai_key: Option<AiPreviewKey>,
+    ai_preview_cooldown_until: Option<Instant>,
     ai_preview_processing: bool,
     ai_preview_cancelled: bool,
     ai_manual_trigger: bool,
@@ -744,6 +747,8 @@ impl RawSuiteDevelopApp {
             ai_generation: Arc::new(AtomicU64::new(1)),
             active_ai_cancel: None,
             last_ai_key: None,
+            pending_ai_key: None,
+            ai_preview_cooldown_until: None,
             ai_preview_processing: false,
             ai_preview_cancelled: false,
             ai_manual_trigger: false,
@@ -888,7 +893,6 @@ impl RawSuiteDevelopApp {
             tab.selected_idx = self.selected_idx;
             tab.is_scanning = self.is_folder_scanning;
             tab.scanning_folder_name = self.scanning_folder_name.take();
-            tab.scan_gen = self.folder_scan_gen;
         }
     }
 
@@ -901,7 +905,6 @@ impl RawSuiteDevelopApp {
             self.selected_idx = tab.selected_idx;
             self.is_folder_scanning = tab.is_scanning;
             self.scanning_folder_name = tab.scanning_folder_name.take();
-            self.folder_scan_gen = tab.scan_gen;
         }
         self.ui_state.open_folder = self.current_folder.clone();
         self.ui_state.active_tab_index = self.active_tab_idx;
@@ -1040,12 +1043,14 @@ impl RawSuiteDevelopApp {
         }
 
         self.folder_scan_gen = self.folder_scan_gen.wrapping_add(1);
+        self.current_folder = Some(folder.to_path_buf());
         self.is_folder_scanning = true;
         self.scanning_folder_name = folder
             .file_name()
             .and_then(|n| n.to_str())
             .map(ToString::to_string);
         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+            tab.folder = Some(folder.to_path_buf());
             tab.scan_gen = self.folder_scan_gen;
             tab.is_scanning = true;
         }
@@ -1114,7 +1119,11 @@ impl RawSuiteDevelopApp {
                     preferred_file,
                     items,
                 } => {
-                    if gen_id == self.folder_scan_gen {
+                    let is_active_scan = self
+                        .tabs
+                        .get(self.active_tab_idx)
+                        .is_some_and(|t| t.scan_gen == gen_id);
+                    if is_active_scan {
                         self.is_folder_scanning = false;
                         self.scanning_folder_name = None;
                         self.current_folder = Some(folder.clone());
@@ -1163,7 +1172,11 @@ impl RawSuiteDevelopApp {
                     folder,
                     error,
                 } => {
-                    if gen_id == self.folder_scan_gen {
+                    let is_active_scan = self
+                        .tabs
+                        .get(self.active_tab_idx)
+                        .is_some_and(|t| t.scan_gen == gen_id);
+                    if is_active_scan {
                         self.is_folder_scanning = false;
                         self.scanning_folder_name = None;
                         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
@@ -1866,11 +1879,39 @@ impl RawSuiteDevelopApp {
             }
             return;
         }
+        let was_manual = self.ai_manual_trigger;
         self.ai_manual_trigger = false;
 
         if self.last_ai_key.as_ref() == Some(&key) {
+            self.pending_ai_key = None;
+            self.ai_preview_cooldown_until = None;
             return;
         }
+        if any_enabled && !was_manual && is_raw_extension(&path) {
+            const AI_PREVIEW_COOLDOWN: Duration = Duration::from_millis(450);
+            if self.pending_ai_key.as_ref() != Some(&key) {
+                self.pending_ai_key = Some(key);
+                self.ai_preview_cooldown_until = Some(Instant::now() + AI_PREVIEW_COOLDOWN);
+                self.invalidate_ai_preview();
+                self.ai_preview_cancelled = false;
+                self.ai_preview_error = None;
+                self.last_ai_ms = None;
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.ai_input_tex = None;
+                    loaded.dirty_gpu = true;
+                }
+                self.egui_ctx.request_repaint_after(AI_PREVIEW_COOLDOWN);
+                return;
+            }
+            if let Some(until) = self.ai_preview_cooldown_until
+                && Instant::now() < until
+            {
+                self.egui_ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+        }
+        self.pending_ai_key = None;
+        self.ai_preview_cooldown_until = None;
         self.last_ai_key = Some(key);
         let generation = self.invalidate_ai_preview();
         self.ai_preview_cancelled = false;
@@ -1889,20 +1930,20 @@ impl RawSuiteDevelopApp {
             return;
         }
         let denoise = if params.enabled {
-            if params.model_id != AI_DENOISE_MODEL_ID {
+            if !is_supported_ai_denoise_model_id(&params.model_id) {
                 self.ai_preview_error = Some(format!(
                     "This edit requires AI model '{}', which is not available in this app version.",
                     params.model_id
                 ));
                 return;
             }
-            if !params.strength.is_finite() || !(0.0..=10.0).contains(&params.strength) {
+            if !params.strength.is_finite() || !(0.0..=20.0).contains(&params.strength) {
                 self.ai_preview_error =
-                    Some("AI Denoise strength must be between 0 and 1000%.".into());
+                    Some("AI Denoise strength must be between 0 and 2000%.".into());
                 return;
             }
             match ai_denoise_mask_layers(&params, &self.doc.masks) {
-                Ok(mask_layers) => Some((params.strength, mask_layers)),
+                Ok(mask_layers) => Some((params.model_id.clone(), params.strength, mask_layers)),
                 Err(error) => {
                     self.ai_preview_error = Some(error);
                     return;
@@ -1912,21 +1953,23 @@ impl RawSuiteDevelopApp {
             None
         };
         let sharpen = if sharpen_params.enabled {
-            if sharpen_params.model_id != AI_SHARPEN_MODEL_ID {
+            if !is_supported_ai_sharpen_model_id(&sharpen_params.model_id) {
                 self.ai_preview_error = Some(format!(
                     "This edit requires AI model '{}', which is not available in this app version.",
                     sharpen_params.model_id
                 ));
                 return;
             }
-            if !sharpen_params.strength.is_finite() || !(0.0..=1.5).contains(&sharpen_params.strength)
+            if !sharpen_params.strength.is_finite() || !(0.0..=5.0).contains(&sharpen_params.strength)
             {
                 self.ai_preview_error =
-                    Some("AI Sharpen strength must be between 0 and 150%.".into());
+                    Some("AI Sharpen strength must be between 0 and 500%.".into());
                 return;
             }
             match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
-                Ok(mask_layers) => Some((sharpen_params.strength, mask_layers)),
+                Ok(mask_layers) => {
+                    Some((sharpen_params.model_id.clone(), sharpen_params.strength, mask_layers))
+                }
                 Err(error) => {
                     self.ai_preview_error = Some(error);
                     return;
@@ -1973,6 +2016,9 @@ impl RawSuiteDevelopApp {
                     total,
                 } => {
                     if generation == current_generation {
+                        if self.ai_preview_progress.map(|(prev, _, _)| prev) != Some(stage) {
+                            self.ai_preview_started_at = Some(Instant::now());
+                        }
                         self.ai_preview_progress = Some((stage, completed, total));
                     }
                 }
@@ -2407,7 +2453,7 @@ impl RawSuiteDevelopApp {
             );
             return false;
         }
-        if ai_params.enabled && ai_params.model_id != AI_DENOISE_MODEL_ID {
+        if ai_params.enabled && !is_supported_ai_denoise_model_id(&ai_params.model_id) {
             self.show_toast(
                 format!(
                     "This edit requires unavailable AI model '{}'.",
@@ -2417,7 +2463,8 @@ impl RawSuiteDevelopApp {
             );
             return false;
         }
-        if ai_sharpen_params.enabled && ai_sharpen_params.model_id != AI_SHARPEN_MODEL_ID {
+        if ai_sharpen_params.enabled && !is_supported_ai_sharpen_model_id(&ai_sharpen_params.model_id)
+        {
             self.show_toast(
                 format!(
                     "This edit requires unavailable AI model '{}'.",
@@ -2499,23 +2546,21 @@ impl RawSuiteDevelopApp {
                                 };
                             }
                             egui_ctx.request_repaint();
-                            let model_path = ai_worker::model_path()?;
-                            let denoised_rgb =
-                                rawsuite_develop_ai::denoise_linear_rgb_with_progress(
-                                    &model_path,
-                                    &linear_rgb,
-                                    raw.width,
-                                    raw.height,
-                                    ai_params.strength,
-                                    &cancel,
-                                    &mut |completed, total| {
-                                        if let Ok(mut prog) = export_progress.lock() {
-                                            prog.completed = completed;
-                                            prog.total = total;
-                                        }
-                                        egui_ctx.request_repaint();
-                                    },
-                                )?;
+                            let denoised_rgb = ai_worker::run_ai_denoise(
+                                &ai_params.model_id,
+                                &linear_rgb,
+                                raw.width,
+                                raw.height,
+                                ai_params.strength,
+                                &cancel,
+                                &mut |completed, total| {
+                                    if let Ok(mut prog) = export_progress.lock() {
+                                        prog.completed = completed;
+                                        prog.total = total;
+                                    }
+                                    egui_ctx.request_repaint();
+                                },
+                            )?;
                             linear_rgb = if !ai_mask_layers.is_empty() {
                                 let mask = ai_worker::combine_mask_layers_coverage(
                                     &ai_mask_layers,
@@ -2538,23 +2583,21 @@ impl RawSuiteDevelopApp {
                                 };
                             }
                             egui_ctx.request_repaint();
-                            let model_path = ai_worker::sharpen_model_path()?;
-                            let sharpened_rgb =
-                                rawsuite_develop_ai::sharpen_linear_rgb_with_progress(
-                                    &model_path,
-                                    &linear_rgb,
-                                    raw.width,
-                                    raw.height,
-                                    ai_sharpen_params.strength,
-                                    &cancel,
-                                    &mut |completed, total| {
-                                        if let Ok(mut prog) = export_progress.lock() {
-                                            prog.completed = completed;
-                                            prog.total = total;
-                                        }
-                                        egui_ctx.request_repaint();
-                                    },
-                                )?;
+                            let sharpened_rgb = ai_worker::run_ai_sharpen(
+                                &ai_sharpen_params.model_id,
+                                &linear_rgb,
+                                raw.width,
+                                raw.height,
+                                ai_sharpen_params.strength,
+                                &cancel,
+                                &mut |completed, total| {
+                                    if let Ok(mut prog) = export_progress.lock() {
+                                        prog.completed = completed;
+                                        prog.total = total;
+                                    }
+                                    egui_ctx.request_repaint();
+                                },
+                            )?;
                             linear_rgb = if !ai_sharpen_mask_layers.is_empty() {
                                 let mask = ai_worker::combine_mask_layers_coverage(
                                     &ai_sharpen_mask_layers,

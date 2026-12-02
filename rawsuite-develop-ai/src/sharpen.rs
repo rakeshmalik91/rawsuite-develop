@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -8,7 +9,7 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    blend_denoised_value, create_ort_session, hann_window, linear_to_srgb, ort_environment,
+    blend_denoised_value, create_ort_session_with_ep, hann_window, linear_to_srgb, ort_environment,
     reflect_index, srgb_to_linear,
 };
 
@@ -18,8 +19,20 @@ pub const SHARPEN_MODEL_FILE: &str = "deblurring-nafnet-2025may.onnx";
 pub const SHARPEN_MODEL_SHA256: &str =
     "07263f416febecce10193dd648e950b22e397cf521eedab1a114ef77b2bc9587";
 
+pub const SCUNET_PSNR_MODEL_FILE: &str = "scunet-psnr.onnx";
+pub const SCUNET_PSNR_MODEL_SHA256: &str =
+    "b0f8c12f1575bb49e39a85924152f1c6d4b527a4aae0432c9e5c7397123465e3";
+
+pub const SCUNET_GAN_MODEL_FILE: &str = "scunet-gan.onnx";
+pub const SCUNET_GAN_MODEL_SHA256: &str =
+    "79ae6073c91c2d25d1f199137a67c8d0f0807df27219cdd7d890f3cc6d5b43e7";
+
+pub const NAFNET_REDS_MODEL_FILE: &str = "nafnet-reds-width64.onnx";
+pub const NAFNET_REDS_MODEL_SHA256: &str =
+    "fb5b264996d26cb1f7399a0af4e25cd26dbd5241910e58f7a4f1275734f76ea1";
+
 const SHARPEN_TILE_SIZE: usize = 512;
-const SHARPEN_TILE_OVERLAP: usize = 64;
+const SHARPEN_TILE_OVERLAP: usize = 32;
 
 struct Sharpener {
     session: Session,
@@ -27,19 +40,20 @@ struct Sharpener {
 }
 
 impl Sharpener {
-    fn load(model_path: &Path) -> Result<Self, String> {
+    fn load(model_path: &Path, expected_sha256: &str, label: &str) -> Result<Self, String> {
         let model_bytes = std::fs::read(model_path)
-            .map_err(|error| format!("Unable to read AI sharpen model: {error}"))?;
+            .map_err(|error| format!("Unable to read {label} model: {error}"))?;
         let digest = format!("{:x}", Sha256::digest(&model_bytes));
-        if digest != SHARPEN_MODEL_SHA256 {
+        if digest != expected_sha256 {
             return Err(format!(
-                "AI sharpen model checksum mismatch (expected {SHARPEN_MODEL_SHA256}, got {digest})"
+                "{label} model checksum mismatch (expected {expected_sha256}, got {digest})"
             ));
         }
 
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        let session = create_ort_session(environment, model_path, "AI sharpen")?;
+        // Run NAFNet/SCUNet restoration models on CPU EP to avoid DirectML op crashes/artifacts.
+        let session = create_ort_session_with_ep(environment, model_path, label, false)?;
 
         let input_name = session
             .inputs()
@@ -62,6 +76,7 @@ impl Sharpener {
         width: u32,
         height: u32,
         strength: f32,
+        max_strength: f32,
         cancel: &AtomicBool,
         on_progress: &mut impl FnMut(usize, usize),
     ) -> Result<Vec<f32>, String> {
@@ -82,14 +97,22 @@ impl Sharpener {
         if rgb.iter().any(|value| !value.is_finite()) {
             return Err("AI sharpen input contains non-finite pixel values".to_string());
         }
-        if !(0.0..=1.5).contains(&strength) {
-            return Err("AI sharpen strength must be between 0 and 150%".to_string());
+        if !(0.0..=max_strength).contains(&strength) {
+            return Err(format!(
+                "AI restoration strength must be between 0 and {}%",
+                (max_strength * 100.0).round() as u32
+            ));
         }
         if strength == 0.0 {
             return Ok(rgb.to_vec());
         }
 
         let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
+        let srgb_input: Vec<f32> = rgb
+            .par_iter()
+            .map(|&value| linear_to_srgb((value / exposure_scale).clamp(0.0, 1.0)))
+            .collect();
+        let full_window = hann_window(SHARPEN_TILE_SIZE);
         let mut accumulated = vec![0.0_f32; pixel_count.saturating_mul(3)];
         let mut weight_sum = vec![0.0_f32; pixel_count];
         let xs = sharpen_tile_positions(width);
@@ -107,18 +130,19 @@ impl Sharpener {
                 let padded_w = SHARPEN_TILE_SIZE;
                 let padded_h = SHARPEN_TILE_SIZE;
                 let mut image_tensor = vec![0.0_f32; 3 * padded_w * padded_h];
+                let plane_len = padded_w * padded_h;
 
                 for ty in 0..padded_h {
                     let sy = reflect_index(ty, tile_h);
+                    let row_base = (y + sy) * width + x;
+                    let dst_row = ty * padded_w;
                     for tx in 0..padded_w {
                         let sx = reflect_index(tx, tile_w);
-                        let source = ((y + sy) * width + x + sx) * 3;
-                        let target = ty * padded_w + tx;
-                        for channel in 0..3 {
-                            let linear = (rgb[source + channel] / exposure_scale).clamp(0.0, 1.0);
-                            image_tensor[channel * padded_w * padded_h + target] =
-                                linear_to_srgb(linear);
-                        }
+                        let source = (row_base + sx) * 3;
+                        let target = dst_row + tx;
+                        image_tensor[target] = srgb_input[source];
+                        image_tensor[plane_len + target] = srgb_input[source + 1];
+                        image_tensor[2 * plane_len + target] = srgb_input[source + 2];
                     }
                 }
 
@@ -135,7 +159,7 @@ impl Sharpener {
                 let (_, output_data) = output
                     .try_extract_tensor::<f32>()
                     .map_err(|error| format!("Unable to read AI sharpen output: {error}"))?;
-                if output_data.len() != 3 * padded_w * padded_h {
+                if output_data.len() != 3 * plane_len {
                     return Err(format!(
                         "AI sharpen model returned {} values for a {}x{} tile",
                         output_data.len(),
@@ -144,21 +168,66 @@ impl Sharpener {
                     ));
                 }
 
-                let window_x = hann_window(tile_w);
-                let window_y = hann_window(tile_h);
-                for ty in 0..tile_h {
+                let custom_x;
+                let window_x = if tile_w == SHARPEN_TILE_SIZE {
+                    &full_window
+                } else {
+                    custom_x = hann_window(tile_w);
+                    &custom_x
+                };
+                let custom_y;
+                let window_y = if tile_h == SHARPEN_TILE_SIZE {
+                    &full_window
+                } else {
+                    custom_y = hann_window(tile_h);
+                    &custom_y
+                };
+                // Guard against NAFNet numerical blowups on noisy/flat tiles (e.g. -1420..+1929
+                // rainbow checkerboard). Fall back to the clean input tile when a tile explodes.
+                let mut tile_exploded = false;
+                let mut tile_delta_sum = 0.0_f64;
+                'check_tile: for ty in 0..tile_h {
+                    let row_base = (y + ty) * width + x;
+                    let src_row = ty * padded_w;
                     for tx in 0..tile_w {
-                        let source = ty * padded_w + tx;
-                        let target_pixel = (y + ty) * width + x + tx;
-                        let weight = window_x[tx] * window_y[ty];
-                        weight_sum[target_pixel] += weight;
+                        let source = src_row + tx;
+                        let target_pixel = (row_base + tx) * 3;
                         for channel in 0..3 {
-                            let value = output_data[channel * padded_w * padded_h + source];
+                            let value = output_data[channel * plane_len + source];
                             if !value.is_finite() {
                                 return Err(
                                     "AI sharpen model returned non-finite pixels".to_string()
                                 );
                             }
+                            if !(-0.25..=1.25).contains(&value) {
+                                tile_exploded = true;
+                                break 'check_tile;
+                            }
+                            tile_delta_sum +=
+                                (value - srgb_input[target_pixel + channel]).abs() as f64;
+                        }
+                    }
+                }
+                if !tile_exploded {
+                    let mean_delta = tile_delta_sum / (tile_w * tile_h * 3) as f64;
+                    if mean_delta > 0.20 {
+                        tile_exploded = true;
+                    }
+                }
+
+                for ty in 0..tile_h {
+                    let wy = window_y[ty];
+                    for tx in 0..tile_w {
+                        let source = ty * padded_w + tx;
+                        let target_pixel = (y + ty) * width + x + tx;
+                        let weight = window_x[tx] * wy;
+                        weight_sum[target_pixel] += weight;
+                        for channel in 0..3 {
+                            let value = if tile_exploded {
+                                srgb_input[target_pixel * 3 + channel]
+                            } else {
+                                output_data[channel * plane_len + source]
+                            };
                             accumulated[target_pixel * 3 + channel] +=
                                 value.clamp(0.0, 1.0) * weight;
                         }
@@ -173,23 +242,25 @@ impl Sharpener {
             return Err("AI sharpen cancelled".to_string());
         }
 
-        for (pixel, (input, weight)) in accumulated
-            .chunks_exact_mut(3)
-            .zip(rgb.chunks_exact(3).zip(weight_sum))
-        {
-            if weight <= 0.0 {
-                return Err("AI sharpen left an uncovered image pixel".to_string());
-            }
-            for channel in 0..3 {
-                let original = input[channel];
-                let original_scaled = original / exposure_scale;
-                let model_input = original_scaled.clamp(0.0, 1.0);
-                let sharpened_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
-                    + (original_scaled - model_input);
-                let sharpened = sharpened_scaled * exposure_scale;
-                pixel[channel] = blend_denoised_value(original, sharpened, strength);
-            }
-        }
+        accumulated
+            .par_chunks_exact_mut(3)
+            .zip(rgb.par_chunks_exact(3).zip(weight_sum.par_iter().copied()))
+            .try_for_each(|(pixel, (input, weight))| {
+                if weight <= 0.0 {
+                    return Err("AI sharpen left an uncovered image pixel".to_string());
+                }
+                for channel in 0..3 {
+                    let original = input[channel];
+                    let original_scaled = original / exposure_scale;
+                    let model_input = original_scaled.clamp(0.0, 1.0);
+                    let sharpened_scaled =
+                        srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
+                            + (original_scaled - model_input);
+                    let sharpened = sharpened_scaled * exposure_scale;
+                    pixel[channel] = blend_denoised_value(original, sharpened, strength);
+                }
+                Ok(())
+            })?;
 
         Ok(accumulated)
     }
@@ -210,7 +281,7 @@ fn sharpen_tile_positions(length: usize) -> Vec<usize> {
     positions
 }
 
-static SHARPENER: OnceLock<Mutex<Option<Sharpener>>> = OnceLock::new();
+static SHARPENER: OnceLock<Mutex<HashMap<PathBuf, Sharpener>>> = OnceLock::new();
 
 pub fn sharpen_linear_rgb(
     model_path: &Path,
@@ -232,17 +303,198 @@ pub fn sharpen_linear_rgb_with_progress(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
-    let sharpener = SHARPENER.get_or_init(|| Mutex::new(None));
-    let mut sharpener = sharpener
+    restore_linear_rgb_with_progress(
+        model_path,
+        SHARPEN_MODEL_SHA256,
+        "AI sharpen",
+        rgb,
+        width,
+        height,
+        strength,
+        5.0,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn restore_linear_rgb_with_progress(
+    model_path: &Path,
+    expected_sha256: &str,
+    label: &str,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    max_strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    let runners = SHARPENER.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut runners = runners
         .lock()
-        .map_err(|_| "AI sharpen runtime lock was poisoned".to_string())?;
-    if sharpener.is_none() {
-        *sharpener = Some(Sharpener::load(model_path)?);
+        .map_err(|_| format!("{label} runtime lock was poisoned"))?;
+    if !runners.contains_key(model_path) {
+        let loaded = Sharpener::load(model_path, expected_sha256, label)?;
+        runners.insert(model_path.to_path_buf(), loaded);
     }
-    sharpener
-        .as_mut()
-        .expect("sharpener initialized")
-        .sharpen_linear_rgb(rgb, width, height, strength, cancel, on_progress)
+    runners
+        .get_mut(model_path)
+        .expect("model initialized")
+        .sharpen_linear_rgb(rgb, width, height, strength, max_strength, cancel, on_progress)
+}
+
+/// Fast, artifact-free edge-aware Richardson-Lucy luminance deconvolution on scene-linear RGB.
+pub fn deconvolve_linear_rgb_with_progress(
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    let width = width as usize;
+    let height = height as usize;
+    let pixel_count = width
+        .checked_mul(height)
+        .ok_or_else(|| "Fast deconvolution image dimensions overflow".to_string())?;
+    if width == 0 || height == 0 || rgb.len() != pixel_count.saturating_mul(3) {
+        return Err("Fast deconvolution received an invalid RGB buffer".to_string());
+    }
+    if !strength.is_finite() {
+        return Err("AI sharpen strength must be finite".to_string());
+    }
+    if !(0.0..=5.0).contains(&strength) {
+        return Err("AI sharpen strength must be between 0 and 500%".to_string());
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("AI sharpen cancelled".to_string());
+    }
+    if rgb.iter().any(|value| !value.is_finite()) {
+        return Err("AI sharpen input contains non-finite pixel values".to_string());
+    }
+    if strength == 0.0 || width < 3 || height < 3 {
+        on_progress(1, 1);
+        return Ok(rgb.to_vec());
+    }
+
+    const ITERS: usize = 8;
+    let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
+    let lum_srgb: Vec<f32> = rgb
+        .par_chunks_exact(3)
+        .map(|p| {
+            let lin = (0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]).max(0.0);
+            linear_to_srgb((lin / exposure_scale).clamp(0.0, 1.0)).max(1e-4)
+        })
+        .collect();
+
+    let mut estimate = lum_srgb.clone();
+    let mut convolved = vec![0.0_f32; pixel_count];
+    let mut ratio = vec![0.0_f32; pixel_count];
+    let mut correction = vec![0.0_f32; pixel_count];
+    let mut scratch = vec![0.0_f32; pixel_count];
+
+    for iter in 0..ITERS {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("AI sharpen cancelled".to_string());
+        }
+        gaussian_blur_7tap(&estimate, &mut scratch, &mut convolved, width, height);
+        ratio
+            .par_iter_mut()
+            .zip(lum_srgb.par_iter().zip(convolved.par_iter()))
+            .for_each(|(r, (&obs, &conv))| {
+                *r = obs / conv.max(1e-4);
+            });
+        gaussian_blur_7tap(&ratio, &mut scratch, &mut correction, width, height);
+        estimate
+            .par_iter_mut()
+            .zip(correction.par_iter())
+            .for_each(|(est, &corr)| {
+                *est = (*est * corr).clamp(1e-4, 1.0);
+            });
+        on_progress(iter + 1, ITERS);
+    }
+
+    let mut out = rgb.to_vec();
+    out.par_chunks_exact_mut(3)
+        .enumerate()
+        .for_each(|(idx, pixel)| {
+            let x = idx % width;
+            let y = idx / width;
+            let xm = x.saturating_sub(1);
+            let xp = (x + 1).min(width - 1);
+            let ym = y.saturating_sub(1);
+            let yp = (y + 1).min(height - 1);
+            let l_orig = lum_srgb[idx];
+            // Suppress deconvolution on flat/noisy regions while keeping textures & edges strong.
+            let grad = (lum_srgb[y * width + xp] - lum_srgb[y * width + xm]).abs()
+                + (lum_srgb[yp * width + x] - lum_srgb[ym * width + x]).abs();
+            let edge_weight = (grad / (grad + 0.008)).clamp(0.15, 1.0);
+            let l_target = (l_orig + (estimate[idx] - l_orig) * edge_weight * strength)
+                .clamp(1e-4, 1.0);
+
+            let orig_lin = srgb_to_linear(l_orig).max(1e-5);
+            let target_lin = srgb_to_linear(l_target);
+            let gain = (target_lin / orig_lin).clamp(0.25, 3.0);
+            for ch in 0..3 {
+                if pixel[ch] > 0.0 {
+                    pixel[ch] *= gain;
+                }
+            }
+        });
+
+    Ok(out)
+}
+
+fn gaussian_blur_7tap(
+    src: &[f32],
+    scratch: &mut [f32],
+    dst: &mut [f32],
+    width: usize,
+    height: usize,
+) {
+    // 1D normalized Gaussian kernel (sigma ~ 1.15)
+    const K0: f32 = 0.3202;
+    const K1: f32 = 0.2335;
+    const K2: f32 = 0.0888;
+    const K3: f32 = 0.0176;
+
+    scratch
+        .par_chunks_exact_mut(width)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            let row = &src[y * width..(y + 1) * width];
+            for x in 0..width {
+                let xm3 = x.saturating_sub(3);
+                let xm2 = x.saturating_sub(2);
+                let xm1 = x.saturating_sub(1);
+                let xp1 = (x + 1).min(width - 1);
+                let xp2 = (x + 2).min(width - 1);
+                let xp3 = (x + 3).min(width - 1);
+                out_row[x] = K0 * row[x]
+                    + K1 * (row[xm1] + row[xp1])
+                    + K2 * (row[xm2] + row[xp2])
+                    + K3 * (row[xm3] + row[xp3]);
+            }
+        });
+
+    dst.par_chunks_exact_mut(width)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            let ym3 = y.saturating_sub(3) * width;
+            let ym2 = y.saturating_sub(2) * width;
+            let ym1 = y.saturating_sub(1) * width;
+            let y0 = y * width;
+            let yp1 = (y + 1).min(height - 1) * width;
+            let yp2 = (y + 2).min(height - 1) * width;
+            let yp3 = (y + 3).min(height - 1) * width;
+            for x in 0..width {
+                out_row[x] = K0 * scratch[y0 + x]
+                    + K1 * (scratch[ym1 + x] + scratch[yp1 + x])
+                    + K2 * (scratch[ym2 + x] + scratch[yp2 + x])
+                    + K3 * (scratch[ym3 + x] + scratch[yp3 + x]);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -274,5 +526,78 @@ mod tests {
         assert_eq!(output.len(), rgb.len());
         assert!(output.iter().all(|value| value.is_finite()));
         assert_ne!(output, rgb);
+        // Neutral gray input must stay neutral (catches DirectML rainbow checkerboard artifacts).
+        assert!(
+            output
+                .chunks_exact(3)
+                .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
+            "AI sharpen introduced unexpected color divergence on neutral input"
+        );
+    }
+
+    #[test]
+    fn model_sharpens_smooth_and_multi_tile_neutral_without_color_divergence() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai")
+            .join(SHARPEN_MODEL_FILE);
+        // Smooth 640x640 neutral gradient (forces 2x2 tiles with low local variance).
+        let mut rgb = Vec::with_capacity(640 * 640 * 3);
+        for y in 0..640 {
+            for x in 0..640 {
+                let v = 0.15 + 0.25 * (x as f32 / 640.0) + 0.10 * (y as f32 / 640.0);
+                rgb.extend([v, v, v]);
+            }
+        }
+        let output = sharpen_linear_rgb(&model, &rgb, 640, 640, 0.29, &AtomicBool::new(false))
+            .expect("sharpen smooth multi-tile image");
+        let max_diff = output
+            .chunks_exact(3)
+            .map(|p| (p[0] - p[1]).abs().max((p[1] - p[2]).abs()))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_diff < 0.03,
+            "AI sharpen produced color divergence on smooth 640x640 neutral input: max_diff={max_diff}"
+        );
+    }
+
+    #[test]
+    fn fast_deconvolve_sharpens_without_color_divergence() {
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = if x < 30 {
+                    0.12
+                } else if x > 34 {
+                    0.45
+                } else {
+                    0.12 + (0.45 - 0.12) * ((x - 30) as f32 / 4.0)
+                };
+                let _ = y;
+                rgb.extend([v, v, v]);
+            }
+        }
+        let mut last_progress = (0, 0);
+        let output = deconvolve_linear_rgb_with_progress(
+            &rgb,
+            64,
+            64,
+            0.75,
+            &AtomicBool::new(false),
+            &mut |c, t| last_progress = (c, t),
+        )
+        .expect("fast deconvolve test image");
+        assert_eq!(output.len(), rgb.len());
+        assert_eq!(last_progress, (8, 8));
+        assert!(output.iter().all(|v| v.is_finite()));
+        assert_ne!(output, rgb);
+        assert!(
+            output
+                .chunks_exact(3)
+                .all(|p| (p[0] - p[1]).abs() < 1e-5 && (p[1] - p[2]).abs() < 1e-5),
+            "Fast deconvolution altered neutral gray balance"
+        );
     }
 }

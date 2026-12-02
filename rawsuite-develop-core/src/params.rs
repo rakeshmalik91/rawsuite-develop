@@ -27,12 +27,21 @@ pub fn default_tone_curve() -> Vec<[f32; 2]> {
 
 pub const AI_DENOISE_MODEL_ID: &str =
     "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
+pub const AI_DENOISE_SCUNET_PSNR_MODEL_ID: &str = "deepghs/scunet-psnr@b0f8c12f";
+pub const AI_DENOISE_SCUNET_GAN_MODEL_ID: &str = "deepghs/scunet-gan@79ae6073";
+
+pub fn is_supported_ai_denoise_model_id(model_id: &str) -> bool {
+    matches!(
+        model_id,
+        AI_DENOISE_MODEL_ID | AI_DENOISE_SCUNET_PSNR_MODEL_ID | AI_DENOISE_SCUNET_GAN_MODEL_ID
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiDenoiseParams {
     pub enabled: bool,
-    /// Blend strength from 0.0 (unchanged) to 10.0 (1000% boosted denoising).
+    /// Blend strength from 0.0 (unchanged) to 20.0 (2000% boosted denoising).
     pub strength: f32,
     /// Pinned model revision used to produce this edit.
     pub model_id: String,
@@ -66,14 +75,27 @@ impl AiDenoiseParams {
     }
 }
 
+pub const AI_SHARPEN_FAST_MODEL_ID: &str = "rawsuite/fast_deconvolution_v1";
+pub const AI_SHARPEN_REDS_MODEL_ID: &str = "deepghs/nafnet-reds-width64@fb5b2649";
+pub const AI_SHARPEN_SCUNET_GAN_MODEL_ID: &str = "deepghs/scunet-gan@79ae6073";
 pub const AI_SHARPEN_MODEL_ID: &str =
     "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84";
+
+pub fn is_supported_ai_sharpen_model_id(model_id: &str) -> bool {
+    matches!(
+        model_id,
+        AI_SHARPEN_FAST_MODEL_ID
+            | AI_SHARPEN_REDS_MODEL_ID
+            | AI_SHARPEN_SCUNET_GAN_MODEL_ID
+            | AI_SHARPEN_MODEL_ID
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiSharpenParams {
     pub enabled: bool,
-    /// Blend strength from 0.0 (unchanged) to 1.5 (150% conservative residual blend).
+    /// Blend strength from 0.0 (unchanged) to 5.0 (500% residual blend).
     pub strength: f32,
     /// Pinned model revision used to produce this edit.
     pub model_id: String,
@@ -90,7 +112,7 @@ impl Default for AiSharpenParams {
         Self {
             enabled: false,
             strength: 0.75,
-            model_id: AI_SHARPEN_MODEL_ID.to_string(),
+            model_id: AI_SHARPEN_FAST_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
         }

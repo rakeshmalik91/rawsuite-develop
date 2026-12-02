@@ -38,9 +38,9 @@ pub(crate) fn ort_environment(
             });
         (runtime_path.clone(), result)
     });
-    if initialized_path != &runtime_path {
+    if initialized_path != &runtime_path && result.is_err() {
         return Err(format!(
-            "ONNX Runtime is already initialized from {}; cannot load another runtime from {}",
+            "ONNX Runtime failed to initialize from {}; cannot load from {}",
             initialized_path.display(),
             runtime_path.display()
         ));
@@ -53,17 +53,35 @@ pub(crate) fn create_ort_session(
     model_path: &Path,
     label: &str,
 ) -> Result<Session, String> {
+    create_ort_session_with_ep(environment, model_path, label, true)
+}
+
+pub(crate) fn create_ort_session_with_ep(
+    environment: &ort::environment::Environment,
+    model_path: &Path,
+    label: &str,
+    allow_directml: bool,
+) -> Result<Session, String> {
     let threads = std::thread::available_parallelism()
-        .map(|count| count.get().min(4))
+        .map(|count| {
+            let count = count.get();
+            if allow_directml {
+                count.min(4)
+            } else {
+                count.saturating_sub(2).clamp(4, 12)
+            }
+        })
         .unwrap_or(4);
     let build_base = || {
         Session::builder(environment)
             .map_err(|error| format!("Unable to create {label} session: {error}"))?
+            .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
+            .map_err(|error| format!("Unable to optimize {label} session: {error}"))?
             .with_intra_threads(threads)
             .map_err(|error| format!("Unable to configure {label} session: {error}"))
     };
     #[cfg(target_os = "windows")]
-    {
+    if allow_directml {
         if let Ok(mut builder) = build_base().and_then(|b| {
             b.with_execution_providers([
                 ort::ep::DirectML::default().build(),
@@ -76,6 +94,8 @@ pub(crate) fn create_ort_session(
             }
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = allow_directml;
     build_base()?
         .commit_from_file(model_path)
         .map_err(|error| format!("Unable to load {label} model: {error}"))
@@ -87,7 +107,10 @@ pub use segment::{
     segment_semantic_linear_rgb,
 };
 pub use sharpen::{
-    SHARPEN_MODEL_FILE, SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, sharpen_linear_rgb,
+    NAFNET_REDS_MODEL_FILE, NAFNET_REDS_MODEL_SHA256, SCUNET_GAN_MODEL_FILE,
+    SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256,
+    SHARPEN_MODEL_FILE, SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256,
+    deconvolve_linear_rgb_with_progress, restore_linear_rgb_with_progress, sharpen_linear_rgb,
     sharpen_linear_rgb_with_progress,
 };
 
@@ -163,8 +186,8 @@ impl Denoiser {
             return Err("AI denoise input contains non-finite pixel values".to_string());
         }
 
-        if !(0.0..=10.0).contains(&strength) {
-            return Err("AI denoise strength must be between 0 and 1000%".to_string());
+        if !(0.0..=20.0).contains(&strength) {
+            return Err("AI denoise strength must be between 0 and 2000%".to_string());
         }
         if strength == 0.0 {
             return Ok(rgb.to_vec());
