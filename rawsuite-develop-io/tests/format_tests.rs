@@ -16,12 +16,24 @@ fn detects_all_supported_formats_in_test_corpus() {
         return;
     }
 
-    let expected_raw = ["DSC00706.ARW", "DSC09932-Enhanced-NR.dng", "DSC_7278.NEF"];
+    let expected_raw = [
+        "DSC00706.ARW",
+        "DSC09932-Enhanced-NR.dng",
+        "DSC_7278.NEF",
+        "Canon_EOS_7D.CR2",
+        "Canon_EOS_M50.CR3",
+        "Fujifilm_X-E2S.RAF",
+        "Hasselblad_H4D-40.fff",
+        "Olympus_E-P3.ORF",
+        "Panasonic_DMC-GF6.RW2",
+        "Pentax_K-7.PEF",
+    ];
     let expected_raster = [
         "2025.06.15.perf.png",
         "20261121_142930.jpeg",
         "DSC00224.JPEG",
         "DSC09830-Enhanced-NR.jpg",
+        "IMG_0504.HEIC",
         "IMG_6961.PNG",
         "PXL_20250924_070901136.PANO.jpg",
         "Screenshot 2026-11-25 213639.png",
@@ -108,6 +120,8 @@ fn decode_nikon_nef_raw_preview_exif_and_proxy() {
     }
 
     let decoder = RawlerDecoder::new();
+    let raw = decoder.decode(&nef).expect("decode Nikon NEF (or embedded full preview)");
+    assert!(raw.width > 1000 && raw.height > 1000);
     let preview = decoder
         .decode_preview(&nef)
         .expect("extract NEF embedded preview");
@@ -164,6 +178,7 @@ fn decode_jpeg_uppercase_lowercase_pano_and_png_formats() {
         "IMG_6961.PNG",
         "2025.06.15.perf.png",
         "Screenshot 2026-11-25 213639.png",
+        "IMG_0504.HEIC",
     ];
 
     for name in raster_files {
@@ -191,5 +206,39 @@ fn decode_jpeg_uppercase_lowercase_pano_and_png_formats() {
         let (pw, ph, xyz) = raw.build_linear_proxy_xyz(800);
         assert!(pw.max(ph) <= 800);
         assert_eq!(xyz.len(), (pw as usize) * (ph as usize) * 4);
+    }
+}
+
+#[test]
+fn decode_canon_fuji_hasselblad_olympus_panasonic_pentax_raws() {
+    let dir = rawsuite_pick_test_images_dir();
+    if !dir.is_dir() {
+        return;
+    }
+    let decoder = RawlerDecoder::new();
+    for name in [
+        "Canon_EOS_7D.CR2",
+        "Canon_EOS_M50.CR3",
+        "Fujifilm_X-E2S.RAF",
+        "Hasselblad_H4D-40.fff",
+        "Olympus_E-P3.ORF",
+        "Panasonic_DMC-GF6.RW2",
+        "Pentax_K-7.PEF",
+    ] {
+        let path = dir.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let raw = decoder
+            .decode(&path)
+            .unwrap_or_else(|e| panic!("failed decoding {name}: {e}"));
+        assert!(raw.width > 500 && raw.height > 500, "{name} invalid dims");
+        assert_eq!(
+            raw.data.len(),
+            (raw.width as usize) * (raw.height as usize) * 3
+        );
+        let (tw, th, rgba) = decode_thumbnail_rgba(&path, 256)
+            .unwrap_or_else(|e| panic!("failed thumbnail {name}: {e}"));
+        assert!(tw > 0 && th > 0 && rgba.len() == (tw * th * 4) as usize);
     }
 }

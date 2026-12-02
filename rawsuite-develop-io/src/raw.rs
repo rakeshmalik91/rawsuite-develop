@@ -19,12 +19,12 @@ const HEADER_PROBE_BYTES: usize = 256 * 1024;
 
 /// Known camera RAW file extensions supported via `rawler`.
 pub const RAW_EXTENSIONS: &[&str] = &[
-    "arw", "cr2", "cr3", "crw", "dng", "erf", "iiq", "kdc", "mrw", "nef", "nrw", "orf", "pef",
-    "raf", "raw", "rw2", "sr2", "srf", "srw", "x3f", "3fr",
+    "arw", "cr2", "cr3", "crw", "dng", "erf", "fff", "iiq", "kdc", "mrw", "nef", "nrw", "orf",
+    "ori", "pef", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f", "3fr",
 ];
 
-/// Standard raster image extensions supported via `image`.
-pub const RASTER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff"];
+/// Standard raster image extensions supported via `image` (plus FFmpeg fallback for HEIC/HEIF).
+pub const RASTER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif"];
 
 /// Returns `true` if `path` has a supported RAW or raster extension.
 pub fn is_supported_image(path: &Path) -> bool {
@@ -261,6 +261,53 @@ pub trait RawDecoder: Send + Sync {
     fn supported_extensions(&self) -> &[&str];
 }
 
+fn open_raster_dynamic_image(path: &Path) -> Result<DynamicImage, DecodeError> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if ext == "heic" || ext == "heif" {
+        return decode_heic_via_ffmpeg(path);
+    }
+    ImageReader::open(path)?
+        .with_guessed_format()?
+        .decode()
+        .map_err(|e| DecodeError::DecodeFailed(e.to_string()))
+}
+
+fn decode_heic_via_ffmpeg(path: &Path) -> Result<DynamicImage, DecodeError> {
+    let mut command = std::process::Command::new("ffmpeg");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command
+        .arg("-v")
+        .arg("error")
+        .arg("-i")
+        .arg(path)
+        .arg("-frames:v")
+        .arg("1")
+        .arg("-f")
+        .arg("image2pipe")
+        .arg("-vcodec")
+        .arg("png")
+        .arg("-")
+        .output()
+        .map_err(|e| DecodeError::DecodeFailed(format!("FFmpeg HEIC decode failed: {e}")))?;
+    if !output.status.success() {
+        return Err(DecodeError::DecodeFailed(format!(
+            "FFmpeg HEIC decode failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    image::load_from_memory(&output.stdout)
+        .map_err(|e| DecodeError::DecodeFailed(format!("Invalid HEIC decoded bytes: {e}")))
+}
+
 /// Default decoder using `rawler` for camera RAWs and `image` for standard raster files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RawlerDecoder;
@@ -271,31 +318,36 @@ impl RawlerDecoder {
     }
 
     fn decode_raster(path: &Path) -> Result<RawImage, DecodeError> {
-        let img = ImageReader::open(path)?
-            .with_guessed_format()?
-            .decode()
-            .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?;
+        let img = open_raster_dynamic_image(path)?;
         let metadata = read_exif_metadata(path);
-        let (w, h) = img.dimensions();
-        let rgb8 = img.to_rgb8();
-        let mut data = vec![0.0_f32; (w as usize) * (h as usize) * 3];
-        data.par_chunks_exact_mut(3)
-            .zip(rgb8.as_raw().par_chunks_exact(3))
-            .for_each(|(dst, src)| {
-                dst[0] = srgb_to_linear(src[0] as f32 / 255.0);
-                dst[1] = srgb_to_linear(src[1] as f32 / 255.0);
-                dst[2] = srgb_to_linear(src[2] as f32 / 255.0);
-            });
+        Ok(dynamic_image_to_linear_raw(img, metadata, None))
+    }
+}
 
-        Ok(RawImage {
-            width: w,
-            height: h,
-            data,
-            color_matrix: LINEAR_SRGB_TO_XYZ,
-            wb_coeffs: [1.0, 1.0, 1.0],
-            preview_jpeg: None,
-            metadata,
-        })
+fn dynamic_image_to_linear_raw(
+    img: DynamicImage,
+    metadata: ImageMetadata,
+    preview_jpeg: Option<Vec<u8>>,
+) -> RawImage {
+    let (w, h) = img.dimensions();
+    let rgb8 = img.to_rgb8();
+    let mut data = vec![0.0_f32; (w as usize) * (h as usize) * 3];
+    data.par_chunks_exact_mut(3)
+        .zip(rgb8.as_raw().par_chunks_exact(3))
+        .for_each(|(dst, src)| {
+            dst[0] = srgb_to_linear(src[0] as f32 / 255.0);
+            dst[1] = srgb_to_linear(src[1] as f32 / 255.0);
+            dst[2] = srgb_to_linear(src[2] as f32 / 255.0);
+        });
+
+    RawImage {
+        width: w,
+        height: h,
+        data,
+        color_matrix: LINEAR_SRGB_TO_XYZ,
+        wb_coeffs: [1.0, 1.0, 1.0],
+        preview_jpeg,
+        metadata,
     }
 }
 
@@ -312,9 +364,28 @@ impl RawDecoder for RawlerDecoder {
         })?;
         let params = RawDecodeParams::default();
 
-        let raw_img = decoder
-            .raw_image(&raw_source, &params, false)
-            .map_err(|e| DecodeError::DecodeFailed(format!("RAW decode failed: {e}")))?;
+        let raw_img = match decoder.raw_image(&raw_source, &params, false) {
+            Ok(raw_img) => raw_img,
+            Err(raw_err) => {
+                if let Some(embedded) = decoder
+                    .full_image(&raw_source, &params)
+                    .ok()
+                    .flatten()
+                    .or_else(|| decoder.preview_image(&raw_source, &params).ok().flatten())
+                {
+                    let metadata = read_exif_metadata(path);
+                    let preview_jpeg = extract_preview_jpeg_bytes(&decoder, &raw_source, &params);
+                    return Ok(dynamic_image_to_linear_raw(
+                        embedded,
+                        metadata,
+                        preview_jpeg,
+                    ));
+                }
+                return Err(DecodeError::DecodeFailed(format!(
+                    "RAW decode failed: {raw_err}"
+                )));
+            }
+        };
 
         let mut metadata = read_exif_metadata(path);
         if metadata.camera_make.is_empty() {
@@ -435,25 +506,39 @@ pub fn decode_thumbnail_rgba(
 ) -> Result<(u32, u32, Vec<u8>), DecodeError> {
     let max_edge = max_edge.max(1);
     let img: DynamicImage = if !is_raw_extension(path) {
-        ImageReader::open(path)?
-            .with_guessed_format()?
-            .decode()
-            .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?
+        open_raster_dynamic_image(path)?
     } else {
         let raw_source = RawSource::new(path)
             .map_err(|e| DecodeError::DecodeFailed(format!("RawSource open error: {e}")))?;
         let decoder = rawler::get_decoder(&raw_source)
             .map_err(|e| DecodeError::Unsupported(format!("No RAW decoder: {e}")))?;
         let params = RawDecodeParams::default();
-        decoder
+        if let Some(embedded) = decoder
             .thumbnail_image(&raw_source, &params)
             .ok()
             .flatten()
             .or_else(|| decoder.preview_image(&raw_source, &params).ok().flatten())
             .or_else(|| decoder.full_image(&raw_source, &params).ok().flatten())
-            .ok_or_else(|| {
-                DecodeError::DecodeFailed("No embedded thumbnail or preview found".into())
-            })?
+        {
+            embedded
+        } else {
+            let raw = RawlerDecoder::new().decode(path)?;
+            let (pw, ph, linear_rgb) = raw.build_linear_proxy_rgb(max_edge);
+            let mut rgba = Vec::with_capacity((pw as usize) * (ph as usize) * 4);
+            for rgb in linear_rgb.chunks_exact(3) {
+                for &c in rgb {
+                    let v = c.clamp(0.0, 1.0);
+                    let s = if v <= 0.003_130_8 {
+                        v * 12.92
+                    } else {
+                        1.055 * v.powf(1.0 / 2.4) - 0.055
+                    };
+                    rgba.push((s * 255.0).round().clamp(0.0, 255.0) as u8);
+                }
+                rgba.push(255);
+            }
+            return Ok((pw, ph, rgba));
+        }
     };
 
     let thumb = img.thumbnail(max_edge, max_edge);
