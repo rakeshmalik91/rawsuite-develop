@@ -48,481 +48,6 @@ impl RawSuiteDevelopApp {
             }
 
             ui.separator();
-            let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_masks"),
-                self.ui_state.masks_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Masks"));
-            if hdr_masks.is_open() != self.ui_state.masks_open {
-                self.ui_state.masks_open = hdr_masks.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_masks.body(|ui| self.render_masks_editor(ui));
-            ui.separator();
-
-            if self.has_checked_masks() {
-                ui.label(
-                    RichText::new(format!(
-                        "Editing {} checked mask(s) (additive to whole image)",
-                        self.checked_mask_count()
-                    ))
-                    .size(11.0)
-                    .color(Color32::from_rgb(134, 239, 172)),
-                );
-            }
-
-            let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_presets"),
-                self.ui_state.presets_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Presets"));
-            if hdr_presets.is_open() != self.ui_state.presets_open {
-                self.ui_state.presets_open = hdr_presets.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_presets.body(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (name, preset) in builtin_presets() {
-                        if ui.button(name).clicked() {
-                            self.apply_develop_edit(|d| *d = preset.clone());
-                            self.mark_dirty_and_push_history(None);
-                        }
-                    }
-                });
-            });
-            ui.separator();
-
-            let hdr_wb = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_wb"),
-                self.ui_state.wb_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "White Balance"));
-            if hdr_wb.is_open() != self.ui_state.wb_open {
-                self.ui_state.wb_open = hdr_wb.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_wb.body(|ui| {
-                self.slider_f32(ui, "Temp (K)", "wb_temp", 2000.0..=12000.0, 5500.0, |d| {
-                    &mut d.white_balance.temperature
-                });
-                self.slider_f32(ui, "Tint", "wb_tint", -150.0..=150.0, 0.0, |d| {
-                    &mut d.white_balance.tint
-                });
-            });
-
-            let hdr_light = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_light"),
-                self.ui_state.light_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Light"));
-            if hdr_light.is_open() != self.ui_state.light_open {
-                self.ui_state.light_open = hdr_light.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_light.body(|ui| {
-                self.slider_f32(ui, "Exposure (EV)", "exposure", -5.0..=5.0, 0.0, |d| {
-                    &mut d.exposure
-                });
-                self.slider_f32(ui, "Contrast", "contrast", -100.0..=100.0, 0.0, |d| {
-                    &mut d.contrast
-                });
-                self.slider_f32(ui, "Highlights", "highlights", -100.0..=100.0, 0.0, |d| {
-                    &mut d.highlights
-                });
-                self.slider_f32(ui, "Shadows", "shadows", -100.0..=100.0, 0.0, |d| {
-                    &mut d.shadows
-                });
-                self.slider_f32(ui, "Whites", "whites", -100.0..=100.0, 0.0, |d| {
-                    &mut d.whites
-                });
-                self.slider_f32(ui, "Blacks", "blacks", -100.0..=100.0, 0.0, |d| {
-                    &mut d.blacks
-                });
-            });
-
-            let hdr_color = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_color"),
-                self.ui_state.color_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Color & Tone Mapping"));
-            if hdr_color.is_open() != self.ui_state.color_open {
-                self.ui_state.color_open = hdr_color.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_color.body(|ui| {
-                self.slider_f32(ui, "Saturation", "saturation", -100.0..=100.0, 0.0, |d| {
-                    &mut d.saturation
-                });
-                self.slider_f32(ui, "Vibrance", "vibrance", -100.0..=100.0, 0.0, |d| {
-                    &mut d.vibrance
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Tone Mapper:");
-                    let prev = self.doc.tone_mapper;
-                    egui::ComboBox::from_id_salt("tone_mapper_combo")
-                        .selected_text(format!("{:?}", self.doc.tone_mapper))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.doc.tone_mapper, ToneMapperChoice::AgX, "AgX");
-                            ui.selectable_value(
-                                &mut self.doc.tone_mapper,
-                                ToneMapperChoice::Sigmoid,
-                                "Sigmoid",
-                            );
-                            ui.selectable_value(
-                                &mut self.doc.tone_mapper,
-                                ToneMapperChoice::Neutral,
-                                "Neutral",
-                            );
-                        });
-                    if self.doc.tone_mapper != prev {
-                        self.mark_dirty_and_push_history(None);
-                    }
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Working Space:");
-                    let prev_ws = self.settings.working_space;
-                    egui::ComboBox::from_id_salt("working_space_combo")
-                        .selected_text(format!("{:?}", self.settings.working_space))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.settings.working_space,
-                                WorkingColorSpace::LinearRec2020,
-                                "Linear Rec.2020",
-                            );
-                            ui.selectable_value(
-                                &mut self.settings.working_space,
-                                WorkingColorSpace::ACEScg,
-                                "ACEScg",
-                            );
-                        });
-                    if self.settings.working_space != prev_ws {
-                        if let Some(loaded) = &mut self.loaded {
-                            loaded.dirty_gpu = true;
-                        }
-                        let _ = save_settings(&self.app_paths, &self.settings);
-                    }
-                });
-            });
-
-            let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_detail"),
-                self.ui_state.detail_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Presence & Detail"));
-            if hdr_detail.is_open() != self.ui_state.detail_open {
-                self.ui_state.detail_open = hdr_detail.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_detail.body(|ui| {
-                self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
-                    &mut d.clarity
-                });
-                self.slider_f32(ui, "Dehaze", "dehaze", -100.0..=100.0, 0.0, |d| {
-                    &mut d.dehaze
-                });
-                self.slider_f32(ui, "Sharpen", "sharpen", 0.0..=100.0, 0.0, |d| {
-                    &mut d.sharpen
-                });
-                self.slider_f32(ui, "Denoise", "denoise", 0.0..=200.0, 0.0, |d| {
-                    &mut d.denoise
-                });
-                self.slider_f32(ui, "Texture", "texture", -100.0..=100.0, 0.0, |d| {
-                    &mut d.texture
-                });
-                self.slider_f32(ui, "Structure", "structure", -100.0..=100.0, 0.0, |d| {
-                    &mut d.structure
-                });
-                self.slider_f32(ui, "Grain", "grain", 0.0..=200.0, 0.0, |d| {
-                    &mut d.grain
-                });
-                self.slider_f32(ui, "Color Grain", "color_grain", 0.0..=100.0, 0.0, |d| {
-                    &mut d.color_grain
-                });
-                self.slider_f32(ui, "Vignette", "vignette", -100.0..=100.0, 0.0, |d| {
-                    &mut d.vignette
-                });
-            });
-            ui.separator();
-
-            let hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_ai_denoise"),
-                self.ui_state.ai_denoise_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "AI Denoise"));
-            if hdr_ai.is_open() != self.ui_state.ai_denoise_open {
-                self.ui_state.ai_denoise_open = hdr_ai.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_ai.body(|ui| {
-                ui.label(
-                    RichText::new("RAW only · processed before the GPU color pipeline")
-                        .weak()
-                        .size(10.5),
-                );
-
-                let has_image = self.loaded.is_some();
-                let mut enabled = self.doc.develop.ai_denoise.enabled;
-                if ui
-                    .add_enabled(has_image, egui::Checkbox::new(&mut enabled, "Enable AI Denoise"))
-                    .changed()
-                {
-                    self.doc.develop.ai_denoise.enabled = enabled;
-                    self.mark_dirty_and_push_history(None);
-                }
-
-                let denoise_label = match self.doc.develop.ai_denoise.model_id.as_str() {
-                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
-                        "SCUNet PSNR (ONNX · Blind)"
-                    }
-                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => {
-                        "SCUNet GAN (ONNX · Detail)"
-                    }
-                    _ => "Ivme Denoise v1 (DirectML)",
-                };
-                ui.add_enabled_ui(has_image, |ui| {
-                    egui::ComboBox::from_label("Denoise Mode")
-                        .selected_text(denoise_label)
-                        .show_ui(ui, |ui| {
-                            for (id, label, hist) in [
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_MODEL_ID,
-                                    "Ivme Denoise v1 (DirectML)",
-                                    "AI Denoise Mode: Ivme Denoise v1",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID,
-                                    "SCUNet PSNR (ONNX · Blind)",
-                                    "AI Denoise Mode: SCUNet PSNR",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
-                                    "SCUNet GAN (ONNX · Detail)",
-                                    "AI Denoise Mode: SCUNet GAN",
-                                ),
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.doc.develop.ai_denoise.model_id,
-                                        id.to_string(),
-                                        label,
-                                    )
-                                    .changed()
-                                {
-                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
-                                }
-                            }
-                        });
-                });
-
-                let is_raw = self
-                    .loaded
-                    .as_ref()
-                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
-                let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
-                ui.horizontal(|ui| {
-                    let response = ui.add_enabled(
-                        has_image && enabled && is_raw,
-                        egui::Slider::new(&mut strength, 0.0..=2000.0).text("Strength (%)"),
-                    );
-                    if response.double_clicked() {
-                        self.doc.develop.ai_denoise.strength = 1.0;
-                        self.mark_dirty_and_push_history(None);
-                    } else if response.changed() {
-                        self.doc.develop.ai_denoise.strength = strength / 100.0;
-                        self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
-                    }
-                    if response.drag_stopped() {
-                        self.end_drag_if_any();
-                    }
-                    if ui
-                        .add_enabled(
-                            has_image
-                                && enabled
-                                && is_raw
-                                && (self.doc.develop.ai_denoise.strength - 1.0).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
-                        )
-                        .on_hover_text("Reset Strength (%)")
-                        .clicked()
-                    {
-                        self.doc.develop.ai_denoise.strength = 1.0;
-                        self.mark_dirty_and_push_history_labeled(None, Some("Reset AI Denoise Strength"));
-                    }
-                });
-
-                let ai_denoise_mask_changed = render_ai_mask_selector(
-                    ui,
-                    &self.doc.masks,
-                    &mut self.doc.develop.ai_denoise.mask_ids,
-                    &mut self.doc.develop.ai_denoise.mask_id,
-                );
-                if ai_denoise_mask_changed {
-                    self.mark_dirty_and_push_history(None);
-                }
-
-                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Denoise");
-            });
-            ui.separator();
-
-            let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_ai_sharpen"),
-                self.ui_state.ai_sharpen_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "AI Sharpen"));
-            if hdr_ai_sharpen.is_open() != self.ui_state.ai_sharpen_open {
-                self.ui_state.ai_sharpen_open = hdr_ai_sharpen.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_ai_sharpen.body(|ui| {
-                let has_image = self.loaded.is_some();
-                let mut enabled = self.doc.develop.ai_sharpen.enabled;
-                if ui
-                    .add_enabled(
-                        has_image,
-                        egui::Checkbox::new(&mut enabled, "Enable AI Sharpen"),
-                    )
-                    .changed()
-                {
-                    self.doc.develop.ai_sharpen.enabled = enabled;
-                    self.mark_dirty_and_push_history(None);
-                }
-
-                let selected_label = match self.doc.develop.ai_sharpen.model_id.as_str() {
-                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
-                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
-                        "NAFNet REDS (ONNX · Restoration)"
-                    }
-                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => {
-                        "SCUNet GAN (ONNX · Crisp Detail)"
-                    }
-                    _ => "NAFNet Deblur (ONNX · Slow)",
-                };
-                ui.add_enabled_ui(has_image, |ui| {
-                    egui::ComboBox::from_label("Sharpen Mode")
-                        .selected_text(selected_label)
-                        .show_ui(ui, |ui| {
-                            for (id, label, hist) in [
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
-                                    "Fast Deconvolution",
-                                    "AI Sharpen Mode: Fast Deconvolution",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID,
-                                    "NAFNet REDS (ONNX · Restoration)",
-                                    "AI Sharpen Mode: NAFNet REDS",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID,
-                                    "SCUNet GAN (ONNX · Crisp Detail)",
-                                    "AI Sharpen Mode: SCUNet GAN",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_MODEL_ID,
-                                    "NAFNet Deblur (ONNX · Slow)",
-                                    "AI Sharpen Mode: NAFNet Deblur",
-                                ),
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.doc.develop.ai_sharpen.model_id,
-                                        id.to_string(),
-                                        label,
-                                    )
-                                    .changed()
-                                {
-                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
-                                }
-                            }
-                        });
-                });
-
-                let is_raw = self
-                    .loaded
-                    .as_ref()
-                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
-                let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
-                ui.horizontal(|ui| {
-                    let response = ui.add_enabled(
-                        has_image && enabled && is_raw,
-                        egui::Slider::new(&mut strength, 0.0..=500.0).text("Strength (%)"),
-                    );
-                    if response.double_clicked() {
-                        self.doc.develop.ai_sharpen.strength = 0.75;
-                        self.mark_dirty_and_push_history(None);
-                    } else if response.changed() {
-                        self.doc.develop.ai_sharpen.strength = strength / 100.0;
-                        self.mark_dirty_and_push_history(Some("ai_sharpen_strength"));
-                    }
-                    if response.drag_stopped() {
-                        self.end_drag_if_any();
-                    }
-                    if ui
-                        .add_enabled(
-                            has_image
-                                && enabled
-                                && is_raw
-                                && (self.doc.develop.ai_sharpen.strength - 0.75).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
-                        )
-                        .on_hover_text("Reset Strength (%)")
-                        .clicked()
-                    {
-                        self.doc.develop.ai_sharpen.strength = 0.75;
-                        self.mark_dirty_and_push_history_labeled(
-                            None,
-                            Some("Reset AI Sharpen Strength"),
-                        );
-                    }
-                });
-
-                if enabled && self.doc.develop.sharpen > 0.0 {
-                    ui.label(
-                        RichText::new("Both AI Sharpen and GPU Sharpen are active; inspect for over-sharpening.")
-                            .color(Color32::from_rgb(251, 191, 36))
-                            .size(10.5),
-                    );
-                }
-
-                let ai_sharpen_mask_changed = render_ai_mask_selector(
-                    ui,
-                    &self.doc.masks,
-                    &mut self.doc.develop.ai_sharpen.mask_ids,
-                    &mut self.doc.develop.ai_sharpen.mask_id,
-                );
-                if ai_sharpen_mask_changed {
-                    self.mark_dirty_and_push_history(None);
-                }
-
-                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Sharpen");
-            });
-            ui.separator();
-
-            let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                ui.make_persistent_id("sec_curve"),
-                self.ui_state.curve_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Tone Curve"));
-            if hdr_curve.is_open() != self.ui_state.curve_open {
-                self.ui_state.curve_open = hdr_curve.is_open();
-                self.ui_state_dirty = true;
-            }
-            hdr_curve.body(|ui| {
-                self.render_tone_curve_editor(ui);
-            });
-            ui.separator();
-
             let hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_crop"),
@@ -767,7 +292,502 @@ impl RawSuiteDevelopApp {
                 }
             });
             ui.separator();
+            let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_masks"),
+                self.ui_state.masks_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "Masks"));
+            if hdr_masks.is_open() != self.ui_state.masks_open {
+                self.ui_state.masks_open = hdr_masks.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_masks.body(|ui| self.render_masks_editor(ui));
+            ui.separator();
 
+            if self.has_checked_masks() {
+                ui.label(
+                    RichText::new(format!(
+                        "Editing {} checked mask(s) (additive to whole image)",
+                        self.checked_mask_count()
+                    ))
+                    .size(11.0)
+                    .color(Color32::from_rgb(134, 239, 172)),
+                );
+            }
+
+            let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_presets"),
+                self.ui_state.presets_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "Presets"));
+            if hdr_presets.is_open() != self.ui_state.presets_open {
+                self.ui_state.presets_open = hdr_presets.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_presets.body(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, preset) in builtin_presets() {
+                        if ui.button(name).clicked() {
+                            self.apply_develop_edit(|d| *d = preset.clone());
+                            self.mark_dirty_and_push_history(None);
+                        }
+                    }
+                });
+            });
+            ui.separator();
+
+            let hdr_wb = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_wb"),
+                self.ui_state.wb_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "White Balance"));
+            if hdr_wb.is_open() != self.ui_state.wb_open {
+                self.ui_state.wb_open = hdr_wb.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_wb.body(|ui| {
+                self.slider_f32(ui, "Temp (K)", "wb_temp", 2000.0..=12000.0, 5500.0, |d| {
+                    &mut d.white_balance.temperature
+                });
+                self.slider_f32(ui, "Tint", "wb_tint", -150.0..=150.0, 0.0, |d| {
+                    &mut d.white_balance.tint
+                });
+            });
+
+            let hdr_light = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_light"),
+                self.ui_state.light_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "Light"));
+            if hdr_light.is_open() != self.ui_state.light_open {
+                self.ui_state.light_open = hdr_light.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_light.body(|ui| {
+                self.slider_f32(ui, "Exposure (EV)", "exposure", -5.0..=5.0, 0.0, |d| {
+                    &mut d.exposure
+                });
+                self.slider_f32(ui, "Contrast", "contrast", -100.0..=100.0, 0.0, |d| {
+                    &mut d.contrast
+                });
+                self.slider_f32(ui, "Highlights", "highlights", -100.0..=100.0, 0.0, |d| {
+                    &mut d.highlights
+                });
+                self.slider_f32(ui, "Shadows", "shadows", -100.0..=100.0, 0.0, |d| {
+                    &mut d.shadows
+                });
+                self.slider_f32(ui, "Whites", "whites", -100.0..=100.0, 0.0, |d| {
+                    &mut d.whites
+                });
+                self.slider_f32(ui, "Blacks", "blacks", -100.0..=100.0, 0.0, |d| {
+                    &mut d.blacks
+                });
+            });
+
+            let hdr_color = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_color"),
+                self.ui_state.color_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "Color & Tone Mapping"));
+            if hdr_color.is_open() != self.ui_state.color_open {
+                self.ui_state.color_open = hdr_color.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_color.body(|ui| {
+                self.slider_f32(ui, "Saturation", "saturation", -100.0..=100.0, 0.0, |d| {
+                    &mut d.saturation
+                });
+                self.slider_f32(ui, "Vibrance", "vibrance", -100.0..=100.0, 0.0, |d| {
+                    &mut d.vibrance
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label("Tone Mapper:");
+                    let prev = self.doc.tone_mapper;
+                    egui::ComboBox::from_id_salt("tone_mapper_combo")
+                        .selected_text(format!("{:?}", self.doc.tone_mapper))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.doc.tone_mapper, ToneMapperChoice::AgX, "AgX");
+                            ui.selectable_value(
+                                &mut self.doc.tone_mapper,
+                                ToneMapperChoice::Sigmoid,
+                                "Sigmoid",
+                            );
+                            ui.selectable_value(
+                                &mut self.doc.tone_mapper,
+                                ToneMapperChoice::Neutral,
+                                "Neutral",
+                            );
+                        });
+                    if self.doc.tone_mapper != prev {
+                        self.mark_dirty_and_push_history(None);
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    ui.label("Working Space:");
+                    let prev_ws = self.settings.working_space;
+                    egui::ComboBox::from_id_salt("working_space_combo")
+                        .selected_text(format!("{:?}", self.settings.working_space))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.settings.working_space,
+                                WorkingColorSpace::LinearRec2020,
+                                "Linear Rec.2020",
+                            );
+                            ui.selectable_value(
+                                &mut self.settings.working_space,
+                                WorkingColorSpace::ACEScg,
+                                "ACEScg",
+                            );
+                        });
+                    if self.settings.working_space != prev_ws {
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                    }
+                });
+            });
+            ui.separator();
+            let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_curve"),
+                self.ui_state.curve_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "Tone Curve"));
+            if hdr_curve.is_open() != self.ui_state.curve_open {
+                self.ui_state.curve_open = hdr_curve.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_curve.body(|ui| {
+                self.render_tone_curve_editor(ui);
+            });
+            ui.separator();
+            let hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_ai_denoise"),
+                self.ui_state.ai_denoise_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "AI Denoise"));
+            if hdr_ai.is_open() != self.ui_state.ai_denoise_open {
+                self.ui_state.ai_denoise_open = hdr_ai.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_ai.body(|ui| {
+                ui.label(
+                    RichText::new("RAW only · processed before the GPU color pipeline")
+                        .weak()
+                        .size(10.5),
+                );
+
+                let has_image = self.loaded.is_some();
+                let mut enabled = self.doc.develop.ai_denoise.enabled;
+                if ui
+                    .add_enabled(has_image, egui::Checkbox::new(&mut enabled, "Enable AI Denoise"))
+                    .changed()
+                {
+                    self.doc.develop.ai_denoise.enabled = enabled;
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                let denoise_label = match self.doc.develop.ai_denoise.model_id.as_str() {
+                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
+                        "SCUNet PSNR (ONNX · Blind)"
+                    }
+                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => {
+                        "SCUNet GAN (ONNX · Detail)"
+                    }
+                    _ => "Ivme Denoise v1 (DirectML)",
+                };
+                ui.add_enabled_ui(has_image, |ui| {
+                    egui::ComboBox::from_label("Denoise Mode")
+                        .selected_text(denoise_label)
+                        .show_ui(ui, |ui| {
+                            for (id, label, hist) in [
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_MODEL_ID,
+                                    "Ivme Denoise v1 (DirectML)",
+                                    "AI Denoise Mode: Ivme Denoise v1",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID,
+                                    "SCUNet PSNR (ONNX · Blind)",
+                                    "AI Denoise Mode: SCUNet PSNR",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
+                                    "SCUNet GAN (ONNX · Detail)",
+                                    "AI Denoise Mode: SCUNet GAN",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.doc.develop.ai_denoise.model_id,
+                                        id.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
+                                }
+                            }
+                        });
+                });
+
+                let is_raw = self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
+                let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
+                ui.horizontal(|ui| {
+                    let response = ui.add_enabled(
+                        has_image && enabled && is_raw,
+                        egui::Slider::new(&mut strength, 0.0..=2000.0).text("Strength (%)"),
+                    );
+                    if response.double_clicked() {
+                        self.doc.develop.ai_denoise.strength = 1.0;
+                        self.mark_dirty_and_push_history(None);
+                    } else if response.changed() {
+                        self.doc.develop.ai_denoise.strength = strength / 100.0;
+                        self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
+                    }
+                    if response.drag_stopped() {
+                        self.end_drag_if_any();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_image
+                                && enabled
+                                && is_raw
+                                && (self.doc.develop.ai_denoise.strength - 1.0).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text("Reset Strength (%)")
+                        .clicked()
+                    {
+                        self.doc.develop.ai_denoise.strength = 1.0;
+                        self.mark_dirty_and_push_history_labeled(None, Some("Reset AI Denoise Strength"));
+                    }
+                });
+
+                let ai_denoise_mask_changed = render_ai_mask_selector(
+                    ui,
+                    &self.doc.masks,
+                    &mut self.doc.develop.ai_denoise.mask_ids,
+                    &mut self.doc.develop.ai_denoise.mask_id,
+                );
+                if ai_denoise_mask_changed {
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Denoise");
+            });
+            ui.separator();
+            let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_ai_sharpen"),
+                self.ui_state.ai_sharpen_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "AI Sharpen"));
+            if hdr_ai_sharpen.is_open() != self.ui_state.ai_sharpen_open {
+                self.ui_state.ai_sharpen_open = hdr_ai_sharpen.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_ai_sharpen.body(|ui| {
+                let has_image = self.loaded.is_some();
+                let mut enabled = self.doc.develop.ai_sharpen.enabled;
+                if ui
+                    .add_enabled(
+                        has_image,
+                        egui::Checkbox::new(&mut enabled, "Enable AI Sharpen"),
+                    )
+                    .changed()
+                {
+                    self.doc.develop.ai_sharpen.enabled = enabled;
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                let selected_label = match self.doc.develop.ai_sharpen.model_id.as_str() {
+                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
+                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
+                        "NAFNet REDS (ONNX · Restoration)"
+                    }
+                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => {
+                        "SCUNet GAN (ONNX · Crisp Detail)"
+                    }
+                    _ => "NAFNet Deblur (ONNX · Slow)",
+                };
+                ui.add_enabled_ui(has_image, |ui| {
+                    egui::ComboBox::from_label("Sharpen Mode")
+                        .selected_text(selected_label)
+                        .show_ui(ui, |ui| {
+                            for (id, label, hist) in [
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
+                                    "Fast Deconvolution",
+                                    "AI Sharpen Mode: Fast Deconvolution",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID,
+                                    "NAFNet REDS (ONNX · Restoration)",
+                                    "AI Sharpen Mode: NAFNet REDS",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID,
+                                    "SCUNet GAN (ONNX · Crisp Detail)",
+                                    "AI Sharpen Mode: SCUNet GAN",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_MODEL_ID,
+                                    "NAFNet Deblur (ONNX · Slow)",
+                                    "AI Sharpen Mode: NAFNet Deblur",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.doc.develop.ai_sharpen.model_id,
+                                        id.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
+                                }
+                            }
+                        });
+                });
+
+                let is_raw = self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
+                let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
+                ui.horizontal(|ui| {
+                    let response = ui.add_enabled(
+                        has_image && enabled && is_raw,
+                        egui::Slider::new(&mut strength, 0.0..=500.0).text("Strength (%)"),
+                    );
+                    if response.double_clicked() {
+                        self.doc.develop.ai_sharpen.strength = 0.75;
+                        self.mark_dirty_and_push_history(None);
+                    } else if response.changed() {
+                        self.doc.develop.ai_sharpen.strength = strength / 100.0;
+                        self.mark_dirty_and_push_history(Some("ai_sharpen_strength"));
+                    }
+                    if response.drag_stopped() {
+                        self.end_drag_if_any();
+                    }
+                    if ui
+                        .add_enabled(
+                            has_image
+                                && enabled
+                                && is_raw
+                                && (self.doc.develop.ai_sharpen.strength - 0.75).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text("Reset Strength (%)")
+                        .clicked()
+                    {
+                        self.doc.develop.ai_sharpen.strength = 0.75;
+                        self.mark_dirty_and_push_history_labeled(
+                            None,
+                            Some("Reset AI Sharpen Strength"),
+                        );
+                    }
+                });
+
+                if enabled && self.doc.develop.sharpen > 0.0 {
+                    ui.label(
+                        RichText::new("Both AI Sharpen and GPU Sharpen are active; inspect for over-sharpening.")
+                            .color(Color32::from_rgb(251, 191, 36))
+                            .size(10.5),
+                    );
+                }
+
+                let ai_sharpen_mask_changed = render_ai_mask_selector(
+                    ui,
+                    &self.doc.masks,
+                    &mut self.doc.develop.ai_sharpen.mask_ids,
+                    &mut self.doc.develop.ai_sharpen.mask_id,
+                );
+                if ai_sharpen_mask_changed {
+                    self.mark_dirty_and_push_history(None);
+                }
+
+                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Sharpen");
+            });
+            ui.separator();
+            let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_detail"),
+                self.ui_state.detail_open,
+            )
+            .show_header(ui, |ui| section_header_label(ui, "Presence & Detail"));
+            if hdr_detail.is_open() != self.ui_state.detail_open {
+                self.ui_state.detail_open = hdr_detail.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_detail.body(|ui| {
+                self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
+                    &mut d.clarity
+                });
+                self.slider_f32(ui, "Dehaze", "dehaze", -100.0..=100.0, 0.0, |d| {
+                    &mut d.dehaze
+                });
+                self.slider_f32(ui, "Sharpen", "sharpen", 0.0..=100.0, 0.0, |d| {
+                    &mut d.sharpen
+                });
+                self.slider_f32(ui, "Denoise", "denoise", 0.0..=200.0, 0.0, |d| {
+                    &mut d.denoise
+                });
+                self.slider_f32(ui, "Texture", "texture", -100.0..=100.0, 0.0, |d| {
+                    &mut d.texture
+                });
+                self.slider_f32(ui, "Structure", "structure", -100.0..=100.0, 0.0, |d| {
+                    &mut d.structure
+                });
+                self.slider_f32(ui, "Grain", "grain", 0.0..=200.0, 0.0, |d| {
+                    &mut d.grain
+                });
+                self.slider_f32(ui, "Color Grain", "color_grain", 0.0..=100.0, 0.0, |d| {
+                    &mut d.color_grain
+                });
+                self.slider_f32(ui, "Vignette", "vignette", -100.0..=100.0, 0.0, |d| {
+                    &mut d.vignette
+                });
+            });
+            ui.separator();
+            let any_checked = self.has_checked_masks();
+            let reset_label = if any_checked {
+                "Reset Checked Masks"
+            } else {
+                "Reset All Develop"
+            };
+            if ui.button(reset_label).clicked() {
+                if any_checked {
+                    for mask in &mut self.doc.masks {
+                        if mask.enabled {
+                            mask.develop_override = DevelopParams::default();
+                            mask.local_adjustments_enabled = false;
+                        }
+                    }
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Checked Masks"));
+                } else {
+                    self.doc.develop = DevelopParams::default();
+                    self.doc.crop = CropParams::default();
+                    self.doc.tone_mapper = self.default_tone_mapper_for_current();
+                    self.crop_fit_pending = true;
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
+                }
+            }
+
+            ui.separator();
             let hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_export"),
@@ -858,32 +878,6 @@ impl RawSuiteDevelopApp {
                         self.export_current_full_res(ExportFormat::Dng);
                     }
                 });
-
-            ui.separator();
-            let any_checked = self.has_checked_masks();
-            let reset_label = if any_checked {
-                "Reset Checked Masks"
-            } else {
-                "Reset All Develop"
-            };
-            if ui.button(reset_label).clicked() {
-                if any_checked {
-                    for mask in &mut self.doc.masks {
-                        if mask.enabled {
-                            mask.develop_override = DevelopParams::default();
-                            mask.local_adjustments_enabled = false;
-                        }
-                    }
-                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Checked Masks"));
-                } else {
-                    self.doc.develop = DevelopParams::default();
-                    self.doc.crop = CropParams::default();
-                    self.doc.tone_mapper = self.default_tone_mapper_for_current();
-                    self.crop_fit_pending = true;
-                    self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
-                }
-            }
-
             ui.separator();
             ui.label(RichText::new("Memory / GPU & Load Stats").strong().size(12.0));
 
