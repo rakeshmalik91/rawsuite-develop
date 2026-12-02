@@ -69,6 +69,11 @@ cargo run --release -p rawsuite-develop-cli -- render photo.arw --out photo_edit
 cargo run --release -p rawsuite-develop-cli -- info photo.arw
 ```
 
+## Authors
+
+- **Rakesh Malik**
+- Co-authored by **Gemini 4 Hydrogen** & **GitHub Copilot Fusion**
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

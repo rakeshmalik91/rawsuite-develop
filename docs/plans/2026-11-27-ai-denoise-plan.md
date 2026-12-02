@@ -125,9 +125,23 @@ workstreams:
    photographic quality and boundary artifacts before adding independent subject/background
    denoise strengths or mask combinations. See the [subject detection and masking
    plan](2026-12-01-subject-detection-and-masking-plan.md) for the current model and limitations.
-5. **CLI, caching, and platform coverage:** Share a deterministic inference contract with CLI
-   export, design cache invalidation for model/settings/source/masks, and package/test supported
-   runtimes per operating system.
+5. **CLI, caching, and platform coverage:** An in-memory 6-entry LRU preview result cache (keyed on source, proxy size, region, AI strengths, and mask revisions) and compact `SigmaGrid` noise estimation are now implemented in the app. Disk-backed persistence, CLI export parity, and non-Windows runtime packaging remain future work.
+
+## Roadmap to Topaz Photo AI / Lightroom Classic Parity
+
+The current `Ivme-Denoise-v1` path runs **post-demosaic** on sRGB-mapped 896×896 tiles with an image-domain luma sigma estimate, which is why high-ISO shadow chroma noise and fine-detail recovery still trail Topaz Photo AI and Lightroom Classic (LRC) Denoise. Closing that gap requires five targeted upgrades:
+
+1. **Pre-Demosaic / CFA-Domain RAW Denoising (Highest Quality Impact):**
+   - Run denoising directly on normalized 4-channel RGGB Bayer (or X-Trans) sensor planes *before* demosaicing, rather than after demosaicing.
+   - Eliminates demosaic-correlated color blotches, zipper/maze artifacts, and high-ISO false color speckles at the source.
+2. **Camera + ISO Shot/Read Noise Profiling:**
+   - Read EXIF ISO, analog/digital gain, black level, and white level from `RawImage` metadata to drive a calibrated Poisson–Gaussian (shot + read) noise model instead of estimating `sigma_map` from post-demosaic sRGB luma.
+3. **Chroma / Luma-Split & Micro-Detail Recovery:**
+   - Apply stronger multi-scale chroma denoising in shadow/midtone regions while preserving high-frequency luminance texture (fur, feathers, foliage), paired with optional detail-preserving sharpen fusion to avoid the "plastic" look.
+4. **FP16 DirectML / TensorRT Execution & Tile Batching:**
+   - Convert model weights and I/O tensors to FP16 on GPU, batch multiple tiles per ONNX Runtime `run()` call, and keep XYZ/f16 texture preparation off the UI thread (already moved to the background worker). Target: 3–5× faster full-res export and sub-second 2.5K viewport previews.
+5. **Held-Out RAW Benchmark Suite:**
+   - Build a repeatable visual + metric (PSNR/SSIM/LPIPS + 100% shadow/fur/sky crop grids) benchmark comparing RawSuite against Topaz Photo AI and LRC across ISO 1600–25600 Sony ARW, Nikon NEF, and Canon CR3 captures.
 
 ## References for Evaluation
 

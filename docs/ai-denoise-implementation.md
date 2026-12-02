@@ -145,8 +145,7 @@ uses an atomic flag checked during preprocessing and between tiles. Generation I
 paths are checked when responses arrive so stale results are discarded. The Inspector reports
 progress, cancellation, and errors; a completed result is uploaded for the GPU pipeline.
 
-There is no persistent AI-result cache yet. Region changes can trigger fresh inference, and CPU
-inference time depends on proxy dimensions, viewport area, hardware, and model execution.
+There is a bounded in-memory AI preview result cache (6-entry LRU keyed on source path, proxy edge, viewport region, AI Denoise/Sharpen strengths, and mask revisions) in the background worker so toggling AI effects or revisiting regions returns immediately. On full-resolution export, `SigmaGrid` now stores a 32×32-block noise grid instead of a full-frame `sigma_map` and intermediate blur buffers (saving ~720 MB on 60 MP images), and tile packing and final linear-RGB blending are parallelized with Rayon. CPU/GPU inference time still depends on proxy dimensions, viewport area, hardware, and model execution.
 
 ## Export Lifecycle
 
@@ -156,10 +155,9 @@ passes it through the existing tiled GPU develop/export path before encoding the
 If AI inference fails, export reports the error rather than exporting a non-denoised success-shaped
 result.
 
-The AI model itself is tiled, but currently allocates full-frame input, noise-map, accumulation,
-and weight buffers. Peak memory on high-resolution RAW files remains a release concern; the GPU
-export tiling does not remove these AI-stage allocations. CLI export does not currently expose the
-AI Denoise path.
+The AI model itself is tiled, using `SigmaGrid` (compact 32×32 block grid) rather than full-frame
+noise-map and blur buffers, though full-frame input, accumulation, and weight buffers are still
+allocated for the final blend. CLI export does not currently expose the AI Denoise path.
 
 ## Persisted Parameters and Existing Denoise
 

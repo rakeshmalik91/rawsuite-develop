@@ -1,13 +1,26 @@
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use lru::LruCache;
 use rawsuite_develop_core::{MaskLayer, apply_masked_rgb, rasterize_mask_layer};
 use rawsuite_develop_io::RawImage;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct AiResultCacheKey {
+    path: PathBuf,
+    proxy_max_edge: u32,
+    region: PreviewRegion,
+    denoise_strength_bits: Option<u32>,
+    denoise_mask_rev: u64,
+    sharpen_strength_bits: Option<u32>,
+    sharpen_mask_rev: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct PreviewRegion {
     pub x: u32,
     pub y: u32,
@@ -60,6 +73,8 @@ pub(super) fn spawn_worker(
         .name("rawsuite-develop-ai-denoise".into())
         .spawn(move || {
             let mut proxy_cache: Option<(PathBuf, u32, u32, u32, Vec<f32>)> = None;
+            let mut result_cache: LruCache<AiResultCacheKey, (u32, u32, Vec<u8>)> =
+                LruCache::new(NonZeroUsize::new(6).expect("non-zero"));
             while let Ok(request) = request_rx.recv() {
                 let Request::Process {
                     generation,
@@ -79,6 +94,31 @@ pub(super) fn spawn_worker(
                 }
 
                 let started = Instant::now();
+                let cache_key = AiResultCacheKey {
+                    path: path.clone(),
+                    proxy_max_edge,
+                    region,
+                    denoise_strength_bits: denoise.as_ref().map(|(s, _)| s.to_bits()),
+                    denoise_mask_rev: super::mask_layer_revision(
+                        denoise.as_ref().and_then(|(_, m)| m.as_ref()),
+                    ),
+                    sharpen_strength_bits: sharpen.as_ref().map(|(s, _)| s.to_bits()),
+                    sharpen_mask_rev: super::mask_layer_revision(
+                        sharpen.as_ref().and_then(|(_, m)| m.as_ref()),
+                    ),
+                };
+                if let Some((width, height, xyz_f16_bytes)) = result_cache.get(&cache_key) {
+                    let _ = response_tx.send(Response::Complete {
+                        generation,
+                        path,
+                        width: *width,
+                        height: *height,
+                        xyz_f16_bytes: xyz_f16_bytes.clone(),
+                        elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
+                    });
+                    egui_ctx.request_repaint();
+                    continue;
+                }
                 let result = (|| {
                     let cached_hit = proxy_cache
                         .as_ref()
@@ -180,14 +220,20 @@ pub(super) fn spawn_worker(
                     continue;
                 }
                 let response = match result {
-                    Ok((width, height, xyz_f16_bytes)) => Response::Complete {
-                        generation,
-                        path,
-                        width,
-                        height,
-                        xyz_f16_bytes,
-                        elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
-                    },
+                    Ok((width, height, xyz_f16_bytes)) => {
+                        result_cache.put(
+                            cache_key,
+                            (width, height, xyz_f16_bytes.clone()),
+                        );
+                        Response::Complete {
+                            generation,
+                            path,
+                            width,
+                            height,
+                            xyz_f16_bytes,
+                            elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
+                        }
+                    }
                     Err(error) => Response::Failed {
                         generation,
                         path,

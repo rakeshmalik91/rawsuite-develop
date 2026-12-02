@@ -172,7 +172,7 @@ impl Denoiser {
 
         let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
         let gray = build_srgb_luma(rgb, width, height, exposure_scale, cancel)?;
-        let sigma_map = estimate_sigma_map(&gray, width, height, cancel)?;
+        let sigma_grid = estimate_sigma_grid(&gray, width, height, cancel)?;
         drop(gray);
 
         let mut accumulated = vec![0.0_f32; pixel_count.saturating_mul(3)];
@@ -181,6 +181,7 @@ impl Denoiser {
         let ys = tile_positions(height);
         let total_tiles = xs.len().saturating_mul(ys.len()).max(1);
         let mut completed_tiles = 0usize;
+        let full_hann = hann_window(TILE_SIZE);
 
         for &y in &ys {
             for &x in &xs {
@@ -193,21 +194,29 @@ impl Denoiser {
                 let padded_h = align_up(tile_h, MODEL_DIVISOR);
                 let mut image_tensor = vec![0.0_f32; 3 * padded_w * padded_h];
                 let mut sigma_tensor = vec![0.0_f32; padded_w * padded_h];
+                let plane_len = padded_w * padded_h;
+                let (plane_r, rest) = image_tensor.split_at_mut(plane_len);
+                let (plane_g, plane_b) = rest.split_at_mut(plane_len);
 
-                for ty in 0..padded_h {
-                    let sy = reflect_index(ty, tile_h);
-                    for tx in 0..padded_w {
-                        let sx = reflect_index(tx, tile_w);
-                        let source = ((y + sy) * width + x + sx) * 3;
-                        let target = ty * padded_w + tx;
-                        for channel in 0..3 {
-                            let linear = (rgb[source + channel] / exposure_scale).clamp(0.0, 1.0);
-                            image_tensor[channel * padded_w * padded_h + target] =
-                                linear_to_srgb(linear);
+                sigma_tensor
+                    .par_chunks_mut(padded_w)
+                    .zip(plane_r.par_chunks_mut(padded_w))
+                    .zip(plane_g.par_chunks_mut(padded_w))
+                    .zip(plane_b.par_chunks_mut(padded_w))
+                    .enumerate()
+                    .for_each(|(ty, (((s_row, r_row), g_row), b_row))| {
+                        let sy = reflect_index(ty, tile_h);
+                        let src_y = y + sy;
+                        for tx in 0..padded_w {
+                            let sx = reflect_index(tx, tile_w);
+                            let src_x = x + sx;
+                            let source = (src_y * width + src_x) * 3;
+                            r_row[tx] = linear_to_srgb((rgb[source] / exposure_scale).clamp(0.0, 1.0));
+                            g_row[tx] = linear_to_srgb((rgb[source + 1] / exposure_scale).clamp(0.0, 1.0));
+                            b_row[tx] = linear_to_srgb((rgb[source + 2] / exposure_scale).clamp(0.0, 1.0));
+                            s_row[tx] = sigma_grid.sample(src_x, src_y);
                         }
-                        sigma_tensor[target] = sigma_map[(y + sy) * width + x + sx];
-                    }
-                }
+                    });
 
                 let image = Tensor::from_array((
                     [1_usize, 3, padded_h, padded_w],
@@ -236,8 +245,20 @@ impl Denoiser {
                     ));
                 }
 
-                let window_x = hann_window(tile_w);
-                let window_y = hann_window(tile_h);
+                let custom_wx;
+                let window_x = if tile_w == TILE_SIZE {
+                    &full_hann
+                } else {
+                    custom_wx = hann_window(tile_w);
+                    &custom_wx
+                };
+                let custom_wy;
+                let window_y = if tile_h == TILE_SIZE {
+                    &full_hann
+                } else {
+                    custom_wy = hann_window(tile_h);
+                    &custom_wy
+                };
                 for ty in 0..tile_h {
                     for tx in 0..tile_w {
                         let source = ty * padded_w + tx;
@@ -265,23 +286,24 @@ impl Denoiser {
             return Err("AI denoise cancelled".to_string());
         }
 
-        for (pixel, (input, weight)) in accumulated
-            .chunks_exact_mut(3)
-            .zip(rgb.chunks_exact(3).zip(weight_sum))
-        {
-            if weight <= 0.0 {
-                return Err("AI denoise left an uncovered image pixel".to_string());
-            }
-            for channel in 0..3 {
-                let original = input[channel];
-                let original_scaled = original / exposure_scale;
-                let model_input = original_scaled.clamp(0.0, 1.0);
-                let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
-                    + (original_scaled - model_input);
-                let denoised = denoised_scaled * exposure_scale;
-                pixel[channel] = blend_denoised_value(original, denoised, strength);
-            }
+        if weight_sum.par_iter().any(|&w| w <= 0.0) {
+            return Err("AI denoise left an uncovered image pixel".to_string());
         }
+        accumulated
+            .par_chunks_exact_mut(3)
+            .zip(rgb.par_chunks_exact(3))
+            .zip(weight_sum.par_iter())
+            .for_each(|((pixel, input), &weight)| {
+                for channel in 0..3 {
+                    let original = input[channel];
+                    let original_scaled = original / exposure_scale;
+                    let model_input = original_scaled.clamp(0.0, 1.0);
+                    let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
+                        + (original_scaled - model_input);
+                    let denoised = denoised_scaled * exposure_scale;
+                    pixel[channel] = blend_denoised_value(original, denoised, strength);
+                }
+            });
 
         Ok(accumulated)
     }
@@ -352,15 +374,44 @@ fn build_srgb_luma(
     Ok(gray)
 }
 
-fn estimate_sigma_map(
+struct SigmaGrid {
+    grid: Vec<f32>,
+    blocks_x: usize,
+    blocks_y: usize,
+    width: usize,
+    height: usize,
+}
+
+impl SigmaGrid {
+    fn sample(&self, x: usize, y: usize) -> f32 {
+        let gy = (((y as f32 + 0.5) * self.blocks_y as f32 / self.height.max(1) as f32) - 0.5)
+            .clamp(0.0, (self.blocks_y - 1) as f32);
+        let y0 = gy.floor() as usize;
+        let y1 = (y0 + 1).min(self.blocks_y - 1);
+        let fy = gy - y0 as f32;
+
+        let gx = (((x as f32 + 0.5) * self.blocks_x as f32 / self.width.max(1) as f32) - 0.5)
+            .clamp(0.0, (self.blocks_x - 1) as f32);
+        let x0 = gx.floor() as usize;
+        let x1 = (x0 + 1).min(self.blocks_x - 1);
+        let fx = gx - x0 as f32;
+
+        let top = self.grid[y0 * self.blocks_x + x0] * (1.0 - fx)
+            + self.grid[y0 * self.blocks_x + x1] * fx;
+        let bottom = self.grid[y1 * self.blocks_x + x0] * (1.0 - fx)
+            + self.grid[y1 * self.blocks_x + x1] * fx;
+        ((top * (1.0 - fy) + bottom * fy) * 255.0).clamp(1.5, 60.0)
+    }
+}
+
+fn estimate_sigma_grid(
     gray: &[f32],
     width: usize,
     height: usize,
     cancel: &AtomicBool,
-) -> Result<Vec<f32>, String> {
+) -> Result<SigmaGrid, String> {
     const BLOCK: usize = 32;
     const PERCENTILE: f32 = 0.10;
-    const SMOOTH: usize = 49;
     let mut high_pass = vec![0.0_f32; width * height];
     high_pass
         .par_chunks_mut(width)
@@ -394,10 +445,10 @@ fn estimate_sigma_map(
             for y in y0..y1 {
                 values.extend_from_slice(&high_pass[y * width + x0..y * width + x1]);
             }
-            values.sort_unstable_by(f32::total_cmp);
             let percentile =
                 ((values.len() as f32 * PERCENTILE) as usize).min(values.len().saturating_sub(1));
-            values[percentile] / 0.1257
+            let (_, nth, _) = values.select_nth_unstable_by(percentile, f32::total_cmp);
+            *nth / 0.1257
         })
         .collect();
     if cancel.load(Ordering::Relaxed) {
@@ -405,71 +456,53 @@ fn estimate_sigma_map(
     }
     drop(high_pass);
 
-    let mut sigma = vec![0.0_f32; width * height];
-    sigma
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let gy = (((y as f32 + 0.5) * blocks_y as f32 / height as f32) - 0.5)
-                .clamp(0.0, (blocks_y - 1) as f32);
-            let y0 = gy.floor() as usize;
-            let y1 = (y0 + 1).min(blocks_y - 1);
-            let fy = gy - y0 as f32;
-            for (x, value) in row.iter_mut().enumerate() {
-                let gx = (((x as f32 + 0.5) * blocks_x as f32 / width as f32) - 0.5)
-                    .clamp(0.0, (blocks_x - 1) as f32);
-                let x0 = gx.floor() as usize;
-                let x1 = (x0 + 1).min(blocks_x - 1);
-                let fx = gx - x0 as f32;
-                let top = noise_grid[y0 * blocks_x + x0] * (1.0 - fx)
-                    + noise_grid[y0 * blocks_x + x1] * fx;
-                let bottom = noise_grid[y1 * blocks_x + x0] * (1.0 - fx)
-                    + noise_grid[y1 * blocks_x + x1] * fx;
-                *value = top * (1.0 - fy) + bottom * fy;
-            }
-        });
-    if cancel.load(Ordering::Relaxed) {
-        return Err("AI denoise cancelled".to_string());
-    }
-
-    let sigma = box_blur(&sigma, width, height, SMOOTH / 2);
-    Ok(sigma
-        .into_par_iter()
-        .map(|value| (value * 255.0).clamp(1.5, 60.0))
-        .collect())
+    let smoothed = smooth_block_grid(&noise_grid, blocks_x, blocks_y, 1);
+    Ok(SigmaGrid {
+        grid: smoothed,
+        blocks_x,
+        blocks_y,
+        width,
+        height,
+    })
 }
 
-fn box_blur(input: &[f32], width: usize, height: usize, radius: usize) -> Vec<f32> {
-    let window = (radius * 2 + 1) as f32;
-    let mut horizontal = vec![0.0_f32; input.len()];
-    horizontal
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(y, row)| {
-            let mut prefix = vec![0.0_f32; width + 1];
-            for x in 0..width {
-                prefix[x + 1] = prefix[x] + input[y * width + x];
+fn smooth_block_grid(grid: &[f32], blocks_x: usize, blocks_y: usize, radius: usize) -> Vec<f32> {
+    let mut out = vec![0.0_f32; grid.len()];
+    for by in 0..blocks_y {
+        let y0 = by.saturating_sub(radius);
+        let y1 = (by + radius + 1).min(blocks_y);
+        for bx in 0..blocks_x {
+            let x0 = bx.saturating_sub(radius);
+            let x1 = (bx + radius + 1).min(blocks_x);
+            let mut sum = 0.0_f32;
+            let mut count = 0usize;
+            for yy in y0..y1 {
+                for xx in x0..x1 {
+                    sum += grid[yy * blocks_x + xx];
+                    count += 1;
+                }
             }
-            for (x, value) in row.iter_mut().enumerate() {
-                let start = x.saturating_sub(radius);
-                let end = (x + radius + 1).min(width);
-                *value = (prefix[end] - prefix[start]) / window;
-            }
-        });
-
-    let mut output = vec![0.0_f32; input.len()];
-    for x in 0..width {
-        let mut prefix = vec![0.0_f32; height + 1];
-        for y in 0..height {
-            prefix[y + 1] = prefix[y] + horizontal[y * width + x];
-        }
-        for y in 0..height {
-            let start = y.saturating_sub(radius);
-            let end = (y + radius + 1).min(height);
-            output[y * width + x] = (prefix[end] - prefix[start]) / window;
+            out[by * blocks_x + bx] = sum / count.max(1) as f32;
         }
     }
-    output
+    out
+}
+
+#[cfg(test)]
+fn estimate_sigma_map(
+    gray: &[f32],
+    width: usize,
+    height: usize,
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>, String> {
+    let grid = estimate_sigma_grid(gray, width, height, cancel)?;
+    let mut sigma = Vec::with_capacity(width * height);
+    for y in 0..height {
+        for x in 0..width {
+            sigma.push(grid.sample(x, y));
+        }
+    }
+    Ok(sigma)
 }
 
 fn tile_positions(length: usize) -> Vec<usize> {
