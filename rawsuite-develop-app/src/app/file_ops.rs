@@ -93,6 +93,88 @@ pub(super) fn move_file_with_sidecars(src: &Path, dest: &Path) -> Result<(), Str
 }
 
 #[cfg(windows)]
+fn move_to_os_trash(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct ShFileOpStructW {
+        hwnd: isize,
+        wFunc: u32,
+        pFrom: *const u16,
+        pTo: *const u16,
+        fFlags: u16,
+        fAnyOperationsAborted: i32,
+        hNameMappings: *mut std::ffi::c_void,
+        lpszProgressTitle: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHFileOperationW(lpFileOp: *mut ShFileOpStructW) -> i32;
+    }
+
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("Failed to resolve current directory: {e}"))?
+            .join(path)
+    };
+    let mut wide: Vec<u16> = abs.as_os_str().encode_wide().collect();
+    wide.push(0);
+    wide.push(0); // Double-NUL terminated for SHFileOperationW
+
+    let mut op = ShFileOpStructW {
+        hwnd: 0,
+        wFunc: FO_DELETE,
+        pFrom: wide.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 || op.fAnyOperationsAborted != 0 {
+        return Err(format!(
+            "Failed to move {} to Recycle Bin (error {code})",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn move_to_os_trash(path: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("gio")
+        .arg("trash")
+        .arg(path)
+        .status()
+        .map_err(|e| format!("Failed to move {} to Trash: {e}", path.display()))?;
+    if !status.success() {
+        return Err(format!("Failed to move {} to Trash", path.display()));
+    }
+    Ok(())
+}
+
+pub(super) fn trash_file_with_sidecars(path: &Path) -> Result<(), String> {
+    move_to_os_trash(path)?;
+    for sidecar in [xmp_sidecar_path_for(path), develop_json_sidecar_path(path)] {
+        if sidecar.is_file() {
+            let _ = move_to_os_trash(&sidecar);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 pub(super) fn windows_clipboard_path(path: &Path) -> Option<String> {
     let path = if path.is_absolute() {
         path.to_path_buf()

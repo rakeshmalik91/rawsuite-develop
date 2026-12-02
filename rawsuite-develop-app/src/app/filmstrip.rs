@@ -226,6 +226,10 @@ impl RawSuiteDevelopApp {
                                 ctx_action = Some((idx, item_path.clone(), "duplicate_file"));
                                 ui.close();
                             }
+                            if ui.button("Move to Trash").clicked() {
+                                ctx_action = Some((idx, item_path.clone(), "trash_file"));
+                                ui.close();
+                            }
                             ui.separator();
                             if ui.button("📂 Open Containing Folder").clicked() {
                                 ctx_action = Some((idx, item_path.clone(), "reveal"));
@@ -304,6 +308,9 @@ impl RawSuiteDevelopApp {
                 }
                 "duplicate_file" => {
                     self.duplicate_file_action(&path);
+                }
+                "trash_file" => {
+                    self.request_trash_file(path);
                 }
                 "reveal" => {
                     reveal_file_in_explorer(&path);

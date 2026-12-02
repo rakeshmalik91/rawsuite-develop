@@ -5,15 +5,40 @@ impl RawSuiteDevelopApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
+        if self.pending_trash_path.is_some() {
+            let mut confirm = false;
+            let mut cancel = false;
+            ctx.input(|i| {
+                if i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::Enter) {
+                    confirm = true;
+                } else if i.key_pressed(egui::Key::Escape) {
+                    cancel = true;
+                }
+            });
+            if confirm {
+                self.confirm_trash_file();
+            } else if cancel {
+                self.pending_trash_path = None;
+            }
+            return;
+        }
         let mut undo_req = false;
         let mut redo_req = false;
         let mut copy_file_req = false;
         let mut paste_file_req = false;
         let mut toggle_fullscreen = false;
         let mut exit_fullscreen = false;
+        let mut refresh_req = false;
+        let mut trash_req = false;
         let mut step_delta: Option<isize> = None;
 
         ctx.input(|i| {
+            if i.key_pressed(egui::Key::F5) {
+                refresh_req = true;
+            }
+            if i.key_pressed(egui::Key::Delete) {
+                trash_req = true;
+            }
             if i.key_pressed(egui::Key::F11) {
                 toggle_fullscreen = true;
             }
@@ -53,6 +78,7 @@ impl RawSuiteDevelopApp {
                     self.show_help_modal = false;
                     self.show_settings_modal = false;
                     self.show_about_modal = false;
+                    self.pending_trash_path = None;
                 }
             }
             if self.crop_mode && i.key_pressed(egui::Key::Enter) {
@@ -140,6 +166,19 @@ impl RawSuiteDevelopApp {
         if paste_file_req {
             if let Some(folder) = self.current_folder.clone() {
                 self.paste_file_to_folder(&folder);
+            }
+        }
+        if refresh_req {
+            self.refresh_current_folder();
+        }
+        if trash_req {
+            if let Some(path) = self
+                .selected_idx
+                .and_then(|idx| self.filmstrip.get(idx))
+                .map(|item| item.path.clone())
+                .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()))
+            {
+                self.request_trash_file(path);
             }
         }
         if exit_fullscreen {
@@ -326,6 +365,19 @@ impl RawSuiteDevelopApp {
                 }
                 if ui.button("Save Sidecar").clicked() {
                     self.save_current_sidecars();
+                }
+                let delete_path = self
+                    .selected_idx
+                    .and_then(|idx| self.filmstrip.get(idx))
+                    .map(|item| item.path.clone())
+                    .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
+                if ui
+                    .add_enabled(delete_path.is_some(), egui::Button::new("🗑 Delete"))
+                    .on_hover_text("Move current file to Trash (Del)")
+                    .clicked()
+                    && let Some(path) = delete_path
+                {
+                    self.request_trash_file(path);
                 }
             });
         });

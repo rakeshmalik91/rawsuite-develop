@@ -481,7 +481,7 @@ impl RawSuiteDevelopApp {
             }
             hdr_ai.body(|ui| {
                 ui.label(
-                    RichText::new("RAW only · processed before the GPU color pipeline")
+                    RichText::new("Processed before the GPU color pipeline")
                         .weak()
                         .size(10.5),
                 );
@@ -496,14 +496,10 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                let is_raw = self
-                    .loaded
-                    .as_ref()
-                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
                 let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
                 ui.horizontal(|ui| {
                     let response = ui.add_enabled(
-                        has_image && enabled && is_raw,
+                        has_image && enabled,
                         egui::Slider::new(&mut strength, 0.0..=2000.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
@@ -520,7 +516,6 @@ impl RawSuiteDevelopApp {
                         .add_enabled(
                             has_image
                                 && enabled
-                                && is_raw
                                 && (self.doc.develop.ai_denoise.strength - 0.75).abs() > 1e-4,
                             egui::Button::new("↺").small(),
                         )
@@ -542,7 +537,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Denoise");
+                self.render_ai_preview_status(ui, enabled, has_image, "AI Denoise");
             });
             ui.separator();
             let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -569,14 +564,10 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                let is_raw = self
-                    .loaded
-                    .as_ref()
-                    .is_some_and(|loaded| is_raw_extension(&loaded.path));
                 let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
                 ui.horizontal(|ui| {
                     let response = ui.add_enabled(
-                        has_image && enabled && is_raw,
+                        has_image && enabled,
                         egui::Slider::new(&mut strength, 0.0..=500.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
@@ -593,7 +584,6 @@ impl RawSuiteDevelopApp {
                         .add_enabled(
                             has_image
                                 && enabled
-                                && is_raw
                                 && (self.doc.develop.ai_sharpen.strength - 0.30).abs() > 1e-4,
                             egui::Button::new("↺").small(),
                         )
@@ -626,7 +616,7 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                self.render_ai_preview_status(ui, enabled, is_raw, has_image, "AI Sharpen");
+                self.render_ai_preview_status(ui, enabled, has_image, "AI Sharpen");
             });
             ui.separator();
             let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -1220,7 +1210,6 @@ impl RawSuiteDevelopApp {
         &mut self,
         ui: &mut egui::Ui,
         enabled: bool,
-        is_raw: bool,
         has_image: bool,
         feature_name: &str,
     ) {
@@ -1236,7 +1225,7 @@ impl RawSuiteDevelopApp {
             });
         let is_active_stage = active_stage == feature_name;
 
-        if enabled && is_raw {
+        if enabled && has_image {
             if self.ai_preview_processing {
                 if is_active_stage && ui.button("Cancel preview").clicked() {
                     self.cancel_ai_preview();
@@ -1250,12 +1239,7 @@ impl RawSuiteDevelopApp {
         }
 
         if !has_image {
-            ui.label(RichText::new(format!("Open a RAW file to use {feature_name}.")).weak());
-        } else if !is_raw {
-            ui.label(
-                RichText::new(format!("{feature_name} is unavailable for raster images."))
-                    .color(Color32::LIGHT_RED),
-            );
+            ui.label(RichText::new(format!("Open an image to use {feature_name}.")).weak());
         } else if enabled {
             if let Some(error) = &self.ai_preview_error {
                 ui.label(RichText::new(error).color(Color32::LIGHT_RED));

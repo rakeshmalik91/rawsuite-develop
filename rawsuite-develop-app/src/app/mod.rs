@@ -567,6 +567,7 @@ pub struct RawSuiteDevelopApp {
     show_about_modal: bool,
     show_settings_modal: bool,
     show_export_modal: bool,
+    pending_trash_path: Option<PathBuf>,
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
@@ -818,6 +819,7 @@ impl RawSuiteDevelopApp {
             show_about_modal: false,
             show_settings_modal: false,
             show_export_modal: false,
+            pending_trash_path: None,
             export_dialog,
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
@@ -1276,36 +1278,95 @@ impl RawSuiteDevelopApp {
         if !self.folder_watch_in_flight
             && self.last_folder_watch.elapsed() >= Duration::from_secs(2)
         {
-            if let Some(folder) = self.current_folder.clone() {
-                self.last_folder_watch = Instant::now();
-                self.folder_watch_in_flight = true;
-                let tx = self.folder_tx.clone();
-                let ctx = self.egui_ctx.clone();
-                std::thread::Builder::new()
-                    .name("rawsuite-develop-folder-watch".into())
-                    .spawn(move || {
-                        let Ok(entries) = std::fs::read_dir(&folder) else {
-                            let _ = tx.send(FolderMsg::Refreshed {
-                                folder,
-                                items: Vec::new(),
-                            });
-                            ctx.request_repaint();
-                            return;
-                        };
-                        let mut paths = Vec::new();
-                        for entry in entries.flatten() {
-                            let path = entry.path();
-                            if path.is_file() && is_supported_image(&path) {
-                                paths.push(path);
-                            }
-                        }
-                        paths.sort();
-                        let items = build_filmstrip_items(Some(&folder), paths);
-                        let _ = tx.send(FolderMsg::Refreshed { folder, items });
-                        ctx.request_repaint();
-                    })
-                    .ok();
+            self.trigger_folder_watch_scan();
+        }
+    }
+
+    pub(super) fn refresh_current_folder(&mut self) {
+        self.thumb_textures.clear();
+        self.thumb_generation.fetch_add(1, Ordering::SeqCst);
+        self.folder_watch_in_flight = false;
+        self.trigger_folder_watch_scan();
+        self.show_toast("Refreshing folder & thumbnails...", false);
+    }
+
+    pub(super) fn request_trash_file(&mut self, path: PathBuf) {
+        self.pending_trash_path = Some(path);
+    }
+
+    fn confirm_trash_file(&mut self) {
+        let Some(path) = self.pending_trash_path.take() else {
+            return;
+        };
+        if let Err(err) = file_ops::trash_file_with_sidecars(&path) {
+            self.show_toast(err, true);
+            return;
+        }
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        self.thumb_textures.remove(&path);
+        if let Ok(canon) = path.canonicalize() {
+            self.thumb_textures.remove(&canon);
+        }
+        let removed_idx = self.filmstrip.iter().position(|it| it.path == path);
+        if let Some(idx) = removed_idx {
+            self.filmstrip.remove(idx);
+            self.ui_state.open_files = self.filmstrip.iter().map(|it| it.path.clone()).collect();
+            self.ui_state_dirty = true;
+            if self.filmstrip.is_empty() {
+                self.selected_idx = None;
+                self.loaded = None;
+                self.free_loaded_egui_textures();
+                self.ui_state.active_file = None;
+                self.invalidate_ai_preview();
+            } else {
+                let next_idx = idx.min(self.filmstrip.len() - 1);
+                if self.selected_idx == Some(idx) {
+                    self.selected_idx = None;
+                    self.select_index(next_idx);
+                } else if let Some(sel) = self.selected_idx
+                    && sel > idx
+                {
+                    self.selected_idx = Some(sel - 1);
+                }
             }
+        }
+        self.show_toast(format!("Moved {filename} to Trash"), false);
+    }
+
+    fn trigger_folder_watch_scan(&mut self) {
+        if let Some(folder) = self.current_folder.clone() {
+            self.last_folder_watch = Instant::now();
+            self.folder_watch_in_flight = true;
+            let tx = self.folder_tx.clone();
+            let ctx = self.egui_ctx.clone();
+            std::thread::Builder::new()
+                .name("rawsuite-develop-folder-watch".into())
+                .spawn(move || {
+                    let Ok(entries) = std::fs::read_dir(&folder) else {
+                        let _ = tx.send(FolderMsg::Refreshed {
+                            folder,
+                            items: Vec::new(),
+                        });
+                        ctx.request_repaint();
+                        return;
+                    };
+                    let mut paths = Vec::new();
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_file() && is_supported_image(&path) {
+                            paths.push(path);
+                        }
+                    }
+                    paths.sort();
+                    let items = build_filmstrip_items(Some(&folder), paths);
+                    let _ = tx.send(FolderMsg::Refreshed { folder, items });
+                    ctx.request_repaint();
+                })
+                .ok();
         }
     }
 
@@ -1915,7 +1976,7 @@ impl RawSuiteDevelopApp {
             self.ai_preview_cooldown_until = None;
             return;
         }
-        if any_enabled && !was_manual && is_raw_extension(&path) {
+        if any_enabled && !was_manual {
             const AI_PREVIEW_COOLDOWN: Duration = Duration::from_millis(450);
             if self.pending_ai_key.as_ref() != Some(&key) {
                 self.pending_ai_key = Some(key);
@@ -1950,11 +2011,6 @@ impl RawSuiteDevelopApp {
             loaded.dirty_gpu = true;
         }
         if !any_enabled {
-            return;
-        }
-        if !is_raw_extension(&path) {
-            self.ai_preview_error =
-                Some("AI Denoise and AI Sharpen are available only for RAW files.".to_string());
             return;
         }
         let denoise = if params.enabled {
@@ -2474,13 +2530,6 @@ impl RawSuiteDevelopApp {
         let global_develop = self.doc.develop.clone();
         let tone_mapper = self.doc.tone_mapper;
         let working_space = self.settings.working_space;
-        if (ai_params.enabled || ai_sharpen_params.enabled) && !is_raw_extension(&source_path) {
-            self.show_toast(
-                "AI Denoise and AI Sharpen export are available only for RAW files.",
-                true,
-            );
-            return false;
-        }
         if ai_params.enabled && !is_supported_ai_denoise_model_id(&ai_params.model_id) {
             self.show_toast(
                 format!(
@@ -2850,6 +2899,12 @@ impl RawSuiteDevelopApp {
                     item.export_status = ExportStatus::Exported;
                 }
             }
+            self.thumb_textures.remove(&res.out_path);
+            if let Ok(canon) = res.out_path.canonicalize() {
+                self.thumb_textures.remove(&canon);
+            }
+            self.thumb_generation.fetch_add(1, Ordering::SeqCst);
+            self.last_folder_watch = Instant::now() - Duration::from_secs(10);
             self.show_toast(
                 format!(
                     "Exported {} ({}x{}) in {:.0} ms",
@@ -3939,6 +3994,49 @@ impl eframe::App for RawSuiteDevelopApp {
                 if self.export_current_to_path(fmt, &out_path) {
                     self.show_export_modal = false;
                 }
+            }
+        }
+
+        if let Some(trash_path) = self.pending_trash_path.clone() {
+            let mut open = true;
+            let mut confirm = false;
+            let mut cancel = false;
+            let name = trash_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("this file");
+            egui::Window::new("Move to Trash")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label(format!(
+                        "Move '{name}' (and its sidecars, if any) to the Trash / Recycle Bin?"
+                    ));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Move to Trash (D)").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(180, 45, 45)),
+                            )
+                            .on_hover_text("Press D or Enter to confirm, Esc to cancel")
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                    });
+                });
+            if confirm {
+                self.confirm_trash_file();
+            } else if cancel || !open {
+                self.pending_trash_path = None;
             }
         }
 
