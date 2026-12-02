@@ -260,6 +260,7 @@ impl Default for ExportProgress {
 #[derive(PartialEq, Eq)]
 struct AiPreviewKey {
     path: PathBuf,
+    use_gpu: bool,
     enabled: bool,
     strength_bits: u32,
     model_id: String,
@@ -1843,6 +1844,7 @@ impl RawSuiteDevelopApp {
             .collect();
         let key = AiPreviewKey {
             path: path.clone(),
+            use_gpu: self.settings.use_gpu_for_ai,
             enabled: params.enabled,
             strength_bits: params.strength.to_bits(),
             model_id: params.model_id.clone(),
@@ -1993,6 +1995,7 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge,
             region,
+            use_gpu: self.settings.use_gpu_for_ai,
             denoise,
             sharpen,
             cancel,
@@ -2441,6 +2444,7 @@ impl RawSuiteDevelopApp {
         let source_path = loaded.path.clone();
         let ai_params = self.doc.develop.ai_denoise.clone();
         let ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
+        let use_gpu_for_ai = self.settings.use_gpu_for_ai;
         let masks = self.doc.masks.clone();
         let crop = self.doc.crop.clone();
         let global_develop = self.doc.develop.clone();
@@ -2548,6 +2552,7 @@ impl RawSuiteDevelopApp {
                             egui_ctx.request_repaint();
                             let denoised_rgb = ai_worker::run_ai_denoise(
                                 &ai_params.model_id,
+                                use_gpu_for_ai,
                                 &linear_rgb,
                                 raw.width,
                                 raw.height,
@@ -2585,6 +2590,7 @@ impl RawSuiteDevelopApp {
                             egui_ctx.request_repaint();
                             let sharpened_rgb = ai_worker::run_ai_sharpen(
                                 &ai_sharpen_params.model_id,
+                                use_gpu_for_ai,
                                 &linear_rgb,
                                 raw.width,
                                 raw.height,
@@ -3410,6 +3416,21 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         });
                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                             if ui.checkbox(&mut self.settings.auto_ai_preview, "").changed() {
+                                                                changed = true;
+                                                            }
+                                                        });
+                                                    });
+                                                });
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.label(RichText::new("Use GPU (DirectML) for AI Denoise & Sharpen").strong().size(13.0));
+                                                            ui.label(RichText::new("Accelerate supported AI models (Ivme Denoise v1, NAFNet REDS) on GPU via DirectML. Disable to run all AI models on CPU.").size(11.5).weak());
+                                                        });
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            if ui.checkbox(&mut self.settings.use_gpu_for_ai, "").changed() {
                                                                 changed = true;
                                                             }
                                                         });

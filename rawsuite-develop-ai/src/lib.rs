@@ -127,7 +127,7 @@ struct Denoiser {
 }
 
 impl Denoiser {
-    fn load(model_path: &Path) -> Result<Self, String> {
+    fn load(model_path: &Path, allow_directml: bool) -> Result<Self, String> {
         let model_bytes = std::fs::read(model_path)
             .map_err(|error| format!("Unable to read AI denoise model: {error}"))?;
         let digest = format!("{:x}", Sha256::digest(&model_bytes));
@@ -139,7 +139,8 @@ impl Denoiser {
 
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        let session = create_ort_session(environment, model_path, "AI denoise")?;
+        let session =
+            create_ort_session_with_ep(environment, model_path, "AI denoise", allow_directml)?;
 
         for required in ["image", "sigma_map"] {
             if !session
@@ -343,7 +344,7 @@ pub(crate) fn blend_denoised_value(original: f32, denoised: f32, strength: f32) 
     original + (denoised - original) * strength
 }
 
-static DENOISER: OnceLock<Mutex<Option<Denoiser>>> = OnceLock::new();
+static DENOISER: OnceLock<Mutex<Option<(bool, Denoiser)>>> = OnceLock::new();
 
 pub fn denoise_linear_rgb(
     model_path: &Path,
@@ -365,16 +366,43 @@ pub fn denoise_linear_rgb_with_progress(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
+    denoise_linear_rgb_with_ep_progress(
+        model_path,
+        true,
+        rgb,
+        width,
+        height,
+        strength,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn denoise_linear_rgb_with_ep_progress(
+    model_path: &Path,
+    allow_directml: bool,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
     let denoiser = DENOISER.get_or_init(|| Mutex::new(None));
     let mut denoiser = denoiser
         .lock()
         .map_err(|_| "AI denoise runtime lock was poisoned".to_string())?;
-    if denoiser.is_none() {
-        *denoiser = Some(Denoiser::load(model_path)?);
+    if denoiser
+        .as_ref()
+        .is_none_or(|(cached_dml, _)| *cached_dml != allow_directml)
+    {
+        *denoiser = Some((allow_directml, Denoiser::load(model_path, allow_directml)?));
     }
     denoiser
         .as_mut()
         .expect("denoiser initialized")
+        .1
         .denoise_linear_rgb(rgb, width, height, strength, cancel, on_progress)
 }
 

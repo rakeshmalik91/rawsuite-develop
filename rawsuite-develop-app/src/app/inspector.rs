@@ -644,14 +644,29 @@ impl RawSuiteDevelopApp {
 
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Aspect:");
+                    let original_ratio = self.loaded.as_ref().map(|l| {
+                        let mut a = l.proxy_w.max(1);
+                        let mut b = l.proxy_h.max(1);
+                        while b != 0 {
+                            let t = a % b;
+                            a = b;
+                            b = t;
+                        }
+                        let g = a.max(1);
+                        (l.proxy_w.max(1) / g, l.proxy_h.max(1) / g)
+                    });
                     for (name, ratio) in [
                         ("Free", None),
+                        ("Original", original_ratio),
                         ("1:1", Some((1, 1))),
                         ("3:2", Some((3, 2))),
                         ("4:3", Some((4, 3))),
                         ("16:9", Some((16, 9))),
                         ("5:4", Some((5, 4))),
                     ] {
+                        if name == "Original" && ratio.is_none() {
+                            continue;
+                        }
                         let active = self.doc.crop.aspect_ratio == ratio;
                         if ui.selectable_label(active, name).clicked() {
                             self.doc.crop.aspect_ratio = ratio;

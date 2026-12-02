@@ -40,7 +40,12 @@ struct Sharpener {
 }
 
 impl Sharpener {
-    fn load(model_path: &Path, expected_sha256: &str, label: &str) -> Result<Self, String> {
+    fn load(
+        model_path: &Path,
+        expected_sha256: &str,
+        label: &str,
+        allow_directml: bool,
+    ) -> Result<Self, String> {
         let model_bytes = std::fs::read(model_path)
             .map_err(|error| format!("Unable to read {label} model: {error}"))?;
         let digest = format!("{:x}", Sha256::digest(&model_bytes));
@@ -52,8 +57,8 @@ impl Sharpener {
 
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        // Run NAFNet/SCUNet restoration models on CPU EP to avoid DirectML op crashes/artifacts.
-        let session = create_ort_session_with_ep(environment, model_path, label, false)?;
+        let session =
+            create_ort_session_with_ep(environment, model_path, label, allow_directml)?;
 
         let input_name = session
             .inputs()
@@ -281,7 +286,7 @@ fn sharpen_tile_positions(length: usize) -> Vec<usize> {
     positions
 }
 
-static SHARPENER: OnceLock<Mutex<HashMap<PathBuf, Sharpener>>> = OnceLock::new();
+static SHARPENER: OnceLock<Mutex<HashMap<(PathBuf, bool), Sharpener>>> = OnceLock::new();
 
 pub fn sharpen_linear_rgb(
     model_path: &Path,
@@ -307,6 +312,7 @@ pub fn sharpen_linear_rgb_with_progress(
         model_path,
         SHARPEN_MODEL_SHA256,
         "AI sharpen",
+        false,
         rgb,
         width,
         height,
@@ -322,6 +328,7 @@ pub fn restore_linear_rgb_with_progress(
     model_path: &Path,
     expected_sha256: &str,
     label: &str,
+    allow_directml: bool,
     rgb: &[f32],
     width: u32,
     height: u32,
@@ -334,12 +341,13 @@ pub fn restore_linear_rgb_with_progress(
     let mut runners = runners
         .lock()
         .map_err(|_| format!("{label} runtime lock was poisoned"))?;
-    if !runners.contains_key(model_path) {
-        let loaded = Sharpener::load(model_path, expected_sha256, label)?;
-        runners.insert(model_path.to_path_buf(), loaded);
+    let key = (model_path.to_path_buf(), allow_directml);
+    if !runners.contains_key(&key) {
+        let loaded = Sharpener::load(model_path, expected_sha256, label, allow_directml)?;
+        runners.insert(key.clone(), loaded);
     }
     runners
-        .get_mut(model_path)
+        .get_mut(&key)
         .expect("model initialized")
         .sharpen_linear_rgb(rgb, width, height, strength, max_strength, cancel, on_progress)
 }

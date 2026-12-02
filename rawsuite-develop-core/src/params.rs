@@ -611,6 +611,9 @@ pub struct AppSettings {
     /// Automatically generate AI Denoise / AI Sharpen viewport previews when settings or zoom change.
     #[serde(default = "default_true")]
     pub auto_ai_preview: bool,
+    /// Use DirectML GPU acceleration for supported AI Denoise / AI Sharpen models.
+    #[serde(default = "default_true")]
+    pub use_gpu_for_ai: bool,
 }
 
 impl Default for AppSettings {
@@ -624,6 +627,7 @@ impl Default for AppSettings {
             backdrop: BackdropMode::Dark,
             auto_write_xmp: true,
             auto_ai_preview: true,
+            use_gpu_for_ai: true,
         }
     }
 }

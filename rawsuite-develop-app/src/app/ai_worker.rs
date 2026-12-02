@@ -14,6 +14,7 @@ struct AiResultCacheKey {
     path: PathBuf,
     proxy_max_edge: u32,
     region: PreviewRegion,
+    use_gpu: bool,
     denoise_model_id: Option<String>,
     denoise_strength_bits: Option<u32>,
     denoise_mask_revs: Vec<u64>,
@@ -37,6 +38,7 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         region: PreviewRegion,
+        use_gpu: bool,
         denoise: Option<(String, f32, Vec<MaskLayer>)>,
         sharpen: Option<(String, f32, Vec<MaskLayer>)>,
         cancel: Arc<AtomicBool>,
@@ -84,6 +86,7 @@ pub(super) fn spawn_worker(
                     raw,
                     proxy_max_edge,
                     region,
+                    use_gpu,
                     denoise,
                     sharpen,
                     cancel,
@@ -100,6 +103,7 @@ pub(super) fn spawn_worker(
                     path: path.clone(),
                     proxy_max_edge,
                     region,
+                    use_gpu,
                     denoise_model_id: denoise.as_ref().map(|(id, _, _)| id.clone()),
                     denoise_strength_bits: denoise.as_ref().map(|(_, s, _)| s.to_bits()),
                     denoise_mask_revs: denoise
@@ -160,6 +164,7 @@ pub(super) fn spawn_worker(
                         egui_ctx.request_repaint();
                         let denoised_crop = run_ai_denoise(
                             &model_id,
+                            use_gpu,
                             &working_crop,
                             region.width,
                             region.height,
@@ -194,6 +199,7 @@ pub(super) fn spawn_worker(
                         egui_ctx.request_repaint();
                         let sharpened_crop = run_ai_sharpen(
                             &model_id,
+                            use_gpu,
                             &working_crop,
                             region.width,
                             region.height,
@@ -345,6 +351,7 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
 
 pub(super) fn run_ai_denoise(
     model_id: &str,
+    use_gpu: bool,
     rgb: &[f32],
     width: u32,
     height: u32,
@@ -362,6 +369,7 @@ pub(super) fn run_ai_denoise(
                 &path,
                 rawsuite_develop_ai::SCUNET_PSNR_MODEL_SHA256,
                 "SCUNet PSNR",
+                false,
                 rgb,
                 width,
                 height,
@@ -380,6 +388,7 @@ pub(super) fn run_ai_denoise(
                 &path,
                 rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
                 "SCUNet GAN",
+                false,
                 rgb,
                 width,
                 height,
@@ -391,8 +400,9 @@ pub(super) fn run_ai_denoise(
         }
         _ => {
             let path = model_path()?;
-            rawsuite_develop_ai::denoise_linear_rgb_with_progress(
+            rawsuite_develop_ai::denoise_linear_rgb_with_ep_progress(
                 &path,
+                use_gpu,
                 rgb,
                 width,
                 height,
@@ -406,6 +416,7 @@ pub(super) fn run_ai_denoise(
 
 pub(super) fn run_ai_sharpen(
     model_id: &str,
+    use_gpu: bool,
     rgb: &[f32],
     width: u32,
     height: u32,
@@ -433,6 +444,7 @@ pub(super) fn run_ai_sharpen(
                 &path,
                 rawsuite_develop_ai::NAFNET_REDS_MODEL_SHA256,
                 "NAFNet REDS",
+                use_gpu,
                 rgb,
                 width,
                 height,
@@ -451,6 +463,7 @@ pub(super) fn run_ai_sharpen(
                 &path,
                 rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
                 "SCUNet GAN",
+                false,
                 rgb,
                 width,
                 height,
