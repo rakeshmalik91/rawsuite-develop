@@ -17,6 +17,7 @@ pub enum ExportFormat {
     Jpeg { quality: u8 },
     Png,
     Tiff16,
+    Dng,
 }
 
 impl ExportFormat {
@@ -25,6 +26,7 @@ impl ExportFormat {
             Self::Jpeg { .. } => "jpg",
             Self::Png => "png",
             Self::Tiff16 => "tiff",
+            Self::Dng => "dng",
         }
     }
 }
@@ -76,6 +78,16 @@ pub fn export_image(
             }
             return export_rgb16_tiff(&rgb16, width, height, output_path);
         }
+        ExportFormat::Dng => {
+            let mut rgb16 = Vec::with_capacity((width as usize) * (height as usize) * 3);
+            for px in pixels_rgba8.chunks_exact(4) {
+                for &c in &px[..3] {
+                    let lin = rawsuite_develop_core::srgb_to_linear(c as f32 / 255.0);
+                    rgb16.push((lin.clamp(0.0, 1.0) * 65535.0).round() as u16);
+                }
+            }
+            return export_rgb16_dng(&rgb16, width, height, output_path);
+        }
     }
 
     Ok(())
@@ -105,6 +117,13 @@ pub fn export_image_u16(
             }
             export_rgb16_tiff(&rgb16, width, height, output_path)
         }
+        ExportFormat::Dng => {
+            let mut rgb16 = Vec::with_capacity((width as usize) * (height as usize) * 3);
+            for px in pixels_rgba16.chunks_exact(4) {
+                rgb16.extend_from_slice(&px[..3]);
+            }
+            export_rgb16_dng(&rgb16, width, height, output_path)
+        }
         ExportFormat::Jpeg { .. } | ExportFormat::Png => {
             let rgba8: Vec<u8> = pixels_rgba16
                 .iter()
@@ -113,6 +132,40 @@ pub fn export_image_u16(
             export_image(&rgba8, width, height, format, output_path)
         }
     }
+}
+
+fn export_rgb16_dng(
+    rgb16: &[u16],
+    width: u32,
+    height: u32,
+    output_path: &Path,
+) -> Result<(), ExportError> {
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let file = File::create(output_path)?;
+    let writer = BufWriter::new(file);
+    let mut dng = rawler::dng::writer::DngWriter::new(writer, rawler::dng::DNG_VERSION_V1_4)
+        .map_err(|e| ExportError::Io(std::io::Error::other(format!("DNG init failed: {e}"))))?;
+    let mut sub = dng.subframe(0);
+    sub.rgb_image_u16(
+        rgb16,
+        width as usize,
+        height as usize,
+        rawler::dng::DngCompression::Uncompressed,
+        1,
+    )
+    .map_err(|e| ExportError::Io(std::io::Error::other(format!("DNG write failed: {e}"))))?;
+    sub.finalize().map_err(|e| {
+        ExportError::Io(std::io::Error::other(format!(
+            "DNG subframe finalize failed: {e}"
+        )))
+    })?;
+    dng.close()
+        .map_err(|e| ExportError::Io(std::io::Error::other(format!("DNG close failed: {e}"))))?;
+    Ok(())
 }
 
 fn export_rgb16_tiff(
@@ -315,6 +368,11 @@ mod tests {
         let tiff_path = dir.path().join("out.tiff");
         export_image_u16(&rgba16, w, h, ExportFormat::Tiff16, &tiff_path).unwrap();
         assert!(tiff_path.exists());
+
+        let dng_path = dir.path().join("out.dng");
+        export_image(&rgba8, w, h, ExportFormat::Dng, &dng_path).unwrap();
+        assert!(dng_path.exists());
+        assert!(std::fs::metadata(&dng_path).unwrap().len() > 0);
 
         let ser = serde_json::to_string(&ExportFormat::Jpeg { quality: 90 }).unwrap();
         let de: ExportFormat = serde_json::from_str(&ser).unwrap();

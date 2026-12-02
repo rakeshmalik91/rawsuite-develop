@@ -632,6 +632,7 @@ pub enum ExportFormatKind {
     Jpeg,
     Png,
     Tiff16,
+    Dng,
 }
 
 /// Destination directory mode for the Export dialog.

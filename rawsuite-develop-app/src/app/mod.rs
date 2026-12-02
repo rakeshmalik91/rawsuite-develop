@@ -2819,6 +2819,7 @@ impl RawSuiteDevelopApp {
             },
             ExportFormatKind::Png => ExportFormat::Png,
             ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
+            ExportFormatKind::Dng => ExportFormat::Dng,
         };
         let ext = fmt.default_extension();
         let stem = src_path
@@ -3503,6 +3504,11 @@ impl eframe::App for RawSuiteDevelopApp {
                                 ExportFormatKind::Tiff16,
                                 "TIFF (16-bit)",
                             );
+                            ui.selectable_value(
+                                &mut self.export_dialog.format_kind,
+                                ExportFormatKind::Dng,
+                                "DNG",
+                            );
                         });
                         ui.add_space(6.0);
                         match self.export_dialog.format_kind {
@@ -3524,6 +3530,13 @@ impl eframe::App for RawSuiteDevelopApp {
                             ExportFormatKind::Tiff16 => {
                                 ui.label(
                                     RichText::new("Lossless 16-bit per channel TIFF for archival & external finishing.")
+                                        .size(11.5)
+                                        .weak(),
+                                );
+                            }
+                            ExportFormatKind::Dng => {
+                                ui.label(
+                                    RichText::new("Linear 16-bit DNG (Digital Negative) for RAW archival & editing workflows.")
                                         .size(11.5)
                                         .weak(),
                                 );
@@ -3631,6 +3644,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                     },
                                     ExportFormatKind::Png => ExportFormat::Png,
                                     ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
+            ExportFormatKind::Dng => ExportFormat::Dng,
                                 };
                                 trigger_export = Some((fmt, resolved));
                             }

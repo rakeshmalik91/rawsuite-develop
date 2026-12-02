@@ -763,6 +763,16 @@ impl RawSuiteDevelopApp {
                     {
                         self.export_current_full_res(ExportFormat::Tiff16);
                     }
+                    if ui
+                        .add_enabled(
+                            has_image,
+                            egui::Button::new("Export DNG")
+                                .min_size(Vec2::new(ui.available_width(), 28.0)),
+                        )
+                        .clicked()
+                    {
+                        self.export_current_full_res(ExportFormat::Dng);
+                    }
                 });
 
             ui.separator();
