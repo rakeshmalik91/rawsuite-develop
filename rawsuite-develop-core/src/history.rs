@@ -379,4 +379,24 @@ mod tests {
         h.redo();
         assert_eq!(h.current_state().develop.exposure, 5.0);
     }
+
+    #[test]
+    fn delta_labels_cover_color_grain_and_ai_sharpen_and_jump_to_initial() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+
+        let mut s1 = make_doc(0.0);
+        s1.develop.color_grain = 35.0;
+        h.push_state(s1.clone());
+        assert_eq!(h.labels().last().map(String::as_str), Some("Color Grain: 35"));
+
+        let mut s2 = s1;
+        s2.develop.ai_sharpen.enabled = true;
+        h.push_state(s2);
+        assert_eq!(h.labels().last().map(String::as_str), Some("AI Sharpen On"));
+
+        assert!(h.jump_to(0));
+        assert_eq!(h.current_index(), 0);
+        assert_eq!(h.current_state().develop.color_grain, 0.0);
+        assert!(!h.current_state().develop.ai_sharpen.enabled);
+    }
 }

@@ -976,4 +976,49 @@ mod tests {
             global
         );
     }
+
+    #[test]
+    fn app_settings_legacy_deserialization_defaults_auto_ai_preview_true() {
+        let legacy_json = r#"{
+            "default_tone_mapper": "AgX",
+            "default_working_space": "LinearRec2020"
+        }"#;
+        let settings: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert!(settings.auto_ai_preview);
+    }
+
+    #[test]
+    fn export_format_kind_dng_serde_roundtrip() {
+        let ser = serde_json::to_string(&ExportFormatKind::Dng).unwrap();
+        let de: ExportFormatKind = serde_json::from_str(&ser).unwrap();
+        assert_eq!(de, ExportFormatKind::Dng);
+    }
+
+    #[test]
+    fn develop_params_legacy_deserialization_defaults_color_grain_and_ai_sharpen() {
+        let mut val = serde_json::to_value(DevelopParams::default()).unwrap();
+        let obj = val.as_object_mut().unwrap();
+        obj.remove("color_grain");
+        obj.remove("ai_sharpen");
+        obj.insert("exposure".to_string(), serde_json::json!(0.5));
+        let params: DevelopParams = serde_json::from_value(val).unwrap();
+        assert!((params.exposure - 0.5).abs() < 1e-6);
+        assert_eq!(params.color_grain, 0.0);
+        assert!(!params.ai_sharpen.enabled);
+    }
+
+    #[test]
+    fn combine_develop_params_clamps_grain_and_color_grain() {
+        let mut global = DevelopParams::default();
+        global.grain = 140.0;
+        global.color_grain = 70.0;
+
+        let mut delta = DevelopParams::default();
+        delta.grain = 90.0;
+        delta.color_grain = 60.0;
+
+        let combined = combine_develop_params(&global, &delta);
+        assert_eq!(combined.grain, 200.0);
+        assert_eq!(combined.color_grain, 100.0);
+    }
 }

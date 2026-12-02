@@ -1028,6 +1028,20 @@ mod tests {
         assert!((uncropped.grain - 0.45).abs() < 1e-5);
         assert!((uncropped.vignette - (-0.2)).abs() < 1e-5);
 
+        let mut grain_params = DevelopParams::default();
+        grain_params.grain = 200.0;
+        grain_params.color_grain = 60.0;
+        let grain_uniforms = DevelopUniforms::from_params(
+            &grain_params,
+            &CropParams::default(),
+            ToneMapperChoice::AgX,
+            WorkingColorSpace::LinearRec2020,
+            100,
+            100,
+        );
+        assert!((grain_uniforms.grain - 2.0).abs() < 1e-5);
+        assert!((grain_uniforms.color_grain - 0.6).abs() < 1e-5);
+
         dev.tone_curve = vec![[0.0, 0.05], [0.5, 0.6], [1.0, 1.0]];
         let crop = CropParams {
             aspect_ratio: Some((3, 2)),

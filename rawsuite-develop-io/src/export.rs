@@ -369,6 +369,12 @@ mod tests {
         export_image_u16(&rgba16, w, h, ExportFormat::Tiff16, &tiff_path).unwrap();
         assert!(tiff_path.exists());
 
+        assert_eq!(ExportFormat::Dng.default_extension(), "dng");
+        let dng_path = dir.path().join("out.dng");
+        export_image_u16(&rgba16, w, h, ExportFormat::Dng, &dng_path).unwrap();
+        assert!(dng_path.exists());
+        assert!(std::fs::metadata(&dng_path).unwrap().len() > 0);
+
         let dng_path = dir.path().join("out.dng");
         export_image(&rgba8, w, h, ExportFormat::Dng, &dng_path).unwrap();
         assert!(dng_path.exists());
