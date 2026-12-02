@@ -340,6 +340,14 @@ impl Denoiser {
     }
 }
 
+pub fn blend_linear_rgb(original: &[f32], processed: &[f32], strength: f32) -> Vec<f32> {
+    original
+        .par_iter()
+        .zip(processed.par_iter())
+        .map(|(&orig, &proc_val)| blend_denoised_value(orig, proc_val, strength))
+        .collect()
+}
+
 pub(crate) fn blend_denoised_value(original: f32, denoised: f32, strength: f32) -> f32 {
     original + (denoised - original) * strength
 }

@@ -23,6 +23,28 @@ struct AiResultCacheKey {
     sharpen_mask_revs: Vec<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct DenoiseFullCacheKey {
+    path: PathBuf,
+    proxy_max_edge: u32,
+    region: PreviewRegion,
+    use_gpu: bool,
+    model_id: String,
+    sigma_strength_bits: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct SharpenFullCacheKey {
+    path: PathBuf,
+    proxy_max_edge: u32,
+    region: PreviewRegion,
+    use_gpu: bool,
+    model_id: String,
+    denoise_model_id: Option<String>,
+    denoise_strength_bits: Option<u32>,
+    denoise_mask_revs: Vec<u64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct PreviewRegion {
     pub x: u32,
@@ -79,6 +101,10 @@ pub(super) fn spawn_worker(
             let mut proxy_cache: Option<(PathBuf, u32, u32, u32, Vec<f32>)> = None;
             let mut result_cache: LruCache<AiResultCacheKey, (u32, u32, Vec<u8>)> =
                 LruCache::new(NonZeroUsize::new(6).expect("non-zero"));
+            let mut denoise_full_cache: LruCache<DenoiseFullCacheKey, Vec<f32>> =
+                LruCache::new(NonZeroUsize::new(4).expect("non-zero"));
+            let mut sharpen_full_cache: LruCache<SharpenFullCacheKey, Vec<f32>> =
+                LruCache::new(NonZeroUsize::new(4).expect("non-zero"));
             while let Ok(request) = request_rx.recv() {
                 let Request::Process {
                     generation,
@@ -155,31 +181,66 @@ pub(super) fn spawn_worker(
                     })?;
                     let mut working_crop = crop_rgb(&linear_rgb, width, region);
                     if let Some((model_id, strength, mask_layers)) = denoise {
-                        let _ = response_tx.send(Response::Progress {
-                            generation,
-                            stage: "AI Denoise",
-                            completed: 0,
-                            total: 1,
-                        });
-                        egui_ctx.request_repaint();
-                        let denoised_crop = run_ai_denoise(
-                            &model_id,
+                        let is_scunet = matches!(
+                            model_id.as_str(),
+                            rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID
+                                | rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID
+                        );
+                        let can_blend_from_full = is_scunet || strength <= 1.0;
+                        let run_strength = if can_blend_from_full { 1.0 } else { strength };
+                        let denoise_key = DenoiseFullCacheKey {
+                            path: path.clone(),
+                            proxy_max_edge,
+                            region,
                             use_gpu,
-                            &working_crop,
-                            region.width,
-                            region.height,
-                            strength,
-                            &cancel,
-                            &mut |completed, total| {
-                                let _ = response_tx.send(Response::Progress {
-                                    generation,
-                                    stage: "AI Denoise",
-                                    completed,
-                                    total,
-                                });
-                                egui_ctx.request_repaint();
-                            },
-                        )?;
+                            model_id: model_id.clone(),
+                            sigma_strength_bits: run_strength.to_bits(),
+                        };
+                        let denoised_crop = if strength == 0.0 {
+                            working_crop.clone()
+                        } else if let Some(cached) = denoise_full_cache.get(&denoise_key) {
+                            if can_blend_from_full && (strength - 1.0).abs() > 1e-6 {
+                                rawsuite_develop_ai::blend_linear_rgb(&working_crop, cached, strength)
+                            } else {
+                                cached.clone()
+                            }
+                        } else {
+                            let _ = response_tx.send(Response::Progress {
+                                generation,
+                                stage: "AI Denoise",
+                                completed: 0,
+                                total: 1,
+                            });
+                            egui_ctx.request_repaint();
+                            let unblended = run_ai_denoise(
+                                &model_id,
+                                use_gpu,
+                                &working_crop,
+                                region.width,
+                                region.height,
+                                run_strength,
+                                &cancel,
+                                &mut |completed, total| {
+                                    let _ = response_tx.send(Response::Progress {
+                                        generation,
+                                        stage: "AI Denoise",
+                                        completed,
+                                        total,
+                                    });
+                                    egui_ctx.request_repaint();
+                                },
+                            )?;
+                            denoise_full_cache.put(denoise_key, unblended.clone());
+                            if can_blend_from_full && (strength - 1.0).abs() > 1e-6 {
+                                rawsuite_develop_ai::blend_linear_rgb(
+                                    &working_crop,
+                                    &unblended,
+                                    strength,
+                                )
+                            } else {
+                                unblended
+                            }
+                        };
                         working_crop = if !mask_layers.is_empty() {
                             let mask = combine_mask_layers_coverage(&mask_layers, width, height)?;
                             let mask_crop = crop_mask(&mask, width, height, region)?;
@@ -190,31 +251,61 @@ pub(super) fn spawn_worker(
                         };
                     }
                     if let Some((model_id, strength, mask_layers)) = sharpen {
-                        let _ = response_tx.send(Response::Progress {
-                            generation,
-                            stage: "AI Sharpen",
-                            completed: 0,
-                            total: 1,
-                        });
-                        egui_ctx.request_repaint();
-                        let sharpened_crop = run_ai_sharpen(
-                            &model_id,
+                        let sharpen_key = SharpenFullCacheKey {
+                            path: path.clone(),
+                            proxy_max_edge,
+                            region,
                             use_gpu,
-                            &working_crop,
-                            region.width,
-                            region.height,
-                            strength,
-                            &cancel,
-                            &mut |completed, total| {
-                                let _ = response_tx.send(Response::Progress {
-                                    generation,
-                                    stage: "AI Sharpen",
-                                    completed,
-                                    total,
-                                });
-                                egui_ctx.request_repaint();
-                            },
-                        )?;
+                            model_id: model_id.clone(),
+                            denoise_model_id: cache_key.denoise_model_id.clone(),
+                            denoise_strength_bits: cache_key.denoise_strength_bits,
+                            denoise_mask_revs: cache_key.denoise_mask_revs.clone(),
+                        };
+                        let sharpened_crop = if strength == 0.0 {
+                            working_crop.clone()
+                        } else if let Some(cached) = sharpen_full_cache.get(&sharpen_key) {
+                            if (strength - 1.0).abs() > 1e-6 {
+                                rawsuite_develop_ai::blend_linear_rgb(&working_crop, cached, strength)
+                            } else {
+                                cached.clone()
+                            }
+                        } else {
+                            let _ = response_tx.send(Response::Progress {
+                                generation,
+                                stage: "AI Sharpen",
+                                completed: 0,
+                                total: 1,
+                            });
+                            egui_ctx.request_repaint();
+                            let unblended = run_ai_sharpen(
+                                &model_id,
+                                use_gpu,
+                                &working_crop,
+                                region.width,
+                                region.height,
+                                1.0,
+                                &cancel,
+                                &mut |completed, total| {
+                                    let _ = response_tx.send(Response::Progress {
+                                        generation,
+                                        stage: "AI Sharpen",
+                                        completed,
+                                        total,
+                                    });
+                                    egui_ctx.request_repaint();
+                                },
+                            )?;
+                            sharpen_full_cache.put(sharpen_key, unblended.clone());
+                            if (strength - 1.0).abs() > 1e-6 {
+                                rawsuite_develop_ai::blend_linear_rgb(
+                                    &working_crop,
+                                    &unblended,
+                                    strength,
+                                )
+                            } else {
+                                unblended
+                            }
+                        };
                         working_crop = if !mask_layers.is_empty() {
                             let mask = combine_mask_layers_coverage(&mask_layers, width, height)?;
                             let mask_crop = crop_mask(&mask, width, height, region)?;
