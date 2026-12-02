@@ -24,7 +24,7 @@
   },
   "source_path": "D:\\Projects\\rawsuite-develop\\resources\\sharpen-test\\DSC01686.ARW",
   "created_at": "2026-12-01T15:59:02.656183500Z",
-  "modified_at": "2026-12-02T04:06:51.121951200Z",
+  "modified_at": "2026-12-02T04:52:46.634975400Z",
   "last_exported_at": null,
   "rating": 0,
   "pick_flag": "Unmarked",
@@ -50,13 +50,15 @@
       "enabled": false,
       "strength": 1.0,
       "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-      "mask_id": null
+      "mask_id": null,
+      "mask_ids": []
     },
     "ai_sharpen": {
-      "enabled": true,
+      "enabled": false,
       "strength": 0.61,
       "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-      "mask_id": null
+      "mask_id": null,
+      "mask_ids": []
     },
     "texture": 0.0,
     "structure": 0.0,
@@ -110,13 +112,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": false,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 32.0,
@@ -135,7 +139,7 @@
         ]
       },
       "local_adjustments_enabled": true,
-      "enabled": true,
+      "enabled": false,
       "brush_strokes": [],
       "segmentation": {
         "width": 1024,
@@ -21181,13 +21185,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": false,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89077,13 +89083,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": false,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89135,13 +89143,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": false,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89193,13 +89203,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": false,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89251,13 +89263,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": false,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89309,13 +89323,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.75,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89367,13 +89383,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89425,13 +89443,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89483,13 +89503,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89541,13 +89563,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89599,13 +89623,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89657,13 +89683,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89715,13 +89743,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": 1
+          "mask_id": 1,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89773,13 +89803,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89831,13 +89863,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": 1
+          "mask_id": 1,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89889,13 +89923,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -89947,13 +89983,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90005,13 +90043,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90063,13 +90103,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90121,13 +90163,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90179,13 +90223,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90237,13 +90283,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90295,13 +90343,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90353,13 +90403,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 1.5,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90411,13 +90463,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.77,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90469,13 +90523,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.77,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90527,13 +90583,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.77,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90585,13 +90643,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.77,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": 1
+          "mask_id": 1,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90643,13 +90703,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.77,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90701,13 +90763,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.4,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90759,13 +90823,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90817,13 +90883,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90875,13 +90943,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90933,13 +91003,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -90991,13 +91063,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -91049,13 +91123,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -91107,13 +91183,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -91165,13 +91243,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -91223,13 +91303,15 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -91281,13 +91363,440 @@
           "enabled": false,
           "strength": 1.0,
           "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
         },
         "ai_sharpen": {
           "enabled": true,
           "strength": 0.61,
           "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
-          "mask_id": null
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "AI Sharpen Off",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": false,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Mask",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": false,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "AI Sharpen Mask",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": false,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": [
+            1
+          ]
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "AI Sharpen Mask",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": false,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": [
+            1,
+            2
+          ]
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "AI Sharpen Mask",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": false,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "AI Sharpen On",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "AI Sharpen Off",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": false,
+          "strength": 1.0,
+          "model_id": "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc",
+          "mask_id": null,
+          "mask_ids": []
+        },
+        "ai_sharpen": {
+          "enabled": false,
+          "strength": 0.61,
+          "model_id": "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84",
+          "mask_id": null,
+          "mask_ids": []
         },
         "texture": 0.0,
         "structure": 0.0,
@@ -91317,5 +91826,5 @@
       "tone_mapper": "AgX"
     }
   ],
-  "edit_history_index": 38
+  "edit_history_index": 45
 }

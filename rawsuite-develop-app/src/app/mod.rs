@@ -57,45 +57,47 @@ const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
 type FilmstripFilter = UiFilmstripFilter;
 type ViewMode = UiViewMode;
 
-fn ai_mask_layer_for_id(
-    mask_id: Option<u64>,
+fn ai_mask_layers_for_ids(
+    mask_ids: &[u64],
     masks: &[MaskLayer],
     feature_name: &str,
-) -> Result<Option<MaskLayer>, String> {
-    let Some(mask_id) = mask_id else {
-        return Ok(None);
-    };
-    let mask = masks
-        .iter()
-        .find(|mask| mask.id == mask_id)
-        .ok_or_else(|| format!("{feature_name} mask {mask_id} no longer exists."))?;
-    if !mask.enabled {
-        return Err(format!("{feature_name} mask '{}' is disabled.", mask.label));
+) -> Result<Vec<MaskLayer>, String> {
+    let mut selected = Vec::with_capacity(mask_ids.len());
+    for &mask_id in mask_ids {
+        let mask = masks
+            .iter()
+            .find(|mask| mask.id == mask_id)
+            .ok_or_else(|| format!("{feature_name} mask {mask_id} no longer exists."))?;
+        if !mask.enabled {
+            return Err(format!("{feature_name} mask '{}' is disabled.", mask.label));
+        }
+        if !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection) {
+            return Err(format!(
+                "{feature_name} mask '{}' is not a supported brush mask.",
+                mask.label
+            ));
+        }
+        if mask.segmentation.is_none() && mask.brush_strokes.is_empty() {
+            return Err(format!(
+                "{feature_name} mask '{}' is empty; paint its mask or choose Whole image.",
+                mask.label
+            ));
+        }
+        selected.push(mask.clone());
     }
-    if !matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection) {
-        return Err(format!(
-            "{feature_name} mask '{}' is not a supported brush mask.",
-            mask.label
-        ));
-    }
-    if mask.segmentation.is_none() && mask.brush_strokes.is_empty() {
-        return Err(format!(
-            "{feature_name} mask '{}' is empty; paint its mask or choose Whole image.",
-            mask.label
-        ));
-    }
-    Ok(Some(mask.clone()))
+    Ok(selected)
 }
 
 fn mask_has_active_local_edits(mask: &MaskLayer, default_develop: &DevelopParams) -> bool {
     mask.enabled && mask.local_adjustments_enabled && mask.develop_override != *default_develop
 }
 
-fn ai_denoise_mask_layer(
+fn ai_denoise_mask_layers(
     params: &rawsuite_develop_core::AiDenoiseParams,
     masks: &[MaskLayer],
-) -> Result<Option<MaskLayer>, String> {
-    ai_mask_layer_for_id(params.mask_id, masks, "AI Denoise")
+) -> Result<Vec<MaskLayer>, String> {
+    let ids = params.effective_mask_ids();
+    ai_mask_layers_for_ids(&ids, masks, "AI Denoise")
 }
 
 fn upload_mask_coverage(
@@ -261,13 +263,13 @@ struct AiPreviewKey {
     strength_bits: u32,
     model_id: String,
     region: Option<ai_worker::PreviewRegion>,
-    mask_id: Option<u64>,
-    mask_revision: u64,
+    mask_ids: Vec<u64>,
+    mask_revisions: Vec<u64>,
     sharpen_enabled: bool,
     sharpen_strength_bits: u32,
     sharpen_model_id: String,
-    sharpen_mask_id: Option<u64>,
-    sharpen_mask_revision: u64,
+    sharpen_mask_ids: Vec<u64>,
+    sharpen_mask_revisions: Vec<u64>,
 }
 
 enum DecodeRequest {
@@ -1810,12 +1812,22 @@ impl RawSuiteDevelopApp {
         let params = self.doc.develop.ai_denoise.clone();
         let sharpen_params = self.doc.develop.ai_sharpen.clone();
         let any_enabled = params.enabled || sharpen_params.enabled;
-        let selected_mask = params
-            .mask_id
-            .and_then(|mask_id| self.doc.masks.iter().find(|mask| mask.id == mask_id));
-        let selected_sharpen_mask = sharpen_params
-            .mask_id
-            .and_then(|mask_id| self.doc.masks.iter().find(|mask| mask.id == mask_id));
+        let denoise_mask_ids = params.effective_mask_ids();
+        let sharpen_mask_ids = sharpen_params.effective_mask_ids();
+        let denoise_mask_revisions = denoise_mask_ids
+            .iter()
+            .map(|mask_id| {
+                let m = self.doc.masks.iter().find(|mask| mask.id == *mask_id);
+                mask_layer_revision(m)
+            })
+            .collect();
+        let sharpen_mask_revisions = sharpen_mask_ids
+            .iter()
+            .map(|mask_id| {
+                let m = self.doc.masks.iter().find(|mask| mask.id == *mask_id);
+                mask_layer_revision(m)
+            })
+            .collect();
         let key = AiPreviewKey {
             path: path.clone(),
             enabled: params.enabled,
@@ -1826,13 +1838,13 @@ impl RawSuiteDevelopApp {
             } else {
                 None
             },
-            mask_id: params.mask_id,
-            mask_revision: mask_layer_revision(selected_mask),
+            mask_ids: denoise_mask_ids.clone(),
+            mask_revisions: denoise_mask_revisions,
             sharpen_enabled: sharpen_params.enabled,
             sharpen_strength_bits: sharpen_params.strength.to_bits(),
             sharpen_model_id: sharpen_params.model_id.clone(),
-            sharpen_mask_id: sharpen_params.mask_id,
-            sharpen_mask_revision: mask_layer_revision(selected_sharpen_mask),
+            sharpen_mask_ids: sharpen_mask_ids.clone(),
+            sharpen_mask_revisions,
         };
         if !self.settings.auto_ai_preview && !self.ai_manual_trigger {
             if !any_enabled {
@@ -1889,8 +1901,8 @@ impl RawSuiteDevelopApp {
                     Some("AI Denoise strength must be between 0 and 200%.".into());
                 return;
             }
-            match ai_denoise_mask_layer(&params, &self.doc.masks) {
-                Ok(mask_layer) => Some((params.strength, mask_layer)),
+            match ai_denoise_mask_layers(&params, &self.doc.masks) {
+                Ok(mask_layers) => Some((params.strength, mask_layers)),
                 Err(error) => {
                     self.ai_preview_error = Some(error);
                     return;
@@ -1913,8 +1925,8 @@ impl RawSuiteDevelopApp {
                     Some("AI Sharpen strength must be between 0 and 150%.".into());
                 return;
             }
-            match ai_mask_layer_for_id(sharpen_params.mask_id, &self.doc.masks, "AI Sharpen") {
-                Ok(mask_layer) => Some((sharpen_params.strength, mask_layer)),
+            match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
+                Ok(mask_layers) => Some((sharpen_params.strength, mask_layers)),
                 Err(error) => {
                     self.ai_preview_error = Some(error);
                     return;
@@ -2415,22 +2427,23 @@ impl RawSuiteDevelopApp {
             );
             return false;
         }
-        let ai_mask_layer = match ai_denoise_mask_layer(&ai_params, &self.doc.masks) {
-            Ok(mask_layer) => mask_layer,
+        let ai_mask_layers = match ai_denoise_mask_layers(&ai_params, &self.doc.masks) {
+            Ok(mask_layers) => mask_layers,
             Err(error) if ai_params.enabled => {
                 self.show_toast(error, true);
                 return false;
             }
-            Err(_) => None,
+            Err(_) => Vec::new(),
         };
-        let ai_sharpen_mask_layer =
-            match ai_mask_layer_for_id(ai_sharpen_params.mask_id, &self.doc.masks, "AI Sharpen") {
-                Ok(mask_layer) => mask_layer,
+        let sharpen_mask_ids = ai_sharpen_params.effective_mask_ids();
+        let ai_sharpen_mask_layers =
+            match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
+                Ok(mask_layers) => mask_layers,
                 Err(error) if ai_sharpen_params.enabled => {
                     self.show_toast(error, true);
                     return false;
                 }
-                Err(_) => None,
+                Err(_) => Vec::new(),
             };
         let out_path_buf = out_path.to_path_buf();
         let tile_size = self.settings.export_tile_size;
@@ -2503,9 +2516,12 @@ impl RawSuiteDevelopApp {
                                         egui_ctx.request_repaint();
                                     },
                                 )?;
-                            linear_rgb = if let Some(mask_layer) = ai_mask_layer.as_ref() {
-                                let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
-                                    .map_err(|error| error.to_string())?;
+                            linear_rgb = if !ai_mask_layers.is_empty() {
+                                let mask = ai_worker::combine_mask_layers_coverage(
+                                    &ai_mask_layers,
+                                    raw.width,
+                                    raw.height,
+                                )?;
                                 apply_masked_rgb(&linear_rgb, &denoised_rgb, &mask)
                                     .map_err(|error| error.to_string())?
                             } else {
@@ -2539,9 +2555,12 @@ impl RawSuiteDevelopApp {
                                         egui_ctx.request_repaint();
                                     },
                                 )?;
-                            linear_rgb = if let Some(mask_layer) = ai_sharpen_mask_layer.as_ref() {
-                                let mask = rasterize_mask_layer(mask_layer, raw.width, raw.height)
-                                    .map_err(|error| error.to_string())?;
+                            linear_rgb = if !ai_sharpen_mask_layers.is_empty() {
+                                let mask = ai_worker::combine_mask_layers_coverage(
+                                    &ai_sharpen_mask_layers,
+                                    raw.width,
+                                    raw.height,
+                                )?;
                                 apply_masked_rgb(&linear_rgb, &sharpened_rgb, &mask)
                                     .map_err(|error| error.to_string())?
                             } else {
@@ -4131,25 +4150,26 @@ mod tests {
         };
 
         assert_eq!(
-            ai_denoise_mask_layer(&params, std::slice::from_ref(&brush_mask)).unwrap(),
-            Some(brush_mask.clone())
+            ai_denoise_mask_layers(&params, std::slice::from_ref(&brush_mask)).unwrap(),
+            vec![brush_mask.clone()]
         );
-        assert!(ai_denoise_mask_layer(&params, &[]).is_err());
+        assert!(ai_denoise_mask_layers(&params, &[]).is_err());
 
         let mut disabled_mask = brush_mask.clone();
         disabled_mask.enabled = false;
-        assert!(ai_denoise_mask_layer(&params, &[disabled_mask]).is_err());
+        assert!(ai_denoise_mask_layers(&params, &[disabled_mask]).is_err());
 
         let mut empty_mask = brush_mask;
         empty_mask.brush_strokes.clear();
-        assert!(ai_denoise_mask_layer(&params, &[empty_mask]).is_err());
+        assert!(ai_denoise_mask_layers(&params, &[empty_mask]).is_err());
     }
 
     #[test]
     fn ai_denoise_without_mask_targets_whole_image() {
-        assert_eq!(
-            ai_denoise_mask_layer(&rawsuite_develop_core::AiDenoiseParams::default(), &[]).unwrap(),
-            None
+        assert!(
+            ai_denoise_mask_layers(&rawsuite_develop_core::AiDenoiseParams::default(), &[])
+                .unwrap()
+                .is_empty()
         );
     }
 
@@ -4240,8 +4260,20 @@ mod tests {
             invert: false,
         };
         assert_eq!(
-            ai_denoise_mask_layer(&params, std::slice::from_ref(&ai_mask)).unwrap(),
-            Some(ai_mask)
+            ai_denoise_mask_layers(&params, std::slice::from_ref(&ai_mask)).unwrap(),
+            vec![ai_mask.clone()]
+        );
+
+        let multi_params = rawsuite_develop_core::AiDenoiseParams {
+            mask_ids: vec![11, 13],
+            ..Default::default()
+        };
+        let mut second_mask = ai_mask.clone();
+        second_mask.id = 13;
+        second_mask.label = "Subject".into();
+        assert_eq!(
+            ai_denoise_mask_layers(&multi_params, &[ai_mask, second_mask]).unwrap().len(),
+            2
         );
     }
 
@@ -4269,7 +4301,7 @@ mod tests {
             segmentation_feather: 0.0,
             invert: false,
         };
-        assert!(ai_denoise_mask_layer(&params, &[gradient_mask]).is_err());
+        assert!(ai_denoise_mask_layers(&params, &[gradient_mask]).is_err());
     }
 
     #[test]

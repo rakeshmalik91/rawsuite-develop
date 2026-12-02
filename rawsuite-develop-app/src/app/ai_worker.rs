@@ -15,9 +15,9 @@ struct AiResultCacheKey {
     proxy_max_edge: u32,
     region: PreviewRegion,
     denoise_strength_bits: Option<u32>,
-    denoise_mask_rev: u64,
+    denoise_mask_revs: Vec<u64>,
     sharpen_strength_bits: Option<u32>,
-    sharpen_mask_rev: u64,
+    sharpen_mask_revs: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,8 +35,8 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         region: PreviewRegion,
-        denoise: Option<(f32, Option<MaskLayer>)>,
-        sharpen: Option<(f32, Option<MaskLayer>)>,
+        denoise: Option<(f32, Vec<MaskLayer>)>,
+        sharpen: Option<(f32, Vec<MaskLayer>)>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -99,13 +99,25 @@ pub(super) fn spawn_worker(
                     proxy_max_edge,
                     region,
                     denoise_strength_bits: denoise.as_ref().map(|(s, _)| s.to_bits()),
-                    denoise_mask_rev: super::mask_layer_revision(
-                        denoise.as_ref().and_then(|(_, m)| m.as_ref()),
-                    ),
+                    denoise_mask_revs: denoise
+                        .as_ref()
+                        .map(|(_, masks)| {
+                            masks
+                                .iter()
+                                .map(|m| super::mask_layer_revision(Some(m)))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     sharpen_strength_bits: sharpen.as_ref().map(|(s, _)| s.to_bits()),
-                    sharpen_mask_rev: super::mask_layer_revision(
-                        sharpen.as_ref().and_then(|(_, m)| m.as_ref()),
-                    ),
+                    sharpen_mask_revs: sharpen
+                        .as_ref()
+                        .map(|(_, masks)| {
+                            masks
+                                .iter()
+                                .map(|m| super::mask_layer_revision(Some(m)))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 };
                 if let Some((width, height, xyz_f16_bytes)) = result_cache.get(&cache_key) {
                     let _ = response_tx.send(Response::Complete {
@@ -134,7 +146,7 @@ pub(super) fn spawn_worker(
                         "AI preview region is outside the source image".to_string()
                     })?;
                     let mut working_crop = crop_rgb(&linear_rgb, width, region);
-                    if let Some((strength, mask_layer)) = denoise {
+                    if let Some((strength, mask_layers)) = denoise {
                         let model = model_path()?;
                         let _ = response_tx.send(Response::Progress {
                             generation,
@@ -160,9 +172,8 @@ pub(super) fn spawn_worker(
                                 egui_ctx.request_repaint();
                             },
                         )?;
-                        working_crop = if let Some(mask_layer) = mask_layer.as_ref() {
-                            let mask = rasterize_mask_layer(mask_layer, width, height)
-                                .map_err(|error| error.to_string())?;
+                        working_crop = if !mask_layers.is_empty() {
+                            let mask = combine_mask_layers_coverage(&mask_layers, width, height)?;
                             let mask_crop = crop_mask(&mask, width, height, region)?;
                             apply_masked_rgb(&working_crop, &denoised_crop, &mask_crop)
                                 .map_err(|error| error.to_string())?
@@ -170,7 +181,7 @@ pub(super) fn spawn_worker(
                             denoised_crop
                         };
                     }
-                    if let Some((strength, mask_layer)) = sharpen {
+                    if let Some((strength, mask_layers)) = sharpen {
                         let model = sharpen_model_path()?;
                         let _ = response_tx.send(Response::Progress {
                             generation,
@@ -196,9 +207,8 @@ pub(super) fn spawn_worker(
                                 egui_ctx.request_repaint();
                             },
                         )?;
-                        working_crop = if let Some(mask_layer) = mask_layer.as_ref() {
-                            let mask = rasterize_mask_layer(mask_layer, width, height)
-                                .map_err(|error| error.to_string())?;
+                        working_crop = if !mask_layers.is_empty() {
+                            let mask = combine_mask_layers_coverage(&mask_layers, width, height)?;
                             let mask_crop = crop_mask(&mask, width, height, region)?;
                             apply_masked_rgb(&working_crop, &sharpened_crop, &mask_crop)
                                 .map_err(|error| error.to_string())?
@@ -246,6 +256,27 @@ pub(super) fn spawn_worker(
         })
         .expect("spawn AI denoise worker");
     (request_tx, response_rx)
+}
+
+pub(super) fn combine_mask_layers_coverage(
+    mask_layers: &[MaskLayer],
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let mut combined: Option<Vec<u8>> = None;
+    for layer in mask_layers {
+        let cov = rasterize_mask_layer(layer, width, height).map_err(|e| e.to_string())?;
+        if let Some(acc) = &mut combined {
+            for (dst, &src) in acc.iter_mut().zip(cov.iter()) {
+                if src > *dst {
+                    *dst = src;
+                }
+            }
+        } else {
+            combined = Some(cov);
+        }
+    }
+    Ok(combined.unwrap_or_else(|| vec![0; width as usize * height as usize]))
 }
 
 impl PreviewRegion {

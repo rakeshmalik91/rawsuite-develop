@@ -81,7 +81,7 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if d0.ai_denoise.model_id != d1.ai_denoise.model_id {
         changes.push("AI Denoise Model".to_string());
     }
-    if d0.ai_denoise.mask_id != d1.ai_denoise.mask_id {
+    if d0.ai_denoise.effective_mask_ids() != d1.ai_denoise.effective_mask_ids() {
         changes.push("AI Denoise Mask".to_string());
     }
     if d0.ai_sharpen.enabled != d1.ai_sharpen.enabled {
@@ -100,7 +100,7 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if d0.ai_sharpen.model_id != d1.ai_sharpen.model_id {
         changes.push("AI Sharpen Model".to_string());
     }
-    if d0.ai_sharpen.mask_id != d1.ai_sharpen.mask_id {
+    if d0.ai_sharpen.effective_mask_ids() != d1.ai_sharpen.effective_mask_ids() {
         changes.push("AI Sharpen Mask".to_string());
     }
     if (d0.texture - d1.texture).abs() > 1e-3 {

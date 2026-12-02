@@ -39,6 +39,9 @@ pub struct AiDenoiseParams {
     /// Optional source-aligned brush mask restricting where AI Denoise is applied.
     #[serde(default)]
     pub mask_id: Option<u64>,
+    /// Multiple source-aligned masks restricting where AI Denoise is applied.
+    #[serde(default)]
+    pub mask_ids: Vec<u64>,
 }
 
 impl Default for AiDenoiseParams {
@@ -48,7 +51,18 @@ impl Default for AiDenoiseParams {
             strength: 1.0,
             model_id: AI_DENOISE_MODEL_ID.to_string(),
             mask_id: None,
+            mask_ids: Vec::new(),
         }
+    }
+}
+
+impl AiDenoiseParams {
+    pub fn effective_mask_ids(&self) -> Vec<u64> {
+        effective_ai_mask_ids(&self.mask_ids, self.mask_id)
+    }
+
+    pub fn remove_mask_id(&mut self, id: u64) {
+        remove_ai_mask_id(&mut self.mask_ids, &mut self.mask_id, id);
     }
 }
 
@@ -66,6 +80,9 @@ pub struct AiSharpenParams {
     /// Optional source-aligned brush or AI mask restricting where AI Sharpen is applied.
     #[serde(default)]
     pub mask_id: Option<u64>,
+    /// Multiple source-aligned masks restricting where AI Sharpen is applied.
+    #[serde(default)]
+    pub mask_ids: Vec<u64>,
 }
 
 impl Default for AiSharpenParams {
@@ -75,7 +92,33 @@ impl Default for AiSharpenParams {
             strength: 0.75,
             model_id: AI_SHARPEN_MODEL_ID.to_string(),
             mask_id: None,
+            mask_ids: Vec::new(),
         }
+    }
+}
+
+impl AiSharpenParams {
+    pub fn effective_mask_ids(&self) -> Vec<u64> {
+        effective_ai_mask_ids(&self.mask_ids, self.mask_id)
+    }
+
+    pub fn remove_mask_id(&mut self, id: u64) {
+        remove_ai_mask_id(&mut self.mask_ids, &mut self.mask_id, id);
+    }
+}
+
+fn effective_ai_mask_ids(mask_ids: &[u64], legacy_mask_id: Option<u64>) -> Vec<u64> {
+    if !mask_ids.is_empty() {
+        mask_ids.to_vec()
+    } else {
+        legacy_mask_id.into_iter().collect()
+    }
+}
+
+fn remove_ai_mask_id(mask_ids: &mut Vec<u64>, legacy_mask_id: &mut Option<u64>, id: u64) {
+    mask_ids.retain(|&m| m != id);
+    if *legacy_mask_id == Some(id) {
+        *legacy_mask_id = None;
     }
 }
 

@@ -338,16 +338,13 @@ impl RawSuiteDevelopApp {
                     }
                 });
 
-                let mut selected_mask = self.doc.develop.ai_denoise.mask_id;
-                ui.label("Apply to:");
-                ui.radio_value(&mut selected_mask, None, "Whole image");
-                for mask in self.doc.masks.iter().filter(|mask| {
-                    matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-                }) {
-                    ui.radio_value(&mut selected_mask, Some(mask.id), &mask.label);
-                }
-                if selected_mask != self.doc.develop.ai_denoise.mask_id {
-                    self.doc.develop.ai_denoise.mask_id = selected_mask;
+                let ai_denoise_mask_changed = render_ai_mask_selector(
+                    ui,
+                    &self.doc.masks,
+                    &mut self.doc.develop.ai_denoise.mask_ids,
+                    &mut self.doc.develop.ai_denoise.mask_id,
+                );
+                if ai_denoise_mask_changed {
                     self.mark_dirty_and_push_history(None);
                 }
 
@@ -425,16 +422,13 @@ impl RawSuiteDevelopApp {
                     );
                 }
 
-                let mut selected_mask = self.doc.develop.ai_sharpen.mask_id;
-                ui.label("Apply to:");
-                ui.radio_value(&mut selected_mask, None, "Whole image");
-                for mask in self.doc.masks.iter().filter(|mask| {
-                    matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-                }) {
-                    ui.radio_value(&mut selected_mask, Some(mask.id), &mask.label);
-                }
-                if selected_mask != self.doc.develop.ai_sharpen.mask_id {
-                    self.doc.develop.ai_sharpen.mask_id = selected_mask;
+                let ai_sharpen_mask_changed = render_ai_mask_selector(
+                    ui,
+                    &self.doc.masks,
+                    &mut self.doc.develop.ai_sharpen.mask_ids,
+                    &mut self.doc.develop.ai_sharpen.mask_id,
+                );
+                if ai_sharpen_mask_changed {
                     self.mark_dirty_and_push_history(None);
                 }
 
@@ -1115,12 +1109,8 @@ impl RawSuiteDevelopApp {
             });
             if delete_mask {
                 self.doc.masks.remove(mask_index);
-                if self.doc.develop.ai_denoise.mask_id == Some(id) {
-                    self.doc.develop.ai_denoise.mask_id = None;
-                }
-                if self.doc.develop.ai_sharpen.mask_id == Some(id) {
-                    self.doc.develop.ai_sharpen.mask_id = None;
-                }
+                self.doc.develop.ai_denoise.remove_mask_id(id);
+                self.doc.develop.ai_sharpen.remove_mask_id(id);
                 if self.mask_editor_selected == Some(id) {
                     self.mask_editor_selected = None;
                     self.mask_paint_mode = false;
@@ -1734,4 +1724,47 @@ impl RawSuiteDevelopApp {
         self.crop_fit_pending = true;
         self.mark_dirty_and_push_history_labeled(None, Some("Reset Crop"));
     }
+}
+
+fn render_ai_mask_selector(
+    ui: &mut egui::Ui,
+    masks: &[MaskLayer],
+    mask_ids: &mut Vec<u64>,
+    legacy_mask_id: &mut Option<u64>,
+) -> bool {
+    let mut changed = false;
+    let mut current: Vec<u64> = if !mask_ids.is_empty() {
+        mask_ids.clone()
+    } else {
+        (*legacy_mask_id).into_iter().collect()
+    };
+
+    ui.label("Apply to:");
+    let mut whole_image = current.is_empty();
+    if ui.checkbox(&mut whole_image, "Whole image").changed() && whole_image {
+        current.clear();
+        changed = true;
+    }
+    for mask in masks
+        .iter()
+        .filter(|mask| matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection))
+    {
+        let mut checked = current.contains(&mask.id);
+        if ui.checkbox(&mut checked, &mask.label).changed() {
+            if checked {
+                if !current.contains(&mask.id) {
+                    current.push(mask.id);
+                }
+            } else {
+                current.retain(|&id| id != mask.id);
+            }
+            changed = true;
+        }
+    }
+
+    if changed {
+        *mask_ids = current;
+        *legacy_mask_id = None;
+    }
+    changed
 }

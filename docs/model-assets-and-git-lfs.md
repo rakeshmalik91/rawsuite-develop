@@ -1,15 +1,18 @@
 # Managing Large Model Assets with Git LFS
 
-RawSuite: Develop stores large model weights with Git Large File Storage (Git LFS). Git keeps a
-small pointer file in normal history; the model contents live in GitHub's LFS storage. The current
-UPerNet semantic segmentation model is tracked by the root `.gitattributes` file:
+RawSuite: Develop stores large model weights and large RAW test assets with Git Large File Storage
+(Git LFS). Git keeps a small pointer file in normal history; the binary contents live in GitHub's
+LFS storage. The current assets are tracked by the root `.gitattributes` file:
 
 ```text
 rawsuite-develop-app/resources/ai/upernet-ade20k-swin-small.onnx
+*.dng
 ```
 
-The application expects the downloaded model at that path and verifies its SHA-256 before
-inference. A pointer-only checkout is not a usable model file.
+For example, `resources/denoise-test/DSC09932-Enhanced-NR.dng` (~169 MB) and the UPerNet semantic
+segmentation model (~327 MB) are stored in LFS. The application expects the downloaded model at
+that path and verifies its SHA-256 before inference. A pointer-only checkout is not a usable model
+file or test DNG.
 
 ## Requirements
 
