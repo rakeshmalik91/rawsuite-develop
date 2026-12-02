@@ -20,7 +20,7 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **Filmstrip Filters:** `All`, `✓ Picked`, `★ 1+`.
    - **View Modes:** `Develop` and `Before / After [\]` (interactive split-screen wipe comparing neutral defaults vs. current edits).
    - **Viewport Controls:** `Fit`, `1:1`, `Clip [J]` clipping overlay, and `Backdrop` selector (`Dark` `#262626`, `Neutral 18% Gray` `#777777`, `Light` `#D8D8D8` — persisted to `settings.json`).
-   - **Actions:** `Save Sidecar [Ctrl+S]`, `Export JPEG`, `Export PNG`, `Export TIFF16` (each executing full-resolution `TiledPipeline` export).
+   - **Actions:** `Save Sidecar [Ctrl+S]`, `Export JPEG`, `Export PNG`, `Export TIFF16`, `Export Linear DNG` (each queued in the background via `TiledPipeline` with a floating export progress overlay).
 2. **Left Utility Drawer:**
    - **Presets:** Built-in looks (`Neutral Default`, `AgX Punchy Contrast`, `Warm Golden Hour`, `Moody Low-Key`, `Monochrome Classic`).
    - **Copy / Paste:** Copy `DevelopParams` from one image and paste onto another.
@@ -41,9 +41,9 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
    - **White Balance:** `Temp (K)` (`2000–12000 K`), `Tint` (`-150..+150`).
    - **Light:** `Exposure (EV)` (`-5.0..+5.0`), `Contrast`, `Highlights`, `Shadows`, `Whites`, `Blacks`. Shadows shape the low-mid tones; Blacks target only the deepest tonal toe.
    - **Presence & Detail:** `Texture` (fine detail), `Structure` (broader local contrast), `Grain`, `Vignette`, plus `Clarity`, `Dehaze`, `Sharpen`, and `Denoise`.
-   - **AI Denoise:** Separate, opt-in CPU model for RAW files, with an independent 0–200% strength control, viewport-region preview generation, and a cancel button. Strength above 100% extrapolates the model's denoised result relative to the original and may increase artifacts. It runs before the GPU color pipeline and does not change the existing `Denoise` control. Full-resolution export uses the pinned local model; raster images are unsupported. See the [implementation notes](ai-denoise-implementation.md).
+   - **AI Denoise & AI Sharpen:** Opt-in AI models (CPU or DirectML GPU toggle in **Settings → AI**, where model selection also lives) supporting both RAW and raster images, with an independent `0–1000%` Denoise strength control, multi-mask checkboxes, viewport-region preview generation, and a cancel button. Strength above 100% extrapolates the model's denoised result relative to the original and may increase artifacts. It runs before the GPU color pipeline and does not change the existing `Denoise` control. See the [implementation notes](ai-denoise-implementation.md).
    - **Color & Tone Mapping:** `Saturation`, `Vibrance`, `Tone Mapper` (`AgX`, `Sigmoid`, `Neutral`), and `Working Space` (`Linear Rec.2020`, `ACEScg`).
-   - **Crop & Straighten:** Interactive crop, `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
+   - **Crop & Straighten:** Interactive crop (including `Original` aspect preset), `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
 5. **Bottom Filmstrip:**
    - Horizontal scrollable strip showing filename, pick shape (`✓`/`✕`/`○`), star rating (`N★`), and edited indicator dot (`●`).
    - An export footer displays a spinner and elapsed time while full-resolution export is running.
@@ -69,4 +69,6 @@ Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs
 | Double-click slider | Reset individual develop slider to default |
 | `P` / `X` / `U` | Mark `Picked` / `Rejected` / `Unmarked` and save sidecar |
 | `0` – `5` | Set star rating `0..=5` and save sidecar |
+| `F5` | Refresh active folder |
+| `Delete` / `Backspace` | Move current image to Recycle Bin (with confirmation) |
 | `Left` / `Right` Arrow | Step to previous / next filtered photo in filmstrip |
