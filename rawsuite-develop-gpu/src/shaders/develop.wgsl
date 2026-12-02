@@ -45,7 +45,7 @@ struct DevelopUniforms {
     grain_offset_y: u32,
     render_width: u32,
     render_height: u32,
-    _pad_u0: u32,
+    color_grain: f32,
     _pad_u1: u32,
     _pad_u2: u32,
     tone_curve_lut: array<vec4<f32>, 64>,
@@ -379,9 +379,23 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             eval_curve_lut(srgb.z)
         );
     }
-    if (u.grain > 0.001) {
-        let noise = grain_hash(u.grain_offset_x + gid.x, u.grain_offset_y + gid.y) - 0.5;
-        srgb = clamp(srgb + vec3<f32>(noise * u.grain * 0.07), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (u.grain > 0.001 || u.color_grain > 0.001) {
+        let gx = u.grain_offset_x + gid.x;
+        let gy = u.grain_offset_y + gid.y;
+        var grain_delta = vec3<f32>(0.0);
+        if (u.grain > 0.001) {
+            let luma_noise = grain_hash(gx, gy) - 0.5;
+            grain_delta += vec3<f32>(luma_noise * u.grain * 0.07);
+        }
+        if (u.color_grain > 0.001) {
+            let r_noise = grain_hash(gx + 104729u, gy + 7919u) - 0.5;
+            let g_noise = grain_hash(gx + 224737u, gy + 15485863u) - 0.5;
+            let b_noise = grain_hash(gx + 350377u, gy + 32452843u) - 0.5;
+            let chroma_raw = vec3<f32>(r_noise, g_noise, b_noise);
+            let chroma_zero_mean = chroma_raw - vec3<f32>((chroma_raw.x + chroma_raw.y + chroma_raw.z) / 3.0);
+            grain_delta += chroma_zero_mean * u.color_grain * 0.14;
+        }
+        srgb = clamp(srgb + grain_delta, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
     // Optional focus peaking ('K' shortcut): highlight high-frequency edges in bright green

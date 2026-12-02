@@ -182,9 +182,12 @@ pub struct DevelopParams {
     /// Medium-scale local contrast (-100..=100).
     #[serde(default)]
     pub structure: f32,
-    /// Monochromatic film grain amount (0..=100).
+    /// Monochromatic film grain amount (0..=200).
     #[serde(default)]
     pub grain: f32,
+    /// Chromatic color film grain amount (0..=100).
+    #[serde(default)]
+    pub color_grain: f32,
     /// Edge-weighted vignette amount (-100..=100); negative darkens.
     #[serde(default)]
     pub vignette: f32,
@@ -214,6 +217,7 @@ impl Default for DevelopParams {
             texture: 0.0,
             structure: 0.0,
             grain: 0.0,
+            color_grain: 0.0,
             vignette: 0.0,
             tone_curve: default_tone_curve(),
         }
@@ -242,7 +246,8 @@ pub fn combine_develop_params(global: &DevelopParams, delta: &DevelopParams) -> 
     out.denoise = (global.denoise + delta.denoise).clamp(0.0, 100.0);
     out.texture = (global.texture + delta.texture).clamp(-100.0, 100.0);
     out.structure = (global.structure + delta.structure).clamp(-100.0, 100.0);
-    out.grain = (global.grain + delta.grain).clamp(0.0, 100.0);
+    out.grain = (global.grain + delta.grain).clamp(0.0, 200.0);
+    out.color_grain = (global.color_grain + delta.color_grain).clamp(0.0, 100.0);
     out.vignette = (global.vignette + delta.vignette).clamp(-100.0, 100.0);
     let identity = default_tone_curve();
     if delta.tone_curve != identity {
@@ -538,6 +543,9 @@ pub struct AppSettings {
     pub export_tile_size: u32,
     pub backdrop: BackdropMode,
     pub auto_write_xmp: bool,
+    /// Automatically generate AI Denoise / AI Sharpen viewport previews when settings or zoom change.
+    #[serde(default = "default_true")]
+    pub auto_ai_preview: bool,
 }
 
 impl Default for AppSettings {
@@ -550,6 +558,7 @@ impl Default for AppSettings {
             export_tile_size: 1024,
             backdrop: BackdropMode::Dark,
             auto_write_xmp: true,
+            auto_ai_preview: true,
         }
     }
 }

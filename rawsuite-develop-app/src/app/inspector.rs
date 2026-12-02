@@ -262,8 +262,11 @@ impl RawSuiteDevelopApp {
                 self.slider_f32(ui, "Structure", "structure", -100.0..=100.0, 0.0, |d| {
                     &mut d.structure
                 });
-                self.slider_f32(ui, "Grain", "grain", 0.0..=100.0, 0.0, |d| {
+                self.slider_f32(ui, "Grain", "grain", 0.0..=200.0, 0.0, |d| {
                     &mut d.grain
+                });
+                self.slider_f32(ui, "Color Grain", "color_grain", 0.0..=100.0, 0.0, |d| {
+                    &mut d.color_grain
                 });
                 self.slider_f32(ui, "Vignette", "vignette", -100.0..=100.0, 0.0, |d| {
                     &mut d.vignette
@@ -1206,8 +1209,17 @@ impl RawSuiteDevelopApp {
         has_image: bool,
         feature_name: &str,
     ) {
-        if enabled && self.ai_preview_processing && ui.button("Cancel preview").clicked() {
-            self.cancel_ai_preview();
+        if enabled && is_raw {
+            if self.ai_preview_processing {
+                if ui.button("Cancel preview").clicked() {
+                    self.cancel_ai_preview();
+                }
+            } else if !self.settings.auto_ai_preview {
+                if ui.button("Generate Preview").clicked() {
+                    self.ai_manual_trigger = true;
+                    self.last_ai_key = None;
+                }
+            }
         }
 
         if !has_image {
@@ -1250,6 +1262,11 @@ impl RawSuiteDevelopApp {
                 ui.label(RichText::new("Preview cancelled.").weak());
             } else if let Some(elapsed_ms) = self.last_ai_ms {
                 ui.label(RichText::new(format!("Preview ready · {elapsed_ms:.0} ms")).weak());
+            } else if !self.settings.auto_ai_preview {
+                ui.label(
+                    RichText::new("Automatic AI preview is disabled; click Generate Preview.")
+                        .weak(),
+                );
             } else {
                 ui.label(RichText::new("AI preview will update shortly.").weak());
             }

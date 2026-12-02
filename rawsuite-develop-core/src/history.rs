@@ -112,6 +112,9 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if (d0.grain - d1.grain).abs() > 1e-3 {
         changes.push(format!("Grain: {:.0}", d1.grain));
     }
+    if (d0.color_grain - d1.color_grain).abs() > 1e-3 {
+        changes.push(format!("Color Grain: {:.0}", d1.color_grain));
+    }
     if (d0.vignette - d1.vignette).abs() > 1e-3 {
         changes.push(format!("Vignette: {:+.0}", d1.vignette));
     }

@@ -302,6 +302,7 @@ struct Toast {
 enum SettingsTab {
     General,
     Develop,
+    Ai,
     Performance,
 }
 
@@ -482,6 +483,7 @@ pub struct RawSuiteDevelopApp {
     last_ai_key: Option<AiPreviewKey>,
     ai_preview_processing: bool,
     ai_preview_cancelled: bool,
+    ai_manual_trigger: bool,
     ai_view_region: Option<ai_worker::PreviewRegion>,
     ai_preview_error: Option<String>,
     ai_preview_progress: Option<(&'static str, usize, usize)>,
@@ -734,6 +736,7 @@ impl RawSuiteDevelopApp {
             last_ai_key: None,
             ai_preview_processing: false,
             ai_preview_cancelled: false,
+            ai_manual_trigger: false,
             ai_view_region: None,
             ai_preview_error: None,
             ai_preview_progress: None,
@@ -1823,6 +1826,28 @@ impl RawSuiteDevelopApp {
             sharpen_mask_id: sharpen_params.mask_id,
             sharpen_mask_revision: mask_layer_revision(selected_sharpen_mask),
         };
+        if !self.settings.auto_ai_preview && !self.ai_manual_trigger {
+            if !any_enabled {
+                if self.last_ai_key.take().is_some() || self.active_ai_cancel.is_some() {
+                    self.invalidate_ai_preview();
+                    self.ai_preview_error = None;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.ai_input_tex = None;
+                        loaded.dirty_gpu = true;
+                    }
+                }
+            } else if self.last_ai_key.as_ref().is_some_and(|k| k.path != path) {
+                self.last_ai_key = None;
+                self.invalidate_ai_preview();
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.ai_input_tex = None;
+                    loaded.dirty_gpu = true;
+                }
+            }
+            return;
+        }
+        self.ai_manual_trigger = false;
+
         if self.last_ai_key.as_ref() == Some(&key) {
             return;
         }
@@ -3158,6 +3183,7 @@ impl eframe::App for RawSuiteDevelopApp {
                             for (tab, label) in [
                                 (SettingsTab::General, "General"),
                                 (SettingsTab::Develop, "Develop"),
+                                (SettingsTab::Ai, "AI Denoise / Sharpen"),
                                 (SettingsTab::Performance, "Performance"),
                             ] {
                                 let selected = self.settings_tab == tab;
@@ -3307,6 +3333,26 @@ impl eframe::App for RawSuiteDevelopApp {
                                                                     ui.selectable_value(&mut self.settings.default_tone_mapper, ToneMapperChoice::Neutral, "Neutral");
                                                                 });
                                                             if self.settings.default_tone_mapper != prev_tm {
+                                                                changed = true;
+                                                            }
+                                                        });
+                                                    });
+                                                });
+                                            }
+                                            SettingsTab::Ai => {
+                                                ui.label(RichText::new("AI Denoise & Sharpen").strong().size(18.0));
+                                                ui.label(RichText::new("Control automatic AI viewport preview generation.").size(12.0).weak());
+                                                ui.add_space(12.0);
+
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.label(RichText::new("Automatic AI Viewport Preview").strong().size(13.0));
+                                                            ui.label(RichText::new("Automatically run AI Denoise and AI Sharpen previews when settings or zoom change. Disable to generate previews manually.").size(11.5).weak());
+                                                        });
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            if ui.checkbox(&mut self.settings.auto_ai_preview, "").changed() {
                                                                 changed = true;
                                                             }
                                                         });
