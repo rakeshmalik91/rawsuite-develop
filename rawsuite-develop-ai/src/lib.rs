@@ -163,12 +163,19 @@ impl Denoiser {
             return Err("AI denoise input contains non-finite pixel values".to_string());
         }
 
-        if !(0.0..=2.0).contains(&strength) {
-            return Err("AI denoise strength must be between 0 and 200%".to_string());
+        if !(0.0..=10.0).contains(&strength) {
+            return Err("AI denoise strength must be between 0 and 1000%".to_string());
         }
         if strength == 0.0 {
             return Ok(rgb.to_vec());
         }
+
+        let sigma_scale = strength.max(1.0);
+        let blend_strength = if strength > 1.0 {
+            (1.0 + (strength - 1.0) * 0.25).min(1.5)
+        } else {
+            strength
+        };
 
         let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
         let gray = build_srgb_luma(rgb, width, height, exposure_scale, cancel)?;
@@ -214,7 +221,7 @@ impl Denoiser {
                             r_row[tx] = linear_to_srgb((rgb[source] / exposure_scale).clamp(0.0, 1.0));
                             g_row[tx] = linear_to_srgb((rgb[source + 1] / exposure_scale).clamp(0.0, 1.0));
                             b_row[tx] = linear_to_srgb((rgb[source + 2] / exposure_scale).clamp(0.0, 1.0));
-                            s_row[tx] = sigma_grid.sample(src_x, src_y);
+                            s_row[tx] = (sigma_grid.sample(src_x, src_y) * sigma_scale).clamp(1.5, 60.0);
                         }
                     });
 
@@ -301,7 +308,7 @@ impl Denoiser {
                     let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
                         + (original_scaled - model_input);
                     let denoised = denoised_scaled * exposure_scale;
-                    pixel[channel] = blend_denoised_value(original, denoised, strength);
+                    pixel[channel] = blend_denoised_value(original, denoised, blend_strength);
                 }
             });
 

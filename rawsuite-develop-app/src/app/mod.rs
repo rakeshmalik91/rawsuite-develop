@@ -1896,9 +1896,9 @@ impl RawSuiteDevelopApp {
                 ));
                 return;
             }
-            if !params.strength.is_finite() || !(0.0..=2.0).contains(&params.strength) {
+            if !params.strength.is_finite() || !(0.0..=10.0).contains(&params.strength) {
                 self.ai_preview_error =
-                    Some("AI Denoise strength must be between 0 and 200%.".into());
+                    Some("AI Denoise strength must be between 0 and 1000%.".into());
                 return;
             }
             match ai_denoise_mask_layers(&params, &self.doc.masks) {

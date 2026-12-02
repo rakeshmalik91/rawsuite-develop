@@ -24,12 +24,17 @@ impl RawSuiteDevelopApp {
                         .unwrap_or_else(|| "Loading image list".to_string()),
                 )
             } else {
-                let active_name = self
-                    .selected_idx
-                    .and_then(|i| self.filmstrip.get(i))
+                let active = self.selected_idx.and_then(|i| self.filmstrip.get(i));
+                let active_name = active
                     .map(|it| it.filename.clone())
-                    .unwrap_or_else(|| "RAW image".to_string());
-                ("Decoding & demosaicing RAW...".to_string(), active_name)
+                    .unwrap_or_else(|| "image".to_string());
+                let is_raw = active.is_some_and(|it| is_raw_extension(&it.path));
+                let title = if is_raw {
+                    "Decoding & demosaicing RAW..."
+                } else {
+                    "Decoding image..."
+                };
+                (title.to_string(), active_name)
             };
 
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card_rect.shrink(14.0)));

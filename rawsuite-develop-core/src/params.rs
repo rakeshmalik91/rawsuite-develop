@@ -32,7 +32,7 @@ pub const AI_DENOISE_MODEL_ID: &str =
 #[serde(default)]
 pub struct AiDenoiseParams {
     pub enabled: bool,
-    /// Blend strength from 0.0 (unchanged) to 2.0 (200% extrapolation of the model output).
+    /// Blend strength from 0.0 (unchanged) to 10.0 (1000% boosted denoising).
     pub strength: f32,
     /// Pinned model revision used to produce this edit.
     pub model_id: String,
@@ -286,7 +286,7 @@ pub fn combine_develop_params(global: &DevelopParams, delta: &DevelopParams) -> 
     out.clarity = (global.clarity + delta.clarity).clamp(-100.0, 100.0);
     out.dehaze = (global.dehaze + delta.dehaze).clamp(-100.0, 100.0);
     out.sharpen = (global.sharpen + delta.sharpen).clamp(0.0, 100.0);
-    out.denoise = (global.denoise + delta.denoise).clamp(0.0, 100.0);
+    out.denoise = (global.denoise + delta.denoise).clamp(0.0, 200.0);
     out.texture = (global.texture + delta.texture).clamp(-100.0, 100.0);
     out.structure = (global.structure + delta.structure).clamp(-100.0, 100.0);
     out.grain = (global.grain + delta.grain).clamp(0.0, 200.0);
