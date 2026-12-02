@@ -44,6 +44,9 @@ impl RawSuiteDevelopApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
 
+        let has_paste_file = self.has_pasteable_file();
+        let has_current_folder = self.current_folder.is_some();
+
         egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -58,8 +61,16 @@ impl RawSuiteDevelopApp {
                         let item = &self.filmstrip[idx];
                         let selected = self.selected_idx == Some(idx);
 
-                        let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(card_w, card_h), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(card_w, card_h),
+                            Sense::click_and_drag(),
+                        );
+                        if resp.drag_started_by(egui::PointerButton::Primary) {
+                            resp.dnd_set_drag_payload(item.path.clone());
+                        }
+                        if resp.dragged_by(egui::PointerButton::Primary) {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        }
                         if selected && self.scroll_filmstrip_to_selected {
                             ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center));
                             self.scroll_filmstrip_to_selected = false;
@@ -197,6 +208,25 @@ impl RawSuiteDevelopApp {
                                 ui.close();
                             }
                             ui.separator();
+                            if ui.button("Copy File").clicked() {
+                                ctx_action = Some((idx, item_path.clone(), "copy_file"));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    has_paste_file && has_current_folder,
+                                    egui::Button::new("Paste File"),
+                                )
+                                .clicked()
+                            {
+                                ctx_action = Some((idx, item_path.clone(), "paste_file"));
+                                ui.close();
+                            }
+                            if ui.button("Duplicate File").clicked() {
+                                ctx_action = Some((idx, item_path.clone(), "duplicate_file"));
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui.button("📂 Open Containing Folder").clicked() {
                                 ctx_action = Some((idx, item_path.clone(), "reveal"));
                                 ui.close();
@@ -212,6 +242,22 @@ impl RawSuiteDevelopApp {
 
         if let Some(idx) = clicked_idx {
             self.select_index(idx);
+        }
+        if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx()) {
+            if let Some(pointer) = ui.ctx().pointer_interact_pos() {
+                let name = drag_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("file");
+                egui::Area::new(egui::Id::unique("develop_thumb_drag_preview"))
+                    .interactable(false)
+                    .fixed_pos(pointer + Vec2::new(14.0, 14.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.label(RichText::new(format!("Move {name}")).size(11.5));
+                        });
+                    });
+            }
         }
         if let Some((idx, path, op)) = ctx_action {
             match op {
@@ -247,6 +293,17 @@ impl RawSuiteDevelopApp {
                         self.select_index(idx);
                     }
                     self.save_current_sidecars();
+                }
+                "copy_file" => {
+                    self.copy_file_action(&path);
+                }
+                "paste_file" => {
+                    if let Some(folder) = self.current_folder.clone() {
+                        self.paste_file_to_folder(&folder);
+                    }
+                }
+                "duplicate_file" => {
+                    self.duplicate_file_action(&path);
                 }
                 "reveal" => {
                     reveal_file_in_explorer(&path);

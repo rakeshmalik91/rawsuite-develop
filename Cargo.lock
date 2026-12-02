@@ -3335,6 +3335,7 @@ name = "rawsuite-develop-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "clipboard-win",
  "crossbeam-channel",
  "eframe",
  "env_logger",

@@ -7,6 +7,8 @@ impl RawSuiteDevelopApp {
         }
         let mut undo_req = false;
         let mut redo_req = false;
+        let mut copy_file_req = false;
+        let mut paste_file_req = false;
         let mut toggle_fullscreen = false;
         let mut exit_fullscreen = false;
         let mut step_delta: Option<isize> = None;
@@ -14,6 +16,12 @@ impl RawSuiteDevelopApp {
         ctx.input(|i| {
             if i.key_pressed(egui::Key::F11) {
                 toggle_fullscreen = true;
+            }
+            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C) {
+                copy_file_req = true;
+            }
+            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
+                paste_file_req = true;
             }
             if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E) {
                 if self.loaded.is_some() {
@@ -118,6 +126,21 @@ impl RawSuiteDevelopApp {
         }
         if redo_req {
             self.redo();
+        }
+        if copy_file_req {
+            if let Some(path) = self
+                .selected_idx
+                .and_then(|idx| self.filmstrip.get(idx))
+                .map(|item| item.path.clone())
+                .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()))
+            {
+                self.copy_file_action(&path);
+            }
+        }
+        if paste_file_req {
+            if let Some(folder) = self.current_folder.clone() {
+                self.paste_file_to_folder(&folder);
+            }
         }
         if exit_fullscreen {
             self.set_fullscreen(ctx, false);

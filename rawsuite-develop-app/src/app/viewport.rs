@@ -584,11 +584,7 @@ impl RawSuiteDevelopApp {
             .doc
             .masks
             .iter()
-            .filter(|mask| {
-                (mask.enabled || Some(mask.id) == self.mask_editor_selected)
-                    && matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-                    && (mask.segmentation.is_some() || !mask.brush_strokes.is_empty())
-            })
+            .filter(|mask| mask_visible_in_overlay(mask))
             .collect::<Vec<_>>();
         if visible_masks.is_empty() {
             self.mask_overlay_texture = None;
@@ -1376,6 +1372,31 @@ mod tests {
         assert!(is_near_compare_split(Pos2::new(545.0, 300.0), 500.0, 300.0));
         assert!(!is_near_compare_split(Pos2::new(552.0, 300.0), 500.0, 300.0));
     }
+
+    #[test]
+    fn unchecked_mask_is_hidden_from_overlay_even_when_populated() {
+        let mut mask = MaskLayer {
+            id: 1,
+            label: "Brush 1".to_string(),
+            kind: MaskKind::Brush,
+            enabled: false,
+            brush_strokes: vec![rawsuite_develop_core::BrushStroke {
+                points: vec![[0.5, 0.5]],
+                radius: 0.05,
+                hardness: 0.75,
+                subtract: false,
+            }],
+            segmentation: None,
+            segmentation_model_id: None,
+            invert: false,
+            segmentation_feather: 0.0,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+        };
+        assert!(!mask_visible_in_overlay(&mask));
+        mask.enabled = true;
+        assert!(mask_visible_in_overlay(&mask));
+    }
 }
 
 const COMPARE_SPLIT_LINE_HIT_HALF_WIDTH: f32 = 40.0;
@@ -1384,4 +1405,10 @@ const COMPARE_SPLIT_HANDLE_HIT_RADIUS: f32 = 48.0;
 fn is_near_compare_split(pos: Pos2, split_x: f32, center_y: f32) -> bool {
     (pos.x - split_x).abs() <= COMPARE_SPLIT_LINE_HIT_HALF_WIDTH
         || pos.distance(Pos2::new(split_x, center_y)) <= COMPARE_SPLIT_HANDLE_HIT_RADIUS
+}
+
+fn mask_visible_in_overlay(mask: &MaskLayer) -> bool {
+    mask.enabled
+        && matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
+        && (mask.segmentation.is_some() || !mask.brush_strokes.is_empty())
 }

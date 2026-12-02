@@ -159,7 +159,10 @@ impl RawSuiteDevelopApp {
         egui::Window::new("Develop")
             .id(egui::Id::unique("develop_fullscreen_inspector"))
             .default_pos(Pos2::new(right, screen.top() + 82.0))
-            .default_size(Vec2::new(340.0, 560.0))
+            .default_size(Vec2::new(
+                340.0,
+                fullscreen_inspector_default_height(screen.height()),
+            ))
             .resizable(true)
             .movable(true)
             .open(&mut inspector_open)
@@ -211,6 +214,10 @@ fn toggle_panel_button(ui: &mut egui::Ui, label: &str, open: &mut bool) {
     }
 }
 
+fn fullscreen_inspector_default_height(screen_height: f32) -> f32 {
+    (screen_height * 0.8).max(240.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +229,12 @@ mod tests {
         assert!(panels.inspector_open);
         assert!(!panels.filmstrip_open);
         assert!(!panels.tabs_open);
+    }
+
+    #[test]
+    fn fullscreen_inspector_default_height_is_eighty_percent_of_screen() {
+        assert!((fullscreen_inspector_default_height(1000.0) - 800.0).abs() < 1e-3);
+        assert!((fullscreen_inspector_default_height(1440.0) - 1152.0).abs() < 1e-3);
+        assert_eq!(fullscreen_inspector_default_height(200.0), 240.0);
     }
 }

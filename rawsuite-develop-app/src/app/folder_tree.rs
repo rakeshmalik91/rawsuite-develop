@@ -4,6 +4,8 @@ impl RawSuiteDevelopApp {
     pub(super) fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
         let mut open_in_active: Option<PathBuf> = None;
         let mut open_in_new_tab: Option<PathBuf> = None;
+        let mut move_drop: Option<(PathBuf, PathBuf)> = None;
+        let mut paste_to_dir: Option<PathBuf> = None;
 
         // Roots: current folder's drive/root + common Windows drives or "/"
         let mut roots: Vec<PathBuf> = Vec::new();
@@ -41,6 +43,8 @@ impl RawSuiteDevelopApp {
                         cur_canon.as_deref(),
                         &mut open_in_active,
                         &mut open_in_new_tab,
+                        &mut move_drop,
+                        &mut paste_to_dir,
                         0,
                     );
                 }
@@ -76,6 +80,12 @@ impl RawSuiteDevelopApp {
         }
         if let Some(folder) = open_in_new_tab {
             self.open_folder_tab(&folder, None, true);
+        }
+        if let Some((src, dest_dir)) = move_drop {
+            self.move_file_to_folder(&src, &dest_dir);
+        }
+        if let Some(dest_dir) = paste_to_dir {
+            self.paste_file_to_folder(&dest_dir);
         }
         self.scroll_folder_tree_to_active = false;
     }
@@ -120,6 +130,8 @@ impl RawSuiteDevelopApp {
         cur_canon: Option<&Path>,
         open_in_active: &mut Option<PathBuf>,
         open_in_new_tab: &mut Option<PathBuf>,
+        move_drop: &mut Option<(PathBuf, PathBuf)>,
+        paste_to_dir: &mut Option<PathBuf>,
         depth: usize,
     ) {
         if depth > 6 {
@@ -136,6 +148,7 @@ impl RawSuiteDevelopApp {
             .map(ToString::to_string)
             .unwrap_or_else(|| dir.to_string_lossy().to_string());
         let (children, photo_count) = self.cached_dir_info(dir);
+        let has_children = !children.is_empty();
         let display_label = if photo_count > 0 {
             format!("{label} ({photo_count})")
         } else {
@@ -152,6 +165,8 @@ impl RawSuiteDevelopApp {
             state.set_open(true);
         }
 
+        let has_paste_file = self.has_pasteable_file();
+        let mut toggle_expand = false;
         let header_res = state.show_header(ui, |ui| {
             let txt = if is_current {
                 RichText::new(&display_label)
@@ -164,8 +179,23 @@ impl RawSuiteDevelopApp {
             if is_current && self.scroll_folder_tree_to_active {
                 btn.scroll_to_me(Some(egui::Align::Center));
             }
+            if btn.dnd_hover_payload::<PathBuf>().is_some() {
+                ui.painter().rect_stroke(
+                    btn.rect.expand(2.0),
+                    CornerRadius::same(4),
+                    Stroke::new(1.5, Color32::from_rgb(96, 165, 250)),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if let Some(dropped_path) = btn.dnd_release_payload::<PathBuf>() {
+                *move_drop = Some(((*dropped_path).clone(), dir.to_path_buf()));
+            }
             if btn.clicked() {
-                *open_in_active = Some(dir.to_path_buf());
+                if photo_count == 0 && has_children {
+                    toggle_expand = true;
+                } else if photo_count > 0 {
+                    *open_in_active = Some(dir.to_path_buf());
+                }
             }
             if btn.middle_clicked() {
                 *open_in_new_tab = Some(dir.to_path_buf());
@@ -179,6 +209,13 @@ impl RawSuiteDevelopApp {
                     *open_in_new_tab = Some(dir.to_path_buf());
                     ui.close();
                 }
+                if ui
+                    .add_enabled(has_paste_file, egui::Button::new("📋 Paste File"))
+                    .clicked()
+                {
+                    *paste_to_dir = Some(dir.to_path_buf());
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("📂 Open Folder in Explorer").clicked() {
                     open_folder_in_explorer(dir);
@@ -186,7 +223,6 @@ impl RawSuiteDevelopApp {
                 }
             });
         });
-
         header_res.body(|ui| {
             for child in children {
                 self.render_dir_node(
@@ -195,10 +231,21 @@ impl RawSuiteDevelopApp {
                     cur_canon,
                     open_in_active,
                     open_in_new_tab,
+                    move_drop,
+                    paste_to_dir,
                     depth + 1,
                 );
             }
         });
+        if toggle_expand {
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                is_ancestor,
+            );
+            state.toggle(ui);
+            state.store(ui.ctx());
+        }
     }
 
     pub(super) fn render_left_drawer(&mut self, ui: &mut egui::Ui) {

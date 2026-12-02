@@ -41,6 +41,7 @@ use rawsuite_develop_io::{
 };
 
 mod ai_worker;
+mod file_ops;
 mod filmstrip;
 mod folder_tree;
 mod fullscreen;
@@ -84,6 +85,10 @@ fn ai_mask_layer_for_id(
         ));
     }
     Ok(Some(mask.clone()))
+}
+
+fn mask_has_active_local_edits(mask: &MaskLayer, default_develop: &DevelopParams) -> bool {
+    mask.enabled && mask.local_adjustments_enabled && mask.develop_override != *default_develop
 }
 
 fn ai_denoise_mask_layer(
@@ -441,6 +446,7 @@ pub struct RawSuiteDevelopApp {
     history: HistoryStack,
     history_cache: HashMap<PathBuf, HistoryStack>,
     clipboard_develop: Option<DevelopParams>,
+    file_clipboard: Option<PathBuf>,
     active_drag_group: Option<String>,
     snapshot_name_buf: String,
 
@@ -698,6 +704,7 @@ impl RawSuiteDevelopApp {
             doc_dirty: false,
             history_cache: HashMap::new(),
             clipboard_develop: None,
+            file_clipboard: None,
             active_drag_group: None,
             snapshot_name_buf: String::new(),
             pan: Vec2::ZERO,
@@ -2113,11 +2120,12 @@ impl RawSuiteDevelopApp {
                     .crop_mode
                     .then_some([uniforms.rot_center_x, uniforms.rot_center_y]);
                 let default_develop = DevelopParams::default();
-                for mask in self.doc.masks.iter().filter(|mask| {
-                    mask.enabled
-                        && mask.local_adjustments_enabled
-                        && mask.develop_override != default_develop
-                }) {
+                for mask in self
+                    .doc
+                    .masks
+                    .iter()
+                    .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
+                {
                     let coverage = match rasterize_mask_layer_for_output_with_center(
                         mask,
                         loaded.proxy_w,
@@ -2576,11 +2584,10 @@ impl RawSuiteDevelopApp {
                                 )
                                 .map_err(|error| error.to_string())?;
                             let default_develop = DevelopParams::default();
-                            for mask in masks.iter().filter(|mask| {
-                                mask.enabled
-                                    && mask.local_adjustments_enabled
-                                    && mask.develop_override != default_develop
-                            }) {
+                            for mask in masks
+                                .iter()
+                                .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
+                            {
                                 let coverage = rasterize_mask_layer_for_output(
                                     mask,
                                     raw.width,
@@ -4074,6 +4081,29 @@ fn _keep_unused_imports_clean(_: ColorLabel, _: HashSet<u8>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchecked_mask_local_edits_are_ignored_for_render_and_export() {
+        let default_develop = DevelopParams::default();
+        let mut edited = DevelopParams::default();
+        edited.exposure = 1.25;
+        let mut mask = MaskLayer {
+            id: 9,
+            label: "Sky".into(),
+            kind: MaskKind::Brush,
+            develop_override: edited,
+            local_adjustments_enabled: true,
+            enabled: false,
+            brush_strokes: vec![],
+            segmentation: None,
+            segmentation_model_id: None,
+            invert: false,
+            segmentation_feather: 0.0,
+        };
+        assert!(!mask_has_active_local_edits(&mask, &default_develop));
+        mask.enabled = true;
+        assert!(mask_has_active_local_edits(&mask, &default_develop));
+    }
 
     #[test]
     fn ai_denoise_mask_selection_requires_an_enabled_nonempty_brush() {
