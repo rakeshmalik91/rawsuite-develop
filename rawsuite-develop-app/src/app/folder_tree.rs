@@ -29,6 +29,8 @@ impl RawSuiteDevelopApp {
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
 
         let tree_h = self.ui_state.folder_tree_height.clamp(100.0, 600.0);
+        let mut expanded_this_frame = false;
+        let mut scrolled_to_current = false;
         egui::ScrollArea::both()
             .wheel_scroll_multiplier(Vec2::new(10.0, 10.0))
             .id_salt("br_folder_tree_scroll")
@@ -46,6 +48,8 @@ impl RawSuiteDevelopApp {
                         &mut move_drop,
                         &mut paste_to_dir,
                         0,
+                        &mut expanded_this_frame,
+                        &mut scrolled_to_current,
                     );
                 }
             });
@@ -87,7 +91,12 @@ impl RawSuiteDevelopApp {
         if let Some(dest_dir) = paste_to_dir {
             self.paste_file_to_folder(&dest_dir);
         }
-        self.scroll_folder_tree_to_active = false;
+        if expanded_this_frame {
+            self.scroll_folder_tree_to_active = true;
+            ui.ctx().request_repaint();
+        } else {
+            self.scroll_folder_tree_to_active = false;
+        }
     }
 
     pub(super) fn cached_dir_info(&mut self, dir: &Path) -> (Vec<PathBuf>, usize) {
@@ -133,6 +142,8 @@ impl RawSuiteDevelopApp {
         move_drop: &mut Option<(PathBuf, PathBuf)>,
         paste_to_dir: &mut Option<PathBuf>,
         depth: usize,
+        expanded_this_frame: &mut bool,
+        scrolled_to_current: &mut bool,
     ) {
         if depth > 6 {
             return;
@@ -163,6 +174,8 @@ impl RawSuiteDevelopApp {
         );
         if self.scroll_folder_tree_to_active && is_ancestor && !state.is_open() {
             state.set_open(true);
+            state.store(ui.ctx());
+            *expanded_this_frame = true;
         }
 
         let has_paste_file = self.has_pasteable_file();
@@ -178,6 +191,7 @@ impl RawSuiteDevelopApp {
             let btn = ui.selectable_label(is_current, txt);
             if is_current && self.scroll_folder_tree_to_active {
                 btn.scroll_to_me(Some(egui::Align::Center));
+                *scrolled_to_current = true;
             }
             if btn.dnd_hover_payload::<PathBuf>().is_some() {
                 ui.painter().rect_stroke(
@@ -234,6 +248,8 @@ impl RawSuiteDevelopApp {
                     move_drop,
                     paste_to_dir,
                     depth + 1,
+                    expanded_this_frame,
+                    scrolled_to_current,
                 );
             }
         });
