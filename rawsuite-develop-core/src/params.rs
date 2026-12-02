@@ -57,7 +57,7 @@ impl Default for AiDenoiseParams {
     fn default() -> Self {
         Self {
             enabled: false,
-            strength: 1.0,
+            strength: 0.75,
             model_id: AI_DENOISE_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
@@ -111,8 +111,8 @@ impl Default for AiSharpenParams {
     fn default() -> Self {
         Self {
             enabled: false,
-            strength: 0.75,
-            model_id: AI_SHARPEN_FAST_MODEL_ID.to_string(),
+            strength: 0.30,
+            model_id: AI_SHARPEN_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
         }
@@ -614,6 +614,20 @@ pub struct AppSettings {
     /// Use DirectML GPU acceleration for supported AI Denoise / AI Sharpen models.
     #[serde(default = "default_true")]
     pub use_gpu_for_ai: bool,
+    /// Selected AI Denoise model ID.
+    #[serde(default = "default_ai_denoise_model_id")]
+    pub ai_denoise_model_id: String,
+    /// Selected AI Sharpen model ID.
+    #[serde(default = "default_ai_sharpen_model_id")]
+    pub ai_sharpen_model_id: String,
+}
+
+fn default_ai_denoise_model_id() -> String {
+    AI_DENOISE_MODEL_ID.to_string()
+}
+
+fn default_ai_sharpen_model_id() -> String {
+    AI_SHARPEN_MODEL_ID.to_string()
 }
 
 impl Default for AppSettings {
@@ -628,6 +642,8 @@ impl Default for AppSettings {
             auto_write_xmp: true,
             auto_ai_preview: true,
             use_gpu_for_ai: true,
+            ai_denoise_model_id: default_ai_denoise_model_id(),
+            ai_sharpen_model_id: default_ai_sharpen_model_id(),
         }
     }
 }

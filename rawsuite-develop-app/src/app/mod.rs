@@ -1842,12 +1842,14 @@ impl RawSuiteDevelopApp {
                 mask_layer_revision(m)
             })
             .collect();
+        let denoise_model_id = self.settings.ai_denoise_model_id.clone();
+        let sharpen_model_id = self.settings.ai_sharpen_model_id.clone();
         let key = AiPreviewKey {
             path: path.clone(),
             use_gpu: self.settings.use_gpu_for_ai,
             enabled: params.enabled,
             strength_bits: params.strength.to_bits(),
-            model_id: params.model_id.clone(),
+            model_id: denoise_model_id.clone(),
             region: if any_enabled {
                 self.ai_view_region
             } else {
@@ -1857,7 +1859,7 @@ impl RawSuiteDevelopApp {
             mask_revisions: denoise_mask_revisions,
             sharpen_enabled: sharpen_params.enabled,
             sharpen_strength_bits: sharpen_params.strength.to_bits(),
-            sharpen_model_id: sharpen_params.model_id.clone(),
+            sharpen_model_id: sharpen_model_id.clone(),
             sharpen_mask_ids: sharpen_mask_ids.clone(),
             sharpen_mask_revisions,
         };
@@ -1932,10 +1934,10 @@ impl RawSuiteDevelopApp {
             return;
         }
         let denoise = if params.enabled {
-            if !is_supported_ai_denoise_model_id(&params.model_id) {
+            if !is_supported_ai_denoise_model_id(&denoise_model_id) {
                 self.ai_preview_error = Some(format!(
                     "This edit requires AI model '{}', which is not available in this app version.",
-                    params.model_id
+                    denoise_model_id
                 ));
                 return;
             }
@@ -1945,7 +1947,7 @@ impl RawSuiteDevelopApp {
                 return;
             }
             match ai_denoise_mask_layers(&params, &self.doc.masks) {
-                Ok(mask_layers) => Some((params.model_id.clone(), params.strength, mask_layers)),
+                Ok(mask_layers) => Some((denoise_model_id, params.strength, mask_layers)),
                 Err(error) => {
                     self.ai_preview_error = Some(error);
                     return;
@@ -1955,10 +1957,10 @@ impl RawSuiteDevelopApp {
             None
         };
         let sharpen = if sharpen_params.enabled {
-            if !is_supported_ai_sharpen_model_id(&sharpen_params.model_id) {
+            if !is_supported_ai_sharpen_model_id(&sharpen_model_id) {
                 self.ai_preview_error = Some(format!(
                     "This edit requires AI model '{}', which is not available in this app version.",
-                    sharpen_params.model_id
+                    sharpen_model_id
                 ));
                 return;
             }
@@ -1970,7 +1972,7 @@ impl RawSuiteDevelopApp {
             }
             match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
                 Ok(mask_layers) => {
-                    Some((sharpen_params.model_id.clone(), sharpen_params.strength, mask_layers))
+                    Some((sharpen_model_id, sharpen_params.strength, mask_layers))
                 }
                 Err(error) => {
                     self.ai_preview_error = Some(error);
@@ -2442,8 +2444,10 @@ impl RawSuiteDevelopApp {
         let gpu_ctx = ctx.clone();
         let raw = Arc::clone(&loaded.raw);
         let source_path = loaded.path.clone();
-        let ai_params = self.doc.develop.ai_denoise.clone();
-        let ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
+        let mut ai_params = self.doc.develop.ai_denoise.clone();
+        ai_params.model_id = self.settings.ai_denoise_model_id.clone();
+        let mut ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
+        ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
         let use_gpu_for_ai = self.settings.use_gpu_for_ai;
         let masks = self.doc.masks.clone();
         let crop = self.doc.crop.clone();
@@ -3087,51 +3091,6 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
-        if self.is_exporting {
-            egui::Panel::bottom("export_progress_footer")
-                .frame(
-                    egui::Frame::new()
-                        .fill(Color32::from_rgb(0x20, 0x20, 0x20))
-                        .inner_margin(egui::Margin::symmetric(12, 4)),
-                )
-                .show(ui, |ui| {
-                    let (stage, completed, total, stage_elapsed) = self
-                        .export_progress
-                        .lock()
-                        .map(|p| (p.stage, p.completed, p.total, p.stage_started_at.elapsed().as_secs_f32()))
-                        .unwrap_or(("Exporting", 0, 0, 0.0));
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        let total_elapsed = self.export_started_at.elapsed().as_secs_f32();
-                        if total > 0 {
-                            let frac = (completed as f32 / total as f32).clamp(0.0, 1.0);
-                            let eta_text = if completed > 0 && completed < total {
-                                let remaining =
-                                    stage_elapsed * ((total - completed) as f32 / completed as f32);
-                                format!(" · ~{remaining:.0}s left")
-                            } else {
-                                String::new()
-                            };
-                            ui.add(
-                                egui::ProgressBar::new(frac)
-                                    .desired_width(260.0)
-                                    .text(format!(
-                                        "{stage}: {completed}/{total} ({:.0}%){eta_text}",
-                                        frac * 100.0
-                                    )),
-                            );
-                        }
-                        ui.label(
-                            RichText::new(format!(
-                                "Exporting full-resolution image ({stage})… {total_elapsed:.1}s"
-                            ))
-                            .weak(),
-                        );
-                    });
-                    ui.ctx().request_repaint_after(Duration::from_millis(100));
-                });
-        }
-
         if !self.is_fullscreen && self.ui_state.show_filmstrip {
             let resp = egui::Panel::bottom("bottom_filmstrip")
                 .resizable(true)
@@ -3161,7 +3120,70 @@ impl eframe::App for RawSuiteDevelopApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(canvas_bg))
             .show(ui, |ui| {
+                let vp_rect = ui.max_rect();
                 self.render_viewport(ui);
+                if self.is_exporting {
+                    let (stage, completed, total, stage_elapsed) = self
+                        .export_progress
+                        .lock()
+                        .map(|p| {
+                            (
+                                p.stage,
+                                p.completed,
+                                p.total,
+                                p.stage_started_at.elapsed().as_secs_f32(),
+                            )
+                        })
+                        .unwrap_or(("Exporting", 0, 0, 0.0));
+                    egui::Area::new(egui::Id::unique("export_progress_overlay"))
+                        .order(egui::Order::Foreground)
+                        .pivot(egui::Align2::CENTER_BOTTOM)
+                        .fixed_pos(egui::pos2(vp_rect.center().x, vp_rect.bottom() - 12.0))
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 235))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 35),
+                                ))
+                                .corner_radius(6.0)
+                                .inner_margin(egui::Margin::symmetric(12, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        let total_elapsed =
+                                            self.export_started_at.elapsed().as_secs_f32();
+                                        if total > 0 {
+                                            let frac =
+                                                (completed as f32 / total as f32).clamp(0.0, 1.0);
+                                            let eta_text = if completed > 0 && completed < total {
+                                                let remaining = stage_elapsed
+                                                    * ((total - completed) as f32
+                                                        / completed as f32);
+                                                format!(" · ~{remaining:.0}s left")
+                                            } else {
+                                                String::new()
+                                            };
+                                            ui.add(
+                                                egui::ProgressBar::new(frac)
+                                                    .desired_width(240.0)
+                                                    .text(format!(
+                                                        "{stage}: {completed}/{total} ({:.0}%){eta_text}",
+                                                        frac * 100.0
+                                                    )),
+                                            );
+                                        }
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Exporting full-resolution ({stage})… {total_elapsed:.1}s"
+                                            ))
+                                            .weak(),
+                                        );
+                                    });
+                                });
+                        });
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                }
             });
         self.sync_ai_preview();
 
@@ -3433,6 +3455,68 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             if ui.checkbox(&mut self.settings.use_gpu_for_ai, "").changed() {
                                                                 changed = true;
                                                             }
+                                                        });
+                                                    });
+                                                });
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.label(RichText::new("AI Denoise Model").strong().size(13.0));
+                                                            ui.label(RichText::new("Default: Ivme Denoise v1 (DirectML).").size(11.5).weak());
+                                                        });
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            let denoise_label = match self.settings.ai_denoise_model_id.as_str() {
+                                                                rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => "SCUNet PSNR (ONNX · Blind)",
+                                                                rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => "SCUNet GAN (ONNX · Detail)",
+                                                                _ => "Ivme Denoise v1 (DirectML)",
+                                                            };
+                                                            egui::ComboBox::from_id_salt("settings_ai_denoise_model")
+                                                                .selected_text(denoise_label)
+                                                                .show_ui(ui, |ui| {
+                                                                    for (id, label) in [
+                                                                        (rawsuite_develop_core::AI_DENOISE_MODEL_ID, "Ivme Denoise v1 (DirectML)"),
+                                                                        (rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID, "SCUNet PSNR (ONNX · Blind)"),
+                                                                        (rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID, "SCUNet GAN (ONNX · Detail)"),
+                                                                    ] {
+                                                                        if ui.selectable_value(&mut self.settings.ai_denoise_model_id, id.to_string(), label).changed() {
+                                                                            changed = true;
+                                                                        }
+                                                                    }
+                                                                });
+                                                        });
+                                                    });
+                                                });
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.label(RichText::new("AI Sharpen Model").strong().size(13.0));
+                                                            ui.label(RichText::new("Default: NAFNet Deblur (ONNX).").size(11.5).weak());
+                                                        });
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            let sharpen_label = match self.settings.ai_sharpen_model_id.as_str() {
+                                                                rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
+                                                                rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => "NAFNet REDS (ONNX · DirectML)",
+                                                                rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => "SCUNet GAN (ONNX · Crisp Detail)",
+                                                                _ => "NAFNet Deblur (ONNX)",
+                                                            };
+                                                            egui::ComboBox::from_id_salt("settings_ai_sharpen_model")
+                                                                .selected_text(sharpen_label)
+                                                                .show_ui(ui, |ui| {
+                                                                    for (id, label) in [
+                                                                        (rawsuite_develop_core::AI_SHARPEN_MODEL_ID, "NAFNet Deblur (ONNX)"),
+                                                                        (rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID, "NAFNet REDS (ONNX · DirectML)"),
+                                                                        (rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID, "SCUNet GAN (ONNX · Crisp Detail)"),
+                                                                        (rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID, "Fast Deconvolution"),
+                                                                    ] {
+                                                                        if ui.selectable_value(&mut self.settings.ai_sharpen_model_id, id.to_string(), label).changed() {
+                                                                            changed = true;
+                                                                        }
+                                                                    }
+                                                                });
                                                         });
                                                     });
                                                 });

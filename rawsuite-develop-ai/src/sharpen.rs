@@ -32,11 +32,13 @@ pub const NAFNET_REDS_MODEL_SHA256: &str =
     "fb5b264996d26cb1f7399a0af4e25cd26dbd5241910e58f7a4f1275734f76ea1";
 
 const SHARPEN_TILE_SIZE: usize = 512;
+const SHARPEN_GPU_TILE_SIZE: usize = 1024;
 const SHARPEN_TILE_OVERLAP: usize = 32;
 
 struct Sharpener {
     session: Session,
     input_name: String,
+    tile_size: usize,
 }
 
 impl Sharpener {
@@ -72,6 +74,11 @@ impl Sharpener {
         Ok(Self {
             session,
             input_name,
+            tile_size: if allow_directml {
+                SHARPEN_GPU_TILE_SIZE
+            } else {
+                SHARPEN_TILE_SIZE
+            },
         })
     }
 
@@ -117,11 +124,12 @@ impl Sharpener {
             .par_iter()
             .map(|&value| linear_to_srgb((value / exposure_scale).clamp(0.0, 1.0)))
             .collect();
-        let full_window = hann_window(SHARPEN_TILE_SIZE);
+        let tile_size = self.tile_size;
+        let full_window = hann_window(tile_size);
         let mut accumulated = vec![0.0_f32; pixel_count.saturating_mul(3)];
         let mut weight_sum = vec![0.0_f32; pixel_count];
-        let xs = sharpen_tile_positions(width);
-        let ys = sharpen_tile_positions(height);
+        let xs = sharpen_tile_positions(width, tile_size);
+        let ys = sharpen_tile_positions(height, tile_size);
         let total_tiles = xs.len().saturating_mul(ys.len()).max(1);
         let mut completed_tiles = 0usize;
 
@@ -130,10 +138,10 @@ impl Sharpener {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("AI sharpen cancelled".to_string());
                 }
-                let tile_w = SHARPEN_TILE_SIZE.min(width - x);
-                let tile_h = SHARPEN_TILE_SIZE.min(height - y);
-                let padded_w = SHARPEN_TILE_SIZE;
-                let padded_h = SHARPEN_TILE_SIZE;
+                let tile_w = tile_size.min(width - x);
+                let tile_h = tile_size.min(height - y);
+                let padded_w = tile_size;
+                let padded_h = tile_size;
                 let mut image_tensor = vec![0.0_f32; 3 * padded_w * padded_h];
                 let plane_len = padded_w * padded_h;
 
@@ -174,14 +182,14 @@ impl Sharpener {
                 }
 
                 let custom_x;
-                let window_x = if tile_w == SHARPEN_TILE_SIZE {
+                let window_x = if tile_w == tile_size {
                     &full_window
                 } else {
                     custom_x = hann_window(tile_w);
                     &custom_x
                 };
                 let custom_y;
-                let window_y = if tile_h == SHARPEN_TILE_SIZE {
+                let window_y = if tile_h == tile_size {
                     &full_window
                 } else {
                     custom_y = hann_window(tile_h);
@@ -271,18 +279,18 @@ impl Sharpener {
     }
 }
 
-fn sharpen_tile_positions(length: usize) -> Vec<usize> {
-    if length <= SHARPEN_TILE_SIZE {
+fn sharpen_tile_positions(length: usize, tile_size: usize) -> Vec<usize> {
+    if length <= tile_size {
         return vec![0];
     }
-    let stride = SHARPEN_TILE_SIZE - SHARPEN_TILE_OVERLAP;
+    let stride = tile_size - SHARPEN_TILE_OVERLAP;
     let mut positions = Vec::new();
     let mut pos = 0;
-    while pos + SHARPEN_TILE_SIZE < length {
+    while pos + tile_size < length {
         positions.push(pos);
         pos += stride;
     }
-    positions.push(length - SHARPEN_TILE_SIZE);
+    positions.push(length - tile_size);
     positions
 }
 

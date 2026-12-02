@@ -496,50 +496,6 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                let denoise_label = match self.doc.develop.ai_denoise.model_id.as_str() {
-                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
-                        "SCUNet PSNR (ONNX · Blind)"
-                    }
-                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => {
-                        "SCUNet GAN (ONNX · Detail)"
-                    }
-                    _ => "Ivme Denoise v1 (DirectML)",
-                };
-                ui.add_enabled_ui(has_image, |ui| {
-                    egui::ComboBox::from_label("Denoise Mode")
-                        .selected_text(denoise_label)
-                        .show_ui(ui, |ui| {
-                            for (id, label, hist) in [
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_MODEL_ID,
-                                    "Ivme Denoise v1 (DirectML)",
-                                    "AI Denoise Mode: Ivme Denoise v1",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID,
-                                    "SCUNet PSNR (ONNX · Blind)",
-                                    "AI Denoise Mode: SCUNet PSNR",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
-                                    "SCUNet GAN (ONNX · Detail)",
-                                    "AI Denoise Mode: SCUNet GAN",
-                                ),
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.doc.develop.ai_denoise.model_id,
-                                        id.to_string(),
-                                        label,
-                                    )
-                                    .changed()
-                                {
-                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
-                                }
-                            }
-                        });
-                });
-
                 let is_raw = self
                     .loaded
                     .as_ref()
@@ -551,7 +507,7 @@ impl RawSuiteDevelopApp {
                         egui::Slider::new(&mut strength, 0.0..=2000.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
-                        self.doc.develop.ai_denoise.strength = 1.0;
+                        self.doc.develop.ai_denoise.strength = 0.75;
                         self.mark_dirty_and_push_history(None);
                     } else if response.changed() {
                         self.doc.develop.ai_denoise.strength = strength / 100.0;
@@ -565,13 +521,13 @@ impl RawSuiteDevelopApp {
                             has_image
                                 && enabled
                                 && is_raw
-                                && (self.doc.develop.ai_denoise.strength - 1.0).abs() > 1e-4,
+                                && (self.doc.develop.ai_denoise.strength - 0.75).abs() > 1e-4,
                             egui::Button::new("↺").small(),
                         )
                         .on_hover_text("Reset Strength (%)")
                         .clicked()
                     {
-                        self.doc.develop.ai_denoise.strength = 1.0;
+                        self.doc.develop.ai_denoise.strength = 0.75;
                         self.mark_dirty_and_push_history_labeled(None, Some("Reset AI Denoise Strength"));
                     }
                 });
@@ -613,56 +569,6 @@ impl RawSuiteDevelopApp {
                     self.mark_dirty_and_push_history(None);
                 }
 
-                let selected_label = match self.doc.develop.ai_sharpen.model_id.as_str() {
-                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
-                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
-                        "NAFNet REDS (ONNX · Restoration)"
-                    }
-                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => {
-                        "SCUNet GAN (ONNX · Crisp Detail)"
-                    }
-                    _ => "NAFNet Deblur (ONNX · Slow)",
-                };
-                ui.add_enabled_ui(has_image, |ui| {
-                    egui::ComboBox::from_label("Sharpen Mode")
-                        .selected_text(selected_label)
-                        .show_ui(ui, |ui| {
-                            for (id, label, hist) in [
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
-                                    "Fast Deconvolution",
-                                    "AI Sharpen Mode: Fast Deconvolution",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID,
-                                    "NAFNet REDS (ONNX · Restoration)",
-                                    "AI Sharpen Mode: NAFNet REDS",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID,
-                                    "SCUNet GAN (ONNX · Crisp Detail)",
-                                    "AI Sharpen Mode: SCUNet GAN",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_MODEL_ID,
-                                    "NAFNet Deblur (ONNX · Slow)",
-                                    "AI Sharpen Mode: NAFNet Deblur",
-                                ),
-                            ] {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.doc.develop.ai_sharpen.model_id,
-                                        id.to_string(),
-                                        label,
-                                    )
-                                    .changed()
-                                {
-                                    self.mark_dirty_and_push_history_labeled(None, Some(hist));
-                                }
-                            }
-                        });
-                });
-
                 let is_raw = self
                     .loaded
                     .as_ref()
@@ -674,7 +580,7 @@ impl RawSuiteDevelopApp {
                         egui::Slider::new(&mut strength, 0.0..=500.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
-                        self.doc.develop.ai_sharpen.strength = 0.75;
+                        self.doc.develop.ai_sharpen.strength = 0.30;
                         self.mark_dirty_and_push_history(None);
                     } else if response.changed() {
                         self.doc.develop.ai_sharpen.strength = strength / 100.0;
@@ -688,13 +594,13 @@ impl RawSuiteDevelopApp {
                             has_image
                                 && enabled
                                 && is_raw
-                                && (self.doc.develop.ai_sharpen.strength - 0.75).abs() > 1e-4,
+                                && (self.doc.develop.ai_sharpen.strength - 0.30).abs() > 1e-4,
                             egui::Button::new("↺").small(),
                         )
                         .on_hover_text("Reset Strength (%)")
                         .clicked()
                     {
-                        self.doc.develop.ai_sharpen.strength = 0.75;
+                        self.doc.develop.ai_sharpen.strength = 0.30;
                         self.mark_dirty_and_push_history_labeled(
                             None,
                             Some("Reset AI Sharpen Strength"),
@@ -1871,28 +1777,30 @@ fn render_ai_mask_selector(
         (*legacy_mask_id).into_iter().collect()
     };
 
-    ui.label("Apply to:");
-    let mut whole_image = current.is_empty();
-    if ui.checkbox(&mut whole_image, "Whole image").changed() && whole_image {
-        current.clear();
-        changed = true;
-    }
-    for mask in masks
-        .iter()
-        .filter(|mask| matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection))
-    {
-        let mut checked = current.contains(&mask.id);
-        if ui.checkbox(&mut checked, &mask.label).changed() {
-            if checked {
-                if !current.contains(&mask.id) {
-                    current.push(mask.id);
-                }
-            } else {
-                current.retain(|&id| id != mask.id);
-            }
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Apply to:");
+        let mut whole_image = current.is_empty();
+        if ui.checkbox(&mut whole_image, "Whole image").changed() && whole_image {
+            current.clear();
             changed = true;
         }
-    }
+        for mask in masks
+            .iter()
+            .filter(|mask| matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection))
+        {
+            let mut checked = current.contains(&mask.id);
+            if ui.checkbox(&mut checked, &mask.label).changed() {
+                if checked {
+                    if !current.contains(&mask.id) {
+                        current.push(mask.id);
+                    }
+                } else {
+                    current.retain(|&id| id != mask.id);
+                }
+                changed = true;
+            }
+        }
+    });
 
     if changed {
         *mask_ids = current;
