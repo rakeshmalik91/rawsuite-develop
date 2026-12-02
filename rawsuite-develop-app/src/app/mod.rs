@@ -1,5 +1,5 @@
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -255,6 +255,26 @@ impl Default for ExportProgress {
             stage_started_at: Instant::now(),
         }
     }
+}
+
+struct QueuedExportJob {
+    format: ExportFormat,
+    out_path_buf: PathBuf,
+    gpu_ctx: GpuContext,
+    raw: Arc<RawImage>,
+    source_path: PathBuf,
+    ai_params: rawsuite_develop_core::AiDenoiseParams,
+    ai_sharpen_params: rawsuite_develop_core::AiSharpenParams,
+    use_gpu_for_ai: bool,
+    ai_mask_layers: Vec<MaskLayer>,
+    ai_sharpen_mask_layers: Vec<MaskLayer>,
+    masks: Vec<MaskLayer>,
+    crop: CropParams,
+    global_develop: DevelopParams,
+    tone_mapper: ToneMapperChoice,
+    working_space: WorkingColorSpace,
+    tile_size: u32,
+    uniforms: DevelopUniforms,
 }
 
 #[derive(PartialEq, Eq)]
@@ -518,6 +538,8 @@ pub struct RawSuiteDevelopApp {
     export_tx: Sender<ExportResult>,
     export_rx: Receiver<ExportResult>,
     is_exporting: bool,
+    active_export_name: Option<String>,
+    export_queue: VecDeque<QueuedExportJob>,
     export_started_at: Instant,
     export_progress: Arc<std::sync::Mutex<ExportProgress>>,
 
@@ -772,6 +794,8 @@ impl RawSuiteDevelopApp {
             export_tx,
             export_rx,
             is_exporting: false,
+            active_export_name: None,
+            export_queue: VecDeque::new(),
             export_started_at: Instant::now(),
             export_progress: Arc::new(std::sync::Mutex::new(ExportProgress::default())),
             thumb_tx,
@@ -2433,10 +2457,6 @@ impl RawSuiteDevelopApp {
     }
 
     fn export_current_to_path(&mut self, format: ExportFormat, out_path: &Path) -> bool {
-        if self.is_exporting {
-            self.show_toast("An export is already in progress...", false);
-            return false;
-        }
         let (Some(ctx), Some(loaded)) = (&self.gpu_ctx, &self.loaded) else {
             self.show_toast("No image loaded to export", true);
             return false;
@@ -2510,10 +2530,72 @@ impl RawSuiteDevelopApp {
             raw.width,
             raw.height,
         );
+        let job = QueuedExportJob {
+            format,
+            gpu_ctx,
+            raw,
+            source_path,
+            out_path_buf,
+            ai_params,
+            ai_sharpen_params,
+            use_gpu_for_ai,
+            ai_mask_layers,
+            ai_sharpen_mask_layers,
+            masks,
+            crop,
+            global_develop,
+            tone_mapper,
+            working_space,
+            tile_size,
+            uniforms,
+        };
+        if self.is_exporting {
+            let name = job
+                .out_path_buf
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image")
+                .to_string();
+            self.export_queue.push_back(job);
+            self.show_toast(
+                format!("Queued {name} ({} in queue)", self.export_queue.len()),
+                false,
+            );
+            return true;
+        }
+        self.start_export_job(job)
+    }
+
+    fn start_export_job(&mut self, job: QueuedExportJob) -> bool {
+        let QueuedExportJob {
+            format,
+            gpu_ctx,
+            raw,
+            source_path,
+            out_path_buf,
+            ai_params,
+            ai_sharpen_params,
+            use_gpu_for_ai,
+            ai_mask_layers,
+            ai_sharpen_mask_layers,
+            masks,
+            crop,
+            global_develop,
+            tone_mapper,
+            working_space,
+            tile_size,
+            uniforms,
+        } = job;
         let tx = self.export_tx.clone();
         let egui_ctx = self.egui_ctx.clone();
+        let name = out_path_buf
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("image")
+            .to_string();
 
         self.is_exporting = true;
+        self.active_export_name = Some(name.clone());
         self.export_started_at = Instant::now();
         if let Ok(mut prog) = self.export_progress.lock() {
             *prog = ExportProgress {
@@ -2524,16 +2606,7 @@ impl RawSuiteDevelopApp {
             };
         }
         let export_progress = Arc::clone(&self.export_progress);
-        self.show_toast(
-            format!(
-                "Exporting {} in background...",
-                out_path_buf
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("image")
-            ),
-            false,
-        );
+        self.show_toast(format!("Exporting {name} in background..."), false);
 
         let spawn_result = std::thread::Builder::new()
             .name("rawsuite-develop-export".into())
@@ -2739,6 +2812,7 @@ impl RawSuiteDevelopApp {
             });
         if let Err(error) = spawn_result {
             self.is_exporting = false;
+            self.active_export_name = None;
             self.show_toast(format!("Unable to start export worker: {error}"), true);
             return false;
         }
@@ -2748,6 +2822,7 @@ impl RawSuiteDevelopApp {
     fn poll_export_responses(&mut self) {
         while let Ok(res) = self.export_rx.try_recv() {
             self.is_exporting = false;
+            self.active_export_name = None;
             if let Some(err) = res.error {
                 self.show_toast(err, true);
                 continue;
@@ -2785,6 +2860,11 @@ impl RawSuiteDevelopApp {
                 ),
                 false,
             );
+        }
+        if !self.is_exporting
+            && let Some(next_job) = self.export_queue.pop_front()
+        {
+            self.start_export_job(next_job);
         }
     }
 
@@ -3173,12 +3253,43 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     )),
                                             );
                                         }
+                                        let active_label = self
+                                            .active_export_name
+                                            .as_deref()
+                                            .unwrap_or("full-resolution");
                                         ui.label(
                                             RichText::new(format!(
-                                                "Exporting full-resolution ({stage})… {total_elapsed:.1}s"
+                                                "Exporting {active_label} ({stage})… {total_elapsed:.1}s"
                                             ))
                                             .weak(),
                                         );
+                                        if !self.export_queue.is_empty() {
+                                            let queued_names: Vec<&str> = self
+                                                .export_queue
+                                                .iter()
+                                                .filter_map(|j| {
+                                                    j.out_path_buf
+                                                        .file_name()
+                                                        .and_then(|n| n.to_str())
+                                                })
+                                                .collect();
+                                            let badge = ui.label(
+                                                RichText::new(format!(
+                                                    "· {} queued",
+                                                    self.export_queue.len()
+                                                ))
+                                                .color(Color32::from_rgb(130, 190, 255)),
+                                            );
+                                            if !queued_names.is_empty() {
+                                                badge.on_hover_text(format!(
+                                                    "Queued exports:\n• {}",
+                                                    queued_names.join("\n• ")
+                                                ));
+                                            }
+                                            if ui.small_button("Clear queue").clicked() {
+                                                self.export_queue.clear();
+                                            }
+                                        }
                                     });
                                 });
                         });
