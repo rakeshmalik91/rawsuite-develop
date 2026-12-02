@@ -41,7 +41,7 @@ pub(super) enum Response {
         path: PathBuf,
         width: u32,
         height: u32,
-        linear_rgb: Vec<f32>,
+        xyz_f16_bytes: Vec<u8>,
         elapsed_ms: f32,
     },
     Failed {
@@ -167,19 +167,25 @@ pub(super) fn spawn_worker(
                         };
                     }
                     paste_rgb(&mut linear_rgb, width, region, &working_crop);
-                    Ok::<_, String>((width, height, linear_rgb))
+                    let xyz = raw.linear_rgb_to_xyz_rgba_f32_with_dimensions(
+                        &linear_rgb,
+                        width,
+                        height,
+                    )?;
+                    let xyz_f16_bytes = rawsuite_develop_gpu::f32_slice_to_f16_bytes(&xyz);
+                    Ok::<_, String>((width, height, xyz_f16_bytes))
                 })();
 
                 if cancel.load(Ordering::Relaxed) {
                     continue;
                 }
                 let response = match result {
-                    Ok((width, height, linear_rgb)) => Response::Complete {
+                    Ok((width, height, xyz_f16_bytes)) => Response::Complete {
                         generation,
                         path,
                         width,
                         height,
-                        linear_rgb,
+                        xyz_f16_bytes,
                         elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
                     },
                     Err(error) => Response::Failed {

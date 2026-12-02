@@ -30,6 +30,7 @@ use rawsuite_develop_core::{
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, MaskCompositePipeline,
     ProxyPipeline, TiledPipeline, create_output_texture, upload_xyz_rgba16f,
+    upload_xyz_rgba16f_bytes,
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
@@ -1961,7 +1962,7 @@ impl RawSuiteDevelopApp {
                     path,
                     width,
                     height,
-                    linear_rgb,
+                    xyz_f16_bytes,
                     elapsed_ms,
                 } => {
                     if generation != current_generation {
@@ -1981,20 +1982,6 @@ impl RawSuiteDevelopApp {
                         self.show_toast(error, true);
                         continue;
                     }
-                    let xyz = match loaded.raw.linear_rgb_to_xyz_rgba_f32_with_dimensions(
-                        &linear_rgb,
-                        width,
-                        height,
-                    ) {
-                        Ok(xyz) => xyz,
-                        Err(error) => {
-                            self.active_ai_cancel = None;
-                            self.ai_preview_processing = false;
-                            self.ai_preview_error = Some(error.clone());
-                            self.show_toast(format!("AI Denoise preview failed: {error}"), true);
-                            continue;
-                        }
-                    };
                     let Some(gpu_ctx) = gpu_ctx.as_ref() else {
                         self.active_ai_cancel = None;
                         self.ai_preview_processing = false;
@@ -2002,7 +1989,7 @@ impl RawSuiteDevelopApp {
                             Some("AI Denoise preview requires a GPU renderer.".to_string());
                         continue;
                     };
-                    match upload_xyz_rgba16f(gpu_ctx, &xyz, width, height) {
+                    match upload_xyz_rgba16f_bytes(gpu_ctx, &xyz_f16_bytes, width, height) {
                         Ok(texture) => {
                             if let Some(loaded) = &mut self.loaded {
                                 loaded.ai_input_tex = Some(texture);

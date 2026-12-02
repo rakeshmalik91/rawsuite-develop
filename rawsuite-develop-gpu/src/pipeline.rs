@@ -857,6 +857,19 @@ pub fn upload_xyz_rgba16f(
         return Err(GpuError::InvalidDimensions { width, height });
     }
     let f16_bytes = f32_slice_to_f16_bytes(xyz_rgba_f32);
+    upload_xyz_rgba16f_bytes(ctx, &f16_bytes, width, height)
+}
+
+/// Uploads pre-packed `Rgba16Float` CIE XYZ bytes as a GPU texture.
+pub fn upload_xyz_rgba16f_bytes(
+    ctx: &GpuContext,
+    xyz_f16_bytes: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<wgpu::Texture, GpuError> {
+    if width == 0 || height == 0 {
+        return Err(GpuError::InvalidDimensions { width, height });
+    }
     let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("rawsuite_develop_xyz_rgba16f"),
         size: wgpu::Extent3d {
@@ -879,7 +892,7 @@ pub fn upload_xyz_rgba16f(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        &f16_bytes,
+        xyz_f16_bytes,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(width * 8), // 4 x f16 = 8 bytes/pixel

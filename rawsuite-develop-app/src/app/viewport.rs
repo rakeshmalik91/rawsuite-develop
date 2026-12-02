@@ -193,27 +193,51 @@ impl RawSuiteDevelopApp {
             self.dragging_split = false;
         } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
+            let split_y = avail.center().y;
+            let pointer_pos = response
+                .hover_pos()
+                .or_else(|| response.interact_pointer_pos());
             let near_split = self.ui_state.view_mode == ViewMode::SplitCompare
-                && response
-                    .hover_pos()
-                    .or_else(|| response.interact_pointer_pos())
-                    .is_some_and(|p| (p.x - split_x).abs() < 24.0);
+                && pointer_pos.is_some_and(|p| is_near_compare_split(p, split_x, split_y));
+            let press_near_split = self.ui_state.view_mode == ViewMode::SplitCompare
+                && ui
+                    .input(|i| i.pointer.press_origin())
+                    .filter(|p| avail.contains(*p))
+                    .or(pointer_pos)
+                    .is_some_and(|p| is_near_compare_split(p, split_x, split_y));
             if near_split || self.dragging_split {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
-            if response.drag_started_by(egui::PointerButton::Primary) {
-                self.dragging_split = near_split;
+            let primary_down = ui.input(|i| i.pointer.primary_down());
+            let primary_pressed =
+                ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+            if self.ui_state.view_mode == ViewMode::SplitCompare
+                && ((primary_pressed && response.hovered() && press_near_split)
+                    || (response.drag_started_by(egui::PointerButton::Primary)
+                        && press_near_split))
+            {
+                self.dragging_split = true;
+                self.swipe_accum_x = 0.0;
+                self.swipe_triggered = false;
+            } else if response.drag_started_by(egui::PointerButton::Primary) {
+                self.dragging_split = false;
                 self.swipe_accum_x = 0.0;
                 self.swipe_triggered = false;
             }
-            if response.dragged_by(egui::PointerButton::Primary) {
-                if self.dragging_split && self.ui_state.view_mode == ViewMode::SplitCompare {
-                    if let Some(pos) = response.interact_pointer_pos() {
-                        self.ui_state.split_pos =
-                            ((pos.x - avail.left()) / avail.width().max(1.0)).clamp(0.02, 0.98);
-                        self.ui_state_dirty = true;
-                    }
-                } else if self.ui_state.fit_to_screen && self.ui_state.swipe_navigation_enabled {
+            if self.dragging_split
+                && self.ui_state.view_mode == ViewMode::SplitCompare
+                && primary_down
+            {
+                if let Some(pos) = response
+                    .interact_pointer_pos()
+                    .or_else(|| ui.input(|i| i.pointer.latest_pos()))
+                {
+                    self.ui_state.split_pos =
+                        ((pos.x - avail.left()) / avail.width().max(1.0)).clamp(0.02, 0.98);
+                    self.ui_state_dirty = true;
+                }
+            } else if response.dragged_by(egui::PointerButton::Primary) {
+                if self.ui_state.fit_to_screen && self.ui_state.swipe_navigation_enabled {
                     self.swipe_accum_x += response.drag_delta().x;
                     if !self.swipe_triggered && self.swipe_accum_x.abs() >= 60.0 {
                         self.step_selection(if self.swipe_accum_x < 0.0 { 1 } else { -1 });
@@ -223,10 +247,12 @@ impl RawSuiteDevelopApp {
                     self.pan += response.drag_delta();
                 }
             }
-            if response.drag_stopped() {
+            if response.drag_stopped() || !primary_down {
                 self.dragging_split = false;
-                self.swipe_accum_x = 0.0;
-                self.swipe_triggered = false;
+                if response.drag_stopped() {
+                    self.swipe_accum_x = 0.0;
+                    self.swipe_triggered = false;
+                }
             }
         } else {
             self.dragging_split = false;
@@ -325,29 +351,42 @@ impl RawSuiteDevelopApp {
                     Color32::WHITE,
                 );
 
+                let handle_center = Pos2::new(split_x, avail.center().y);
+                let split_active = self.dragging_split
+                    || response
+                        .hover_pos()
+                        .is_some_and(|p| is_near_compare_split(p, split_x, handle_center.y));
+                let line_width = if split_active { 3.0 } else { 2.0 };
+                let line_alpha = if split_active { 250 } else { 220 };
                 painter.line_segment(
                     [
                         Pos2::new(split_x, avail.top()),
                         Pos2::new(split_x, avail.bottom()),
                     ],
-                    Stroke::new(2.0, Color32::from_rgba_unmultiplied(240, 240, 240, 220)),
+                    Stroke::new(
+                        line_width,
+                        Color32::from_rgba_unmultiplied(240, 244, 252, line_alpha),
+                    ),
                 );
-                let handle_center = Pos2::new(split_x, avail.center().y);
+                let handle_radius = if split_active { 15.0 } else { 14.0 };
                 painter.circle_filled(
                     handle_center,
-                    11.0,
-                    Color32::from_rgba_unmultiplied(25, 32, 46, 220),
+                    handle_radius,
+                    Color32::from_rgba_unmultiplied(25, 32, 46, 235),
                 );
                 painter.circle_stroke(
                     handle_center,
-                    11.0,
-                    Stroke::new(1.5, Color32::from_rgb(220, 230, 245)),
+                    handle_radius,
+                    Stroke::new(
+                        if split_active { 2.0 } else { 1.5 },
+                        Color32::from_rgb(225, 234, 248),
+                    ),
                 );
                 painter.text(
                     handle_center,
                     egui::Align2::CENTER_CENTER,
                     "⇔",
-                    egui::FontId::proportional(11.0),
+                    egui::FontId::proportional(13.0),
                     Color32::WHITE,
                 );
                 painter.text(
@@ -1329,4 +1368,20 @@ mod tests {
         assert_eq!(zoom, 8.0);
         assert_eq!(pan, Vec2::new(10.0, -5.0));
     }
+
+    #[test]
+    fn compare_split_hit_zone_covers_wide_line_and_center_handle() {
+        assert!(is_near_compare_split(Pos2::new(538.0, 100.0), 500.0, 300.0));
+        assert!(!is_near_compare_split(Pos2::new(545.0, 100.0), 500.0, 300.0));
+        assert!(is_near_compare_split(Pos2::new(545.0, 300.0), 500.0, 300.0));
+        assert!(!is_near_compare_split(Pos2::new(552.0, 300.0), 500.0, 300.0));
+    }
+}
+
+const COMPARE_SPLIT_LINE_HIT_HALF_WIDTH: f32 = 40.0;
+const COMPARE_SPLIT_HANDLE_HIT_RADIUS: f32 = 48.0;
+
+fn is_near_compare_split(pos: Pos2, split_x: f32, center_y: f32) -> bool {
+    (pos.x - split_x).abs() <= COMPARE_SPLIT_LINE_HIT_HALF_WIDTH
+        || pos.distance(Pos2::new(split_x, center_y)) <= COMPARE_SPLIT_HANDLE_HIT_RADIUS
 }

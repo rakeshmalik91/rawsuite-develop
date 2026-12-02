@@ -11,4 +11,5 @@ pub use mask_composite::MaskCompositePipeline;
 pub use pipeline::{
     DevelopUniforms, HistogramBins, HistogramCompute, PreparedExportImage, ProxyPipeline,
     RenderedImage, TiledPipeline, create_output_texture, readback_rgba8, upload_xyz_rgba16f,
+    upload_xyz_rgba16f_bytes,
 };
