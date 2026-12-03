@@ -62,11 +62,10 @@ impl AppPaths {
 }
 
 pub fn load_settings(paths: &AppPaths) -> AppSettings {
-    if let Ok(text) = fs::read_to_string(&paths.settings_file) {
-        if let Ok(settings) = serde_json::from_str::<AppSettings>(&text) {
+    if let Ok(text) = fs::read_to_string(&paths.settings_file)
+        && let Ok(settings) = serde_json::from_str::<AppSettings>(&text) {
             return settings;
         }
-    }
     AppSettings::default()
 }
 
@@ -78,11 +77,10 @@ pub fn save_settings(paths: &AppPaths, settings: &AppSettings) -> Result<(), Sid
 }
 
 pub fn load_ui_state(paths: &AppPaths) -> UiState {
-    if let Ok(text) = fs::read_to_string(&paths.ui_state_file) {
-        if let Ok(state) = serde_json::from_str::<UiState>(&text) {
+    if let Ok(text) = fs::read_to_string(&paths.ui_state_file)
+        && let Ok(state) = serde_json::from_str::<UiState>(&text) {
             return state;
         }
-    }
     UiState::default()
 }
 
@@ -94,11 +92,10 @@ pub fn save_ui_state(paths: &AppPaths, state: &UiState) -> Result<(), SidecarErr
 }
 
 pub fn load_recent_folders(paths: &AppPaths) -> Vec<PathBuf> {
-    if let Ok(text) = fs::read_to_string(&paths.recent_file) {
-        if let Ok(list) = serde_json::from_str::<Vec<PathBuf>>(&text) {
+    if let Ok(text) = fs::read_to_string(&paths.recent_file)
+        && let Ok(list) = serde_json::from_str::<Vec<PathBuf>>(&text) {
             return list;
         }
-    }
     Vec::new()
 }
 

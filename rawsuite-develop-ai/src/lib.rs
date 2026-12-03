@@ -81,19 +81,17 @@ pub(crate) fn create_ort_session_with_ep(
             .map_err(|error| format!("Unable to configure {label} session: {error}"))
     };
     #[cfg(target_os = "windows")]
-    if allow_directml {
-        if let Ok(mut builder) = build_base().and_then(|b| {
+    if allow_directml
+        && let Ok(mut builder) = build_base().and_then(|b| {
             b.with_execution_providers([
                 ort::ep::DirectML::default().build(),
                 ort::ep::CPU::default().build(),
             ])
             .map_err(|error| format!("Unable to configure DirectML for {label}: {error}"))
-        }) {
-            if let Ok(session) = builder.commit_from_file(model_path) {
+        })
+            && let Ok(session) = builder.commit_from_file(model_path) {
                 return Ok(session);
             }
-        }
-    }
     #[cfg(not(target_os = "windows"))]
     let _ = allow_directml;
     build_base()?
@@ -290,11 +288,11 @@ impl Denoiser {
                     custom_wy = hann_window(tile_h);
                     &custom_wy
                 };
-                for ty in 0..tile_h {
-                    for tx in 0..tile_w {
+                for (ty, &wy) in window_y.iter().enumerate().take(tile_h) {
+                    for (tx, &wx) in window_x.iter().enumerate().take(tile_w) {
                         let source = ty * padded_w + tx;
                         let target_pixel = (y + ty) * width + x + tx;
-                        let weight = window_x[tx] * window_y[ty];
+                        let weight = wx * wy;
                         weight_sum[target_pixel] += weight;
                         for channel in 0..3 {
                             let value = output_data[channel * padded_w * padded_h + source];

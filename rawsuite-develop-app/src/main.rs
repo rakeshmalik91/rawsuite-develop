@@ -19,12 +19,11 @@ fn init_file_logger(data_dir: &std::path::Path) {
     let log_dir = data_dir.join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
     let log_path = log_dir.join("rawsuite-develop.log");
-    if let Ok(meta) = std::fs::metadata(&log_path) {
-        if meta.len() > 5 * 1024 * 1024 {
+    if let Ok(meta) = std::fs::metadata(&log_path)
+        && meta.len() > 5 * 1024 * 1024 {
             let backup = log_dir.join("rawsuite-develop.log.1");
             let _ = std::fs::rename(&log_path, backup);
         }
-    }
     let mut builder = env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
     );
@@ -105,11 +104,10 @@ fn main() -> eframe::Result {
         .with_min_inner_size([960.0, 600.0])
         .with_maximized(ui_state.maximized)
         .with_icon(Arc::new(icon_data));
-    if !ui_state.maximized {
-        if let Some([x, y]) = ui_state.window_pos {
+    if !ui_state.maximized
+        && let Some([x, y]) = ui_state.window_pos {
             viewport = viewport.with_position(egui::pos2(x, y));
         }
-    }
 
     let options = eframe::NativeOptions {
         viewport,

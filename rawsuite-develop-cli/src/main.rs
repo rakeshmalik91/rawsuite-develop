@@ -176,14 +176,13 @@ fn run() -> Result<(), String> {
             let mut crop = CropParams::default();
             let mut tm = ToneMapperChoice::AgX;
 
-            if !synthetic && !no_sidecar {
-                if let Ok(Some(doc)) = load_edit_document(&input) {
+            if !synthetic && !no_sidecar
+                && let Ok(Some(doc)) = load_edit_document(&input) {
                     develop = doc.develop;
                     crop = doc.crop;
                     tm = doc.tone_mapper;
                     println!("Loaded sidecar edits for {}", input.display());
                 }
-            }
 
             if let Some(v) = exposure {
                 develop.exposure = v;

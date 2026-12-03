@@ -1243,12 +1243,11 @@ impl RawSuiteDevelopApp {
                 if is_active_stage && ui.button("Cancel preview").clicked() {
                     self.cancel_ai_preview();
                 }
-            } else if !self.settings.auto_ai_preview {
-                if ui.button("Generate Preview").clicked() {
+            } else if !self.settings.auto_ai_preview
+                && ui.button("Generate Preview").clicked() {
                     self.ai_manual_trigger = true;
                     self.last_ai_key = None;
                 }
-            }
         }
 
         if !has_image {
@@ -1520,11 +1519,11 @@ impl RawSuiteDevelopApp {
         } else if resp.drag_stopped() {
             self.active_curve_point = None;
             self.end_drag_if_any();
-        } else if !tone_curve_conflict && (resp.secondary_clicked() || resp.double_clicked()) {
-            if let Some(pos) = resp.interact_pointer_pos() {
+        } else if !tone_curve_conflict && (resp.secondary_clicked() || resp.double_clicked())
+            && let Some(pos) = resp.interact_pointer_pos() {
                 let len = display_curve.len();
-                if len > 2 {
-                    if let Some((idx, _)) = display_curve
+                if len > 2
+                    && let Some((idx, _)) = display_curve
                         .iter()
                         .enumerate()
                         .filter(|(i, _)| *i > 0 && *i + 1 < len)
@@ -1537,9 +1536,7 @@ impl RawSuiteDevelopApp {
                         });
                         self.mark_dirty_and_push_history(None);
                     }
-                }
             }
-        }
 
         // Draw control points
         for (i, pt) in display_curve.iter().enumerate() {

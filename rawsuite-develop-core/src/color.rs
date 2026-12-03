@@ -17,7 +17,7 @@ pub const XYZ_TO_LINEAR_REC2020: Mat3 = [
 
 /// Linear Rec. 2020 -> CIE XYZ (D65 white).
 pub const LINEAR_REC2020_TO_XYZ: Mat3 = [
-    [0.6369580, 0.1446169, 0.1688810],
+    [0.636_958, 0.1446169, 0.168_881],
     [0.2627002, 0.6779981, 0.0593017],
     [0.0000000, 0.0280727, 1.0609851],
 ];
@@ -43,7 +43,7 @@ pub const ACESCG_TO_XYZ: Mat3 = [
 /// CIE XYZ -> linear sRGB (D65 white).
 pub const XYZ_TO_LINEAR_SRGB: Mat3 = [
     [3.2404542, -1.5371385, -0.4985314],
-    [-0.9692660, 1.8760108, 0.0415560],
+    [-0.969_266, 1.8760108, 0.0415560],
     [0.0556434, -0.2040259, 1.0572252],
 ];
 
@@ -51,7 +51,7 @@ pub const XYZ_TO_LINEAR_SRGB: Mat3 = [
 pub const LINEAR_SRGB_TO_XYZ: Mat3 = [
     [0.4124564, 0.3575761, 0.1804375],
     [0.2126729, 0.7151522, 0.0721750],
-    [0.0193339, 0.1191920, 0.9503041],
+    [0.0193339, 0.119_192, 0.9503041],
 ];
 
 // ─── CAT16 (CIE 2016 chromatic adaptation) ──────────────────────────────
@@ -253,64 +253,40 @@ pub fn linear_to_srgb(c: f32) -> f32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rec2020_roundtrip_is_identity() {
-        let product = mat3_multiply(&XYZ_TO_LINEAR_REC2020, &LINEAR_REC2020_TO_XYZ);
-        for i in 0..3 {
-            for j in 0..3 {
+    fn assert_mat3_identity(actual: &Mat3) {
+        for (i, row) in actual.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate() {
                 let expected = if i == j { 1.0 } else { 0.0 };
                 assert!(
-                    (product[i][j] - expected).abs() < 1e-4,
-                    "product[{i}][{j}] = {} (expected {expected})",
-                    product[i][j],
+                    (val - expected).abs() < 1e-4,
+                    "mat[{i}][{j}] = {val} (expected {expected})",
                 );
             }
         }
+    }
+
+    #[test]
+    fn rec2020_roundtrip_is_identity() {
+        let product = mat3_multiply(&XYZ_TO_LINEAR_REC2020, &LINEAR_REC2020_TO_XYZ);
+        assert_mat3_identity(&product);
     }
 
     #[test]
     fn acescg_roundtrip_is_identity() {
         let product = mat3_multiply(&XYZ_TO_ACESCG, &ACESCG_TO_XYZ);
-        for i in 0..3 {
-            for j in 0..3 {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!(
-                    (product[i][j] - expected).abs() < 1e-4,
-                    "product[{i}][{j}] = {} (expected {expected})",
-                    product[i][j],
-                );
-            }
-        }
+        assert_mat3_identity(&product);
     }
 
     #[test]
     fn srgb_roundtrip_is_identity() {
         let product = mat3_multiply(&XYZ_TO_LINEAR_SRGB, &LINEAR_SRGB_TO_XYZ);
-        for i in 0..3 {
-            for j in 0..3 {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!(
-                    (product[i][j] - expected).abs() < 1e-4,
-                    "product[{i}][{j}] = {} (expected {expected})",
-                    product[i][j],
-                );
-            }
-        }
+        assert_mat3_identity(&product);
     }
 
     #[test]
     fn d65_to_d65_is_identity() {
         let m = chromatic_adaptation_matrix(D65_XY, D65_XY);
-        for i in 0..3 {
-            for j in 0..3 {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!(
-                    (m[i][j] - expected).abs() < 1e-4,
-                    "m[{i}][{j}] = {} (expected {expected})",
-                    m[i][j],
-                );
-            }
-        }
+        assert_mat3_identity(&m);
     }
 
     #[test]
@@ -324,9 +300,9 @@ mod tests {
     fn fused_wb_default_matches_xyz_to_rec2020() {
         let wb = WhiteBalance::default();
         let m = compute_wb_working_matrix(&wb, 5500.0, WorkingColorSpace::LinearRec2020);
-        for i in 0..3 {
-            for j in 0..3 {
-                assert!((m[i][j] - XYZ_TO_LINEAR_REC2020[i][j]).abs() < 1e-4);
+        for (i, row) in m.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate() {
+                assert!((val - XYZ_TO_LINEAR_REC2020[i][j]).abs() < 1e-4);
             }
         }
     }
@@ -335,11 +311,6 @@ mod tests {
     fn mat3_invert_roundtrip() {
         let inv = mat3_invert(&LINEAR_SRGB_TO_XYZ).expect("invertible");
         let prod = mat3_multiply(&LINEAR_SRGB_TO_XYZ, &inv);
-        for i in 0..3 {
-            for j in 0..3 {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!((prod[i][j] - expected).abs() < 1e-4);
-            }
-        }
+        assert_mat3_identity(&prod);
     }
 }

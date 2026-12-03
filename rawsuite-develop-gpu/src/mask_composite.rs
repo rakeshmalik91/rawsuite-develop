@@ -60,6 +60,7 @@ impl MaskCompositePipeline {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn execute(
         &self,
         ctx: &GpuContext,

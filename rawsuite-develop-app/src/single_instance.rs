@@ -130,34 +130,30 @@ fn accept_loop(
     for stream in listener.incoming().flatten() {
         let mut reader = BufReader::new(&stream);
         let mut line = String::new();
-        if reader.read_line(&mut line).is_ok() {
-            if let Ok(cmd) = serde_json::from_str::<IpcCommand>(line.trim()) {
+        if reader.read_line(&mut line).is_ok()
+            && let Ok(cmd) = serde_json::from_str::<IpcCommand>(line.trim()) {
                 let _ = tx.send(cmd);
                 let _ = (&stream).write_all(b"OK\n");
                 let _ = (&stream).flush();
-                if let Some(ctx_holder) = &wakeup_ctx {
-                    if let Ok(guard) = ctx_holder.lock() {
-                        if let Some(ctx) = guard.as_ref() {
+                if let Some(ctx_holder) = &wakeup_ctx
+                    && let Ok(guard) = ctx_holder.lock()
+                        && let Some(ctx) = guard.as_ref() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                             ctx.request_repaint();
                         }
-                    }
-                }
             }
-        }
     }
 }
 
 fn forward_to_existing(port_path: &Path, cmd: &IpcCommand) -> bool {
     let deadline = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < deadline {
-        if let Ok(addr_str) = fs::read_to_string(port_path) {
-            if let Ok(addr) = addr_str.trim().parse::<SocketAddr>() {
-                if let Ok(mut stream) =
+        if let Ok(addr_str) = fs::read_to_string(port_path)
+            && let Ok(addr) = addr_str.trim().parse::<SocketAddr>()
+                && let Ok(mut stream) =
                     TcpStream::connect_timeout(&addr, Duration::from_millis(400))
-                {
-                    if let Ok(json) = serde_json::to_string(cmd) {
+                    && let Ok(json) = serde_json::to_string(cmd) {
                         let _ = stream.write_all(json.as_bytes());
                         let _ = stream.write_all(b"\n");
                         let _ = stream.flush();
@@ -165,9 +161,6 @@ fn forward_to_existing(port_path: &Path, cmd: &IpcCommand) -> bool {
                         let _ = BufReader::new(stream).read_line(&mut ack);
                         return ack.trim() == "OK";
                     }
-                }
-            }
-        }
         thread::sleep(Duration::from_millis(50));
     }
     false

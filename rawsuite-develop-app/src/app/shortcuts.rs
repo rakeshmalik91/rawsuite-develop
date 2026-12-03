@@ -48,11 +48,10 @@ impl RawSuiteDevelopApp {
             if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
                 paste_file_req = true;
             }
-            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E) {
-                if self.loaded.is_some() {
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E)
+                && self.loaded.is_some() {
                     self.show_export_modal = true;
                 }
-            }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
                 undo_req = true;
             }
@@ -153,8 +152,8 @@ impl RawSuiteDevelopApp {
         if redo_req {
             self.redo();
         }
-        if copy_file_req {
-            if let Some(path) = self
+        if copy_file_req
+            && let Some(path) = self
                 .selected_idx
                 .and_then(|idx| self.filmstrip.get(idx))
                 .map(|item| item.path.clone())
@@ -162,17 +161,15 @@ impl RawSuiteDevelopApp {
             {
                 self.copy_file_action(&path);
             }
-        }
-        if paste_file_req {
-            if let Some(folder) = self.current_folder.clone() {
+        if paste_file_req
+            && let Some(folder) = self.current_folder.clone() {
                 self.paste_file_to_folder(&folder);
             }
-        }
         if refresh_req {
             self.refresh_current_folder();
         }
-        if trash_req {
-            if let Some(path) = self
+        if trash_req
+            && let Some(path) = self
                 .selected_idx
                 .and_then(|idx| self.filmstrip.get(idx))
                 .map(|item| item.path.clone())
@@ -180,7 +177,6 @@ impl RawSuiteDevelopApp {
             {
                 self.request_trash_file(path);
             }
-        }
         if exit_fullscreen {
             self.set_fullscreen(ctx, false);
         } else if toggle_fullscreen {
@@ -196,8 +192,8 @@ impl RawSuiteDevelopApp {
             ui.label(RichText::new("RawSuite: Develop").strong().size(15.0));
             ui.separator();
 
-            if ui.button("Open File...").clicked() {
-                if let Some(paths) = rfd::FileDialog::new()
+            if ui.button("Open File...").clicked()
+                && let Some(paths) = rfd::FileDialog::new()
                     .add_filter(
                         "Images & RAW",
                         &[
@@ -216,13 +212,11 @@ impl RawSuiteDevelopApp {
                         self.open_file_list(paths, None);
                     }
                 }
-            }
 
-            if ui.button("Open Folder...").clicked() {
-                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            if ui.button("Open Folder...").clicked()
+                && let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     self.open_folder(&folder, None);
                 }
-            }
 
             ui.separator();
             ui.label("Panels:");

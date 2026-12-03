@@ -148,4 +148,19 @@ mod tests {
         let restored: EditDocument = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(doc, restored);
     }
+
+    #[test]
+    fn export_status_tracks_export_edit_and_clear_lifecycle() {
+        let mut doc = sample_document();
+        assert_eq!(doc.export_status(), ExportStatus::NeverExported);
+
+        doc.last_exported_at = Some(doc.modified_at);
+        assert_eq!(doc.export_status(), ExportStatus::ExportedUpToDate);
+
+        doc.modified_at += chrono::Duration::seconds(1);
+        assert_eq!(doc.export_status(), ExportStatus::NeedsReexport);
+
+        doc.last_exported_at = None;
+        assert_eq!(doc.export_status(), ExportStatus::NeverExported);
+    }
 }

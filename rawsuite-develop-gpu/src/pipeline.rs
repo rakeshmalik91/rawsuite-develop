@@ -116,7 +116,7 @@ impl DevelopUniforms {
 
         let lut = bake_tone_curve_lut(&develop.tone_curve);
         let mut tone_curve_lut = [[0.0_f32; 4]; 64];
-        for (i, chunk) in lut.chunks_exact(4).enumerate() {
+        for (i, chunk) in lut.as_chunks::<4>().0.iter().enumerate() {
             tone_curve_lut[i] = [chunk[0], chunk[1], chunk[2], chunk[3]];
         }
         let has_tone_curve = u32::from(
@@ -1011,15 +1011,17 @@ mod tests {
 
     #[test]
     fn uniforms_crop_rotation_center_and_curve_flags() {
-        let mut dev = DevelopParams::default();
-        dev.clarity = 40.0;
-        dev.dehaze = -20.0;
-        dev.sharpen = 50.0;
-        dev.denoise = 30.0;
-        dev.texture = 25.0;
-        dev.structure = -35.0;
-        dev.grain = 45.0;
-        dev.vignette = -20.0;
+        let mut dev = DevelopParams {
+            clarity: 40.0,
+            dehaze: -20.0,
+            sharpen: 50.0,
+            denoise: 30.0,
+            texture: 25.0,
+            structure: -35.0,
+            grain: 45.0,
+            vignette: -20.0,
+            ..Default::default()
+        };
 
         let uncropped = DevelopUniforms::from_params(
             &dev,
@@ -1041,9 +1043,11 @@ mod tests {
         assert!((uncropped.grain - 0.45).abs() < 1e-5);
         assert!((uncropped.vignette - (-0.2)).abs() < 1e-5);
 
-        let mut grain_params = DevelopParams::default();
-        grain_params.grain = 200.0;
-        grain_params.color_grain = 60.0;
+        let grain_params = DevelopParams {
+            grain: 200.0,
+            color_grain: 60.0,
+            ..Default::default()
+        };
         let grain_uniforms = DevelopUniforms::from_params(
             &grain_params,
             &CropParams::default(),
@@ -1264,7 +1268,7 @@ mod tests {
         let w = 64_u32;
         let h = 64_u32;
         let mut xyz = vec![0.0_f32; (w * h * 4) as usize];
-        for px in xyz.chunks_exact_mut(4) {
+        for px in xyz.as_chunks_mut::<4>().0 {
             px[0] = 0.18 * 0.95047;
             px[1] = 0.18;
             px[2] = 0.18 * 1.08883;
@@ -1365,7 +1369,7 @@ mod tests {
         let h = 64_u32;
         // Neutral 18% grey in CIE XYZ (approx D65 * 0.18)
         let mut xyz = vec![0.0_f32; (w * h * 4) as usize];
-        for px in xyz.chunks_exact_mut(4) {
+        for px in xyz.as_chunks_mut::<4>().0 {
             px[0] = 0.18 * 0.95047;
             px[1] = 0.18;
             px[2] = 0.18 * 1.08883;

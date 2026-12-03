@@ -440,6 +440,7 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
     resolve_ai_model_path(rawsuite_develop_ai::MODEL_FILE, "AI denoise")
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_ai_denoise(
     model_id: &str,
     use_gpu: bool,
@@ -505,6 +506,7 @@ pub(super) fn run_ai_denoise(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_ai_sharpen(
     model_id: &str,
     use_gpu: bool,
@@ -623,7 +625,7 @@ mod tests {
         paste_rgb(&mut image, 5, region, &processed);
         assert_eq!(&image[0..3], &[0.0, 1.0, 2.0]);
         assert_eq!(
-            &image[(1 * 5 + 1) * 3..(1 * 5 + 1) * 3 + 3],
+            &image[(5 + 1) * 3..(5 + 1) * 3 + 3],
             &[1018.0, 1019.0, 1020.0]
         );
         assert_eq!(&image[(3 * 5 + 4) * 3..], &[57.0, 58.0, 59.0]);

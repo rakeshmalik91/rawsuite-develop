@@ -374,7 +374,7 @@ impl RawDecoder for RawlerDecoder {
                     .or_else(|| decoder.preview_image(&raw_source, &params).ok().flatten())
                 {
                     let metadata = read_exif_metadata(path);
-                    let preview_jpeg = extract_preview_jpeg_bytes(&decoder, &raw_source, &params);
+                    let preview_jpeg = extract_preview_jpeg_bytes(decoder.as_ref(), &raw_source, &params);
                     return Ok(dynamic_image_to_linear_raw(
                         embedded,
                         metadata,
@@ -450,7 +450,7 @@ impl RawDecoder for RawlerDecoder {
         let orient = raw_img.orientation.to_u16();
         let (width, height) = apply_orientation_f32(&mut data, width, height, orient);
 
-        let preview_jpeg = extract_preview_jpeg_bytes(&decoder, &raw_source, &params);
+        let preview_jpeg = extract_preview_jpeg_bytes(decoder.as_ref(), &raw_source, &params);
 
         Ok(RawImage {
             width,
@@ -472,7 +472,7 @@ impl RawDecoder for RawlerDecoder {
         let decoder = rawler::get_decoder(&raw_source)
             .map_err(|e| DecodeError::Unsupported(format!("No RAW decoder: {e}")))?;
         let params = RawDecodeParams::default();
-        extract_preview_jpeg_bytes(&decoder, &raw_source, &params)
+        extract_preview_jpeg_bytes(decoder.as_ref(), &raw_source, &params)
             .ok_or_else(|| DecodeError::DecodeFailed("No embedded JPEG preview found".into()))
     }
 
@@ -482,7 +482,7 @@ impl RawDecoder for RawlerDecoder {
 }
 
 fn extract_preview_jpeg_bytes(
-    decoder: &Box<dyn rawler::decoders::Decoder>,
+    decoder: &dyn rawler::decoders::Decoder,
     raw_source: &RawSource,
     params: &RawDecodeParams,
 ) -> Option<Vec<u8>> {
@@ -525,7 +525,7 @@ pub fn decode_thumbnail_rgba(
             let raw = RawlerDecoder::new().decode(path)?;
             let (pw, ph, linear_rgb) = raw.build_linear_proxy_rgb(max_edge);
             let mut rgba = Vec::with_capacity((pw as usize) * (ph as usize) * 4);
-            for rgb in linear_rgb.chunks_exact(3) {
+            for rgb in linear_rgb.as_chunks::<3>().0 {
                 for &c in rgb {
                     let v = c.clamp(0.0, 1.0);
                     let s = if v <= 0.003_130_8 {
@@ -759,15 +759,14 @@ pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
             meta.lens = Some(s);
         }
     }
-    if let Some(f) = exif.get_field(exif::Tag::PhotographicSensitivity, exif::In::PRIMARY) {
-        if let Some(v) = f.value.get_uint(0) {
+    if let Some(f) = exif.get_field(exif::Tag::PhotographicSensitivity, exif::In::PRIMARY)
+        && let Some(v) = f.value.get_uint(0) {
             meta.iso = Some(v);
         }
-    }
-    if let Some(f) = exif.get_field(exif::Tag::ExposureTime, exif::In::PRIMARY) {
-        if let exif::Value::Rational(ref r) = f.value {
-            if let Some(rat) = r.first() {
-                if rat.num > 0 && rat.denom > 0 {
+    if let Some(f) = exif.get_field(exif::Tag::ExposureTime, exif::In::PRIMARY)
+        && let exif::Value::Rational(ref r) = f.value
+            && let Some(rat) = r.first()
+                && rat.num > 0 && rat.denom > 0 {
                     meta.shutter_speed = Some(if rat.num >= rat.denom {
                         format!("{:.1}s", rat.num as f32 / rat.denom as f32)
                     } else {
@@ -775,27 +774,18 @@ pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
                         format!("1/{inv}s")
                     });
                 }
-            }
-        }
-    }
-    if let Some(f) = exif.get_field(exif::Tag::FNumber, exif::In::PRIMARY) {
-        if let exif::Value::Rational(ref r) = f.value {
-            if let Some(rat) = r.first() {
-                if rat.denom > 0 {
+    if let Some(f) = exif.get_field(exif::Tag::FNumber, exif::In::PRIMARY)
+        && let exif::Value::Rational(ref r) = f.value
+            && let Some(rat) = r.first()
+                && rat.denom > 0 {
                     meta.aperture = Some(rat.num as f32 / rat.denom as f32);
                 }
-            }
-        }
-    }
-    if let Some(f) = exif.get_field(exif::Tag::FocalLength, exif::In::PRIMARY) {
-        if let exif::Value::Rational(ref r) = f.value {
-            if let Some(rat) = r.first() {
-                if rat.denom > 0 {
+    if let Some(f) = exif.get_field(exif::Tag::FocalLength, exif::In::PRIMARY)
+        && let exif::Value::Rational(ref r) = f.value
+            && let Some(rat) = r.first()
+                && rat.denom > 0 {
                     meta.focal_length = Some(rat.num as f32 / rat.denom as f32);
                 }
-            }
-        }
-    }
     if let Some(f) = exif.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY) {
         let raw_dt = f.display_value().to_string();
         let trimmed = raw_dt.trim_matches('"').trim();
@@ -847,7 +837,7 @@ mod tests {
         let uniform = RawImage {
             width: 300,
             height: 200,
-            data: vec![0.18, 0.35, 0.72].repeat(300 * 200),
+            data: [0.18, 0.35, 0.72].repeat(300 * 200),
             color_matrix: LINEAR_SRGB_TO_XYZ,
             wb_coeffs: [1.0, 1.0, 1.0],
             preview_jpeg: None,
@@ -856,7 +846,7 @@ mod tests {
         let (pw, ph, xyz) = uniform.build_linear_proxy_xyz(120);
         assert_eq!((pw, ph), (120, 80));
         let expected = mat3_transform(&LINEAR_SRGB_TO_XYZ, &[0.18, 0.35, 0.72]);
-        for px in xyz.chunks_exact(4) {
+        for px in xyz.as_chunks::<4>().0 {
             assert!((px[0] - expected[0]).abs() < 1e-4);
             assert!((px[1] - expected[1]).abs() < 1e-4);
             assert!((px[2] - expected[2]).abs() < 1e-4);

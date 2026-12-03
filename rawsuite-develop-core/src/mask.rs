@@ -392,7 +392,7 @@ pub fn apply_masked_rgb(
     coverage: &[u8],
 ) -> Result<Vec<f32>, MaskError> {
     if original.len() != processed.len()
-        || original.len() % 3 != 0
+        || !original.len().is_multiple_of(3)
         || original.len() / 3 != coverage.len()
     {
         return Err(MaskError::BufferMismatch);
@@ -715,18 +715,20 @@ mod tests {
 
     #[test]
     fn crop_transform_coordinate_mapping_round_trips() {
-        let mut crop = CropParams::default();
-        crop.region = Some(CropRegion {
-            x: 0.1,
-            y: 0.15,
-            width: 0.7,
-            height: 0.6,
-        });
-        crop.rotation_degrees = 7.0;
-        crop.scale_x = 1.2;
-        crop.scale_y = 0.9;
-        crop.shear_x = 0.1;
-        crop.shear_y = -0.05;
+        let crop = CropParams {
+            region: Some(CropRegion {
+                x: 0.1,
+                y: 0.15,
+                width: 0.7,
+                height: 0.6,
+            }),
+            rotation_degrees: 7.0,
+            scale_x: 1.2,
+            scale_y: 0.9,
+            shear_x: 0.1,
+            shear_y: -0.05,
+            ..Default::default()
+        };
         let output = [0.4, 0.55];
         let source = output_uv_to_source_uv(output, 4000, 3000, &crop);
         let round_trip = source_uv_to_output_uv(source, 4000, 3000, &crop);

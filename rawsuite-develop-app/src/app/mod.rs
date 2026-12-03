@@ -42,6 +42,7 @@ use rawsuite_develop_io::{
 };
 
 mod ai_worker;
+mod export_ops;
 mod file_ops;
 mod filmstrip;
 mod folder_tree;
@@ -51,6 +52,9 @@ mod mask_worker;
 mod shortcuts;
 mod tray;
 mod viewport;
+mod widgets;
+
+use widgets::*;
 
 const APP_ICON_512: &[u8] = include_bytes!("../../resources/icons/rawsuite-develop-512.png");
 const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
@@ -401,12 +405,11 @@ fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<Film
             .to_string();
         let mut rating = 0;
         let mut pick_flag = PickFlag::Unmarked;
-        if let Some(xmp_path) = find_xmp_for_image(&path) {
-            if let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
+        if let Some(xmp_path) = find_xmp_for_image(&path)
+            && let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
                 rating = xmp.rating.unwrap_or(0);
                 pick_flag = xmp.pick_flag.unwrap_or(PickFlag::Unmarked);
             }
-        }
         // Reuse RawSuite: Pick culling data (read-only) for filtering
         if let Some((sc_flag, sc_rating)) = sc_map.get(&filename) {
             rating = rating.max(*sc_rating);
@@ -441,6 +444,8 @@ fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<Film
     }
     items
 }
+
+type ThumbDecodeResult = (u64, PathBuf, Result<(u32, u32, Vec<u8>), String>);
 
 pub struct RawSuiteDevelopApp {
     gpu_ctx: Option<GpuContext>,
@@ -544,7 +549,7 @@ pub struct RawSuiteDevelopApp {
 
     // Filmstrip thumbnails
     thumb_tx: Sender<(u64, PathBuf)>,
-    thumb_rx: Receiver<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>,
+    thumb_rx: Receiver<ThumbDecodeResult>,
     thumb_generation: Arc<AtomicU64>,
     thumb_textures: HashMap<PathBuf, Option<TextureHandle>>,
     scroll_filmstrip_to_selected: bool,
@@ -709,7 +714,9 @@ impl RawSuiteDevelopApp {
 
         let export_dialog = ui_state.export_params.clone();
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
-        let app = Self {
+        
+
+        Self {
             gpu_ctx,
             proxy_pipeline: None,
             mask_composite: None,
@@ -829,9 +836,7 @@ impl RawSuiteDevelopApp {
             ipc_rx,
             system_tray,
             toast: None,
-        };
-
-        app
+        }
     }
 
     fn run_startup_open(&mut self, initial_path: Option<PathBuf>) {
@@ -839,11 +844,10 @@ impl RawSuiteDevelopApp {
         if let Some(p) = initial_path {
             if p.is_dir() {
                 self.open_folder_tab(&p, None, true);
-            } else if p.is_file() {
-                if let Some(parent) = p.parent() {
+            } else if p.is_file()
+                && let Some(parent) = p.parent() {
                     self.open_folder_tab(parent, Some(&p), true);
                 }
-            }
         }
     }
 
@@ -976,14 +980,12 @@ impl RawSuiteDevelopApp {
             .is_some_and(|p| p == folder || p.canonicalize().ok() == Some(canon.clone()));
         if active_matches {
             if activate {
-                if let Some(pref) = preferred_file {
-                    if !self.is_folder_scanning {
-                        if let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
+                if let Some(pref) = preferred_file
+                    && !self.is_folder_scanning
+                        && let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
                             self.select_index(idx);
                             return;
                         }
-                    }
-                }
                 self.open_folder(folder, preferred_file);
             }
             return;
@@ -1001,12 +1003,11 @@ impl RawSuiteDevelopApp {
             if activate {
                 self.activate_tab(existing_idx);
                 if let Some(pref) = preferred_file {
-                    if !self.is_folder_scanning {
-                        if let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
+                    if !self.is_folder_scanning
+                        && let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
                             self.select_index(idx);
                             return;
                         }
-                    }
                     self.open_folder(folder, Some(pref));
                 }
             }
@@ -1473,8 +1474,8 @@ impl RawSuiteDevelopApp {
             }
         };
 
-        if let Some(xmp_path) = find_xmp_for_image(path) {
-            if let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
+        if let Some(xmp_path) = find_xmp_for_image(path)
+            && let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
                 if let Some(r) = xmp.rating {
                     doc.rating = r;
                 }
@@ -1485,7 +1486,6 @@ impl RawSuiteDevelopApp {
                     doc.color_label = Some(lbl);
                 }
             }
-        }
 
         self.doc = doc.clone();
         self.doc_dirty = false;
@@ -1532,8 +1532,8 @@ impl RawSuiteDevelopApp {
         }
         let gen_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
 
-        if !synthetic {
-            if let Some(cached) = self.proxy_cache.get(&path) {
+        if !synthetic
+            && let Some(cached) = self.proxy_cache.get(&path) {
                 let raw = Arc::clone(&cached.raw);
                 let pw = cached.proxy_w;
                 let ph = cached.proxy_h;
@@ -1542,7 +1542,6 @@ impl RawSuiteDevelopApp {
                 self.is_loading = false;
                 return;
             }
-        }
 
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Some(Arc::clone(&cancel));
@@ -2213,14 +2212,13 @@ impl RawSuiteDevelopApp {
                 loaded.proxy_w,
                 loaded.proxy_h,
             );
-            if self.crop_mode {
-                if let Some(r) = &self.doc.crop.region {
+            if self.crop_mode
+                && let Some(r) = &self.doc.crop.region {
                     uniforms.rot_center_x = r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
                     uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
                 }
-            }
-            if self.ui_state.view_mode == UiViewMode::SplitCompare {
-                if let Some(before_tex) = &loaded._before_tex {
+            if self.ui_state.view_mode == UiViewMode::SplitCompare
+                && let Some(before_tex) = &loaded._before_tex {
                     let compare_crop = if self.ui_state.compare_match_crop {
                         crop_for_preview.clone()
                     } else {
@@ -2234,17 +2232,15 @@ impl RawSuiteDevelopApp {
                         loaded.proxy_w,
                         loaded.proxy_h,
                     );
-                    if self.crop_mode && self.ui_state.compare_match_crop {
-                        if let Some(r) = &self.doc.crop.region {
+                    if self.crop_mode && self.ui_state.compare_match_crop
+                        && let Some(r) = &self.doc.crop.region {
                             before_uniforms.rot_center_x =
                                 r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
                             before_uniforms.rot_center_y =
                                 r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
                         }
-                    }
                     pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
                 }
-            }
 
             let overlays_active = self.ui_state.clipping_overlay || self.ui_state.focus_peaking;
             let pass_count = if overlays_active { 2 } else { 1 };
@@ -2331,8 +2327,8 @@ impl RawSuiteDevelopApp {
                     );
                     composed_output = Some(composite_texture);
                 }
-                if local_render_error.is_none() {
-                    if let Some(output) = composed_output {
+                if local_render_error.is_none()
+                    && let Some(output) = composed_output {
                         let mut encoder =
                             ctx.device
                                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2349,18 +2345,15 @@ impl RawSuiteDevelopApp {
                         );
                         ctx.queue.submit(Some(encoder.finish()));
                     }
-                }
 
                 // Always compute histogram from the clean (non-overlay) render pass.
-                if pass == 0 {
-                    if let Some(hist) = &self.hist_compute {
-                        if let Ok(bins) =
+                if pass == 0
+                    && let Some(hist) = &self.hist_compute
+                        && let Ok(bins) =
                             hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
                         {
                             loaded.histogram = bins;
                         }
-                    }
-                }
             }
 
             self.last_gpu_ms = Some(t0.elapsed().as_secs_f32() * 1000.0);
@@ -2372,8 +2365,8 @@ impl RawSuiteDevelopApp {
     }
 
     fn update_active_filmstrip_status(&mut self) {
-        if let Some(idx) = self.selected_idx {
-            if let Some(item) = self.filmstrip.get_mut(idx) {
+        if let Some(idx) = self.selected_idx
+            && let Some(item) = self.filmstrip.get_mut(idx) {
                 item.rating = self.doc.rating;
                 item.pick_flag = self.doc.pick_flag;
                 item.has_edits = true;
@@ -2383,7 +2376,6 @@ impl RawSuiteDevelopApp {
                     Some(_) => ExportStatus::Stale,
                 };
             }
-        }
     }
 
     fn mark_dirty_and_push_history(&mut self, coalesce_group: Option<&str>) {
@@ -2510,450 +2502,6 @@ impl RawSuiteDevelopApp {
         self.flush_current_doc_to_sidecar(true);
     }
 
-    pub(super) fn clear_exported_flag(&mut self) {
-        if self.doc.last_exported_at.is_none() {
-            return;
-        }
-        self.doc.last_exported_at = None;
-        self.doc_dirty = true;
-        self.update_active_filmstrip_status();
-        self.flush_current_doc_to_sidecar(false);
-        self.show_toast("Cleared exported flag", false);
-    }
-
-    fn export_current_to_path(&mut self, format: ExportFormat, out_path: &Path) -> bool {
-        let (Some(ctx), Some(loaded)) = (&self.gpu_ctx, &self.loaded) else {
-            self.show_toast("No image loaded to export", true);
-            return false;
-        };
-        let gpu_ctx = ctx.clone();
-        let raw = Arc::clone(&loaded.raw);
-        let source_path = loaded.path.clone();
-        let mut ai_params = self.doc.develop.ai_denoise.clone();
-        ai_params.model_id = self.settings.ai_denoise_model_id.clone();
-        let mut ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
-        ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
-        let use_gpu_for_ai = self.settings.use_gpu_for_ai;
-        let masks = self.doc.masks.clone();
-        let crop = self.doc.crop.clone();
-        let global_develop = self.doc.develop.clone();
-        let tone_mapper = self.doc.tone_mapper;
-        let working_space = self.settings.working_space;
-        if ai_params.enabled && !is_supported_ai_denoise_model_id(&ai_params.model_id) {
-            self.show_toast(
-                format!(
-                    "This edit requires unavailable AI model '{}'.",
-                    ai_params.model_id
-                ),
-                true,
-            );
-            return false;
-        }
-        if ai_sharpen_params.enabled && !is_supported_ai_sharpen_model_id(&ai_sharpen_params.model_id)
-        {
-            self.show_toast(
-                format!(
-                    "This edit requires unavailable AI model '{}'.",
-                    ai_sharpen_params.model_id
-                ),
-                true,
-            );
-            return false;
-        }
-        let ai_mask_layers = match ai_denoise_mask_layers(&ai_params, &self.doc.masks) {
-            Ok(mask_layers) => mask_layers,
-            Err(error) if ai_params.enabled => {
-                self.show_toast(error, true);
-                return false;
-            }
-            Err(_) => Vec::new(),
-        };
-        let sharpen_mask_ids = ai_sharpen_params.effective_mask_ids();
-        let ai_sharpen_mask_layers =
-            match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
-                Ok(mask_layers) => mask_layers,
-                Err(error) if ai_sharpen_params.enabled => {
-                    self.show_toast(error, true);
-                    return false;
-                }
-                Err(_) => Vec::new(),
-            };
-        let out_path_buf = out_path.to_path_buf();
-        let tile_size = self.settings.export_tile_size;
-        let uniforms = DevelopUniforms::from_params(
-            &self.doc.develop,
-            &self.doc.crop,
-            self.doc.tone_mapper,
-            self.settings.working_space,
-            raw.width,
-            raw.height,
-        );
-        let job = QueuedExportJob {
-            format,
-            gpu_ctx,
-            raw,
-            source_path,
-            out_path_buf,
-            ai_params,
-            ai_sharpen_params,
-            use_gpu_for_ai,
-            ai_mask_layers,
-            ai_sharpen_mask_layers,
-            masks,
-            crop,
-            global_develop,
-            tone_mapper,
-            working_space,
-            tile_size,
-            uniforms,
-        };
-        if self.is_exporting {
-            let name = job
-                .out_path_buf
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("image")
-                .to_string();
-            self.export_queue.push_back(job);
-            self.show_toast(
-                format!("Queued {name} ({} in queue)", self.export_queue.len()),
-                false,
-            );
-            return true;
-        }
-        self.start_export_job(job)
-    }
-
-    fn start_export_job(&mut self, job: QueuedExportJob) -> bool {
-        let QueuedExportJob {
-            format,
-            gpu_ctx,
-            raw,
-            source_path,
-            out_path_buf,
-            ai_params,
-            ai_sharpen_params,
-            use_gpu_for_ai,
-            ai_mask_layers,
-            ai_sharpen_mask_layers,
-            masks,
-            crop,
-            global_develop,
-            tone_mapper,
-            working_space,
-            tile_size,
-            uniforms,
-        } = job;
-        let tx = self.export_tx.clone();
-        let egui_ctx = self.egui_ctx.clone();
-        let name = out_path_buf
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("image")
-            .to_string();
-
-        self.is_exporting = true;
-        self.active_export_name = Some(name.clone());
-        self.export_started_at = Instant::now();
-        if let Ok(mut prog) = self.export_progress.lock() {
-            *prog = ExportProgress {
-                stage: "Preparing RAW",
-                completed: 0,
-                total: 0,
-                stage_started_at: Instant::now(),
-            };
-        }
-        let export_progress = Arc::clone(&self.export_progress);
-        self.show_toast(format!("Exporting {name} in background..."), false);
-
-        let spawn_result = std::thread::Builder::new()
-            .name("rawsuite-develop-export".into())
-            .spawn(move || {
-                let t0 = Instant::now();
-                let pipe = ProxyPipeline::new(&gpu_ctx);
-                let xyz = if ai_params.enabled || ai_sharpen_params.enabled {
-                    (|| {
-                        let cancel = AtomicBool::new(false);
-                        let mut linear_rgb = raw.data.clone();
-                        if ai_params.enabled {
-                            if let Ok(mut prog) = export_progress.lock() {
-                                *prog = ExportProgress {
-                                    stage: "AI Denoise",
-                                    completed: 0,
-                                    total: 1,
-                                    stage_started_at: Instant::now(),
-                                };
-                            }
-                            egui_ctx.request_repaint();
-                            let denoised_rgb = ai_worker::run_ai_denoise(
-                                &ai_params.model_id,
-                                use_gpu_for_ai,
-                                &linear_rgb,
-                                raw.width,
-                                raw.height,
-                                ai_params.strength,
-                                &cancel,
-                                &mut |completed, total| {
-                                    if let Ok(mut prog) = export_progress.lock() {
-                                        prog.completed = completed;
-                                        prog.total = total;
-                                    }
-                                    egui_ctx.request_repaint();
-                                },
-                            )?;
-                            linear_rgb = if !ai_mask_layers.is_empty() {
-                                let mask = ai_worker::combine_mask_layers_coverage(
-                                    &ai_mask_layers,
-                                    raw.width,
-                                    raw.height,
-                                )?;
-                                apply_masked_rgb(&linear_rgb, &denoised_rgb, &mask)
-                                    .map_err(|error| error.to_string())?
-                            } else {
-                                denoised_rgb
-                            };
-                        }
-                        if ai_sharpen_params.enabled {
-                            if let Ok(mut prog) = export_progress.lock() {
-                                *prog = ExportProgress {
-                                    stage: "AI Sharpen",
-                                    completed: 0,
-                                    total: 1,
-                                    stage_started_at: Instant::now(),
-                                };
-                            }
-                            egui_ctx.request_repaint();
-                            let sharpened_rgb = ai_worker::run_ai_sharpen(
-                                &ai_sharpen_params.model_id,
-                                use_gpu_for_ai,
-                                &linear_rgb,
-                                raw.width,
-                                raw.height,
-                                ai_sharpen_params.strength,
-                                &cancel,
-                                &mut |completed, total| {
-                                    if let Ok(mut prog) = export_progress.lock() {
-                                        prog.completed = completed;
-                                        prog.total = total;
-                                    }
-                                    egui_ctx.request_repaint();
-                                },
-                            )?;
-                            linear_rgb = if !ai_sharpen_mask_layers.is_empty() {
-                                let mask = ai_worker::combine_mask_layers_coverage(
-                                    &ai_sharpen_mask_layers,
-                                    raw.width,
-                                    raw.height,
-                                )?;
-                                apply_masked_rgb(&linear_rgb, &sharpened_rgb, &mask)
-                                    .map_err(|error| error.to_string())?
-                            } else {
-                                sharpened_rgb
-                            };
-                        }
-                        raw.linear_rgb_to_xyz_rgba_f32(&linear_rgb)
-                    })()
-                } else {
-                    Ok(raw.to_xyz_rgba_f32())
-                };
-                let (width, height, error) = match xyz {
-                    Err(error) => (
-                        raw.width,
-                        raw.height,
-                        Some(if ai_params.enabled || ai_sharpen_params.enabled {
-                            format!("AI export failed: {error}")
-                        } else {
-                            format!("Export preparation failed: {error}")
-                        }),
-                    ),
-                    Ok(xyz) => {
-                        if let Ok(mut prog) = export_progress.lock() {
-                            *prog = ExportProgress {
-                                stage: "GPU Tiled Render",
-                                completed: 0,
-                                total: 0,
-                                stage_started_at: Instant::now(),
-                            };
-                        }
-                        egui_ctx.request_repaint();
-                        let tiled = TiledPipeline::new(&pipe);
-                        let rendered = (|| {
-                            let prepared = tiled
-                                .prepare_full_res_export(xyz, raw.width, raw.height, &uniforms)
-                                .map_err(|error| error.to_string())?;
-                            let mut rendered = tiled
-                                .render_prepared_export_rgba8(
-                                    &gpu_ctx, &prepared, tile_size, &uniforms,
-                                )
-                                .map_err(|error| error.to_string())?;
-                            let default_develop = DevelopParams::default();
-                            for mask in masks
-                                .iter()
-                                .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
-                            {
-                                let coverage = rasterize_mask_layer_for_output(
-                                    mask,
-                                    raw.width,
-                                    raw.height,
-                                    prepared.width,
-                                    prepared.height,
-                                    &crop,
-                                )
-                                .map_err(|error| error.to_string())?;
-                                let effective_develop =
-                                    combine_develop_params(&global_develop, &mask.develop_override);
-                                let local_uniforms = DevelopUniforms::from_params(
-                                    &effective_develop,
-                                    &crop,
-                                    tone_mapper,
-                                    working_space,
-                                    raw.width,
-                                    raw.height,
-                                );
-                                let local = tiled
-                                    .render_prepared_export_rgba8(
-                                        &gpu_ctx,
-                                        &prepared,
-                                        tile_size,
-                                        &local_uniforms,
-                                    )
-                                    .map_err(|error| error.to_string())?;
-                                if local.width != rendered.width || local.height != rendered.height
-                                {
-                                    return Err(format!(
-                                        "Local mask '{}' rendered at unexpected dimensions.",
-                                        mask.label
-                                    ));
-                                }
-                                rendered.rgba8 =
-                                    apply_masked_rgba8(&rendered.rgba8, &local.rgba8, &coverage)
-                                        .map_err(|error| error.to_string())?;
-                            }
-                            Ok::<_, String>(rendered)
-                        })();
-                        match rendered {
-                            Ok(rendered) => match export_image(
-                                &rendered.rgba8,
-                                rendered.width,
-                                rendered.height,
-                                format,
-                                &out_path_buf,
-                            ) {
-                                Ok(()) => {
-                                    let _ = copy_exif_from_source(&source_path, &out_path_buf);
-                                    (rendered.width, rendered.height, None)
-                                }
-                                Err(e) => (
-                                    rendered.width,
-                                    rendered.height,
-                                    Some(format!("Export failed: {e}")),
-                                ),
-                            },
-                            Err(err) => (
-                                raw.width,
-                                raw.height,
-                                Some(format!("GPU export render failed: {err}")),
-                            ),
-                        }
-                    }
-                };
-                let _ = tx.send(ExportResult {
-                    source_path,
-                    out_path: out_path_buf,
-                    width,
-                    height,
-                    elapsed_ms: t0.elapsed().as_secs_f32() * 1000.0,
-                    error,
-                    exported_at: Utc::now(),
-                });
-                egui_ctx.request_repaint();
-            });
-        if let Err(error) = spawn_result {
-            self.is_exporting = false;
-            self.active_export_name = None;
-            self.show_toast(format!("Unable to start export worker: {error}"), true);
-            return false;
-        }
-        true
-    }
-
-    fn poll_export_responses(&mut self) {
-        while let Ok(res) = self.export_rx.try_recv() {
-            self.is_exporting = false;
-            self.active_export_name = None;
-            if let Some(err) = res.error {
-                self.show_toast(err, true);
-                continue;
-            }
-            if res.source_path == self.doc.source_path {
-                self.doc.last_exported_at = Some(if res.exported_at >= self.doc.modified_at {
-                    res.exported_at
-                } else {
-                    self.doc.modified_at
-                });
-                self.doc_dirty = true;
-                self.flush_current_doc_to_sidecar(false);
-            } else if let Ok(Some(mut doc)) = load_edit_document(&res.source_path) {
-                doc.last_exported_at = Some(if res.exported_at >= doc.modified_at {
-                    res.exported_at
-                } else {
-                    doc.modified_at
-                });
-                let _ = save_edit_document(&res.source_path, &doc);
-                if let Some(item) = self
-                    .filmstrip
-                    .iter_mut()
-                    .find(|it| it.path == res.source_path)
-                {
-                    item.export_status = ExportStatus::Exported;
-                }
-            }
-            self.thumb_textures.remove(&res.out_path);
-            if let Ok(canon) = res.out_path.canonicalize() {
-                self.thumb_textures.remove(&canon);
-            }
-            self.thumb_generation.fetch_add(1, Ordering::SeqCst);
-            self.last_folder_watch = Instant::now() - Duration::from_secs(10);
-            self.show_toast(
-                format!(
-                    "Exported {} ({}x{}) in {:.0} ms",
-                    res.out_path.display(),
-                    res.width,
-                    res.height,
-                    res.elapsed_ms
-                ),
-                false,
-            );
-        }
-        if !self.is_exporting
-            && let Some(next_job) = self.export_queue.pop_front()
-        {
-            self.start_export_job(next_job);
-        }
-    }
-
-    fn export_current_full_res(&mut self, format: ExportFormat) {
-        let Some(loaded) = &self.loaded else {
-            self.show_toast("No image loaded to export", true);
-            return;
-        };
-
-        let default_name = loaded
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("export");
-        let ext = format.default_extension();
-        let Some(out_path) = rfd::FileDialog::new()
-            .set_file_name(format!("{default_name}_develop.{ext}"))
-            .add_filter(ext.to_uppercase(), &[ext])
-            .save_file()
-        else {
-            return;
-        };
-        self.export_current_to_path(format, &out_path);
-    }
-
     fn visible_filmstrip_indices(&self) -> Vec<usize> {
         self.filmstrip
             .iter()
@@ -3000,11 +2548,10 @@ impl RawSuiteDevelopApp {
                         let p = &paths[0];
                         if p.is_dir() {
                             self.open_folder_tab(p, None, true);
-                        } else if p.is_file() {
-                            if let Some(parent) = p.parent() {
+                        } else if p.is_file()
+                            && let Some(parent) = p.parent() {
                                 self.open_folder_tab(parent, Some(p), true);
                             }
-                        }
                     } else if !paths.is_empty() {
                         let files: Vec<PathBuf> = paths
                             .into_iter()
@@ -3020,94 +2567,6 @@ impl RawSuiteDevelopApp {
                 }
             }
         }
-    }
-    fn resolve_export_path(&self, src_path: &Path) -> PathBuf {
-        let ed = &self.export_dialog;
-        let fmt = match ed.format_kind {
-            ExportFormatKind::Jpeg => ExportFormat::Jpeg {
-                quality: ed.jpeg_quality,
-            },
-            ExportFormatKind::Png => ExportFormat::Png,
-            ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
-            ExportFormatKind::Dng => ExportFormat::Dng,
-        };
-        let ext = fmt.default_extension();
-        let stem = src_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("export");
-        let folder_name = src_path
-            .parent()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("Photos");
-        let dt = self
-            .loaded
-            .as_ref()
-            .and_then(|l| l.raw.metadata.date_taken)
-            .unwrap_or_else(Utc::now);
-        let date_str = dt.format("%Y-%m-%d").to_string();
-        let year_str = dt.format("%Y").to_string();
-        let month_str = dt.format("%m").to_string();
-        let day_str = dt.format("%d").to_string();
-        let camera_str = self
-            .loaded
-            .as_ref()
-            .map(|l| l.raw.metadata.camera_model.trim())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Camera")
-            .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-        let iso_str = self
-            .loaded
-            .as_ref()
-            .and_then(|l| l.raw.metadata.iso)
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "100".to_string());
-
-        let expand = |tpl: &str| -> String {
-            tpl.replace("{name}", stem)
-                .replace("{ext}", ext)
-                .replace("{folder}", folder_name)
-                .replace("{date}", &date_str)
-                .replace("{year}", &year_str)
-                .replace("{month}", &month_str)
-                .replace("{day}", &day_str)
-                .replace("{camera}", &camera_str)
-                .replace("{iso}", &iso_str)
-        };
-
-        let src_dir = src_path.parent().unwrap_or_else(|| Path::new("."));
-        let dir = match ed.target_mode {
-            ExportTargetDirMode::SourceFolder => src_dir.to_path_buf(),
-            ExportTargetDirMode::Subfolder => {
-                let sub = expand(ed.subfolder_template.trim());
-                if sub.is_empty() {
-                    src_dir.to_path_buf()
-                } else {
-                    src_dir.join(sub)
-                }
-            }
-            ExportTargetDirMode::SpecificFolder => {
-                let spec = expand(ed.specific_dir.trim());
-                if spec.is_empty() {
-                    src_dir.to_path_buf()
-                } else {
-                    PathBuf::from(spec)
-                }
-            }
-        };
-
-        let mut base_name = expand(ed.filename_template.trim());
-        if base_name.is_empty() {
-            base_name = format!("{stem}_develop");
-        }
-        let mut candidate = dir.join(format!("{base_name}.{ext}"));
-        let mut idx = 1_u32;
-        while candidate.exists() && idx < 1000 {
-            candidate = dir.join(format!("{base_name}_{idx}.{ext}"));
-            idx += 1;
-        }
-        candidate
     }
 }
 
@@ -3927,12 +3386,11 @@ impl eframe::App for RawSuiteDevelopApp {
                                         .hint_text("Choose target directory...")
                                         .desired_width(290.0),
                                     );
-                                    if ui.button("Browse...").clicked() {
-                                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                    if ui.button("Browse...").clicked()
+                                        && let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                             self.export_dialog.specific_dir =
                                                 dir.to_string_lossy().to_string();
                                         }
-                                    }
                                 });
                             }
                         }
@@ -3999,11 +3457,10 @@ impl eframe::App for RawSuiteDevelopApp {
                 open = false;
             }
             self.show_export_modal = open;
-            if let Some((fmt, out_path)) = trigger_export {
-                if self.export_current_to_path(fmt, &out_path) {
+            if let Some((fmt, out_path)) = trigger_export
+                && self.export_current_to_path(fmt, &out_path) {
                     self.show_export_modal = false;
                 }
-            }
         }
 
         if let Some(trash_path) = self.pending_trash_path.clone() {
@@ -4179,11 +3636,10 @@ impl RawSuiteDevelopApp {
                     next.maximized = maximized;
                 }
                 if !next.maximized {
-                    if let Some(inner) = vp.inner_rect {
-                        if inner.width() >= 300.0 && inner.height() >= 200.0 {
+                    if let Some(inner) = vp.inner_rect
+                        && inner.width() >= 300.0 && inner.height() >= 200.0 {
                             next.window_size = [inner.width(), inner.height()];
                         }
-                    }
                     if let Some(outer) = vp.outer_rect {
                         next.window_pos = Some([outer.min.x, outer.min.y]);
                     }
@@ -4237,228 +3693,6 @@ impl Drop for RawSuiteDevelopApp {
     }
 }
 
-fn load_splash_logo(ctx: &egui::Context) -> Option<TextureHandle> {
-    let icon = eframe::icon_data::from_png_bytes(APP_ICON_512).ok()?;
-    let color_img = egui::ColorImage::from_rgba_unmultiplied(
-        [icon.width as usize, icon.height as usize],
-        &icon.rgba,
-    );
-    Some(ctx.load_texture(
-        "rawsuite_develop_splash_logo",
-        color_img,
-        egui::TextureOptions::LINEAR,
-    ))
-}
-
-fn default_tone_mapper_for_path(path: &Path, raw_default: ToneMapperChoice) -> ToneMapperChoice {
-    if is_raw_extension(path) {
-        raw_default
-    } else {
-        ToneMapperChoice::Neutral
-    }
-}
-
-fn windows_explorer_path(path: &Path) -> String {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let s = resolved.to_string_lossy();
-    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    stripped.replace('/', "\\")
-}
-
-fn open_folder_in_explorer(dir: &Path) {
-    #[cfg(target_os = "windows")]
-    {
-        let win_path = windows_explorer_path(dir);
-        let _ = std::process::Command::new("explorer")
-            .arg(&win_path)
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(dir).spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-    }
-}
-
-fn reveal_file_in_explorer(path: &Path) {
-    #[cfg(target_os = "windows")]
-    {
-        let win_path = windows_explorer_path(path);
-        let _ = std::process::Command::new("explorer")
-            .arg("/select,")
-            .arg(&win_path)
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open")
-            .args(["-R", &path.to_string_lossy()])
-            .spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(parent) = path.parent() {
-            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-        }
-    }
-}
-
-fn empty_doc(path: PathBuf) -> EditDocument {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("demo")
-        .to_string();
-    EditDocument::new(
-        path,
-        SourceId {
-            filename: name,
-            file_size: 0,
-            partial_hash: [0; 16],
-        },
-    )
-}
-
-fn find_filmstrip_index(items: &[FilmstripItem], target: &Path) -> Option<usize> {
-    if let Some(pos) = items.iter().position(|it| it.path == target) {
-        return Some(pos);
-    }
-    if let Ok(target_canon) = target.canonicalize() {
-        if let Some(pos) = items
-            .iter()
-            .position(|it| it.path.canonicalize().ok().as_ref() == Some(&target_canon))
-        {
-            return Some(pos);
-        }
-    }
-    let target_name = target.file_name()?.to_string_lossy();
-    items
-        .iter()
-        .position(|it| it.filename.eq_ignore_ascii_case(&target_name))
-}
-
-fn compute_fit_zoom(avail: Vec2, img_w: u32, img_h: u32) -> f32 {
-    if img_w == 0 || img_h == 0 {
-        return 1.0;
-    }
-    let zx = (avail.x - 24.0).max(32.0) / img_w as f32;
-    let zy = (avail.y - 24.0).max(32.0) / img_h as f32;
-    zx.min(zy).min(2.0)
-}
-
-fn apply_darkroom_theme(ctx: &egui::Context, backdrop: BackdropMode) {
-    let mut visuals = match backdrop {
-        BackdropMode::Light => egui::Visuals::light(),
-        BackdropMode::Dark | BackdropMode::Neutral18Gray => egui::Visuals::dark(),
-    };
-    if backdrop != BackdropMode::Light {
-        visuals.panel_fill = Color32::from_rgb(0x1E, 0x1E, 0x1E);
-        visuals.window_fill = Color32::from_rgb(0x1E, 0x1E, 0x1E);
-        visuals.extreme_bg_color = Color32::from_rgb(0x14, 0x14, 0x14);
-    }
-    ctx.set_visuals(visuals);
-}
-
-fn draw_histogram(ui: &mut egui::Ui, bins: &HistogramBins) {
-    let desired = Vec2::new(ui.available_width(), 88.0);
-    let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
-    let painter = ui.painter_at(rect);
-
-    painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(20, 20, 20));
-    painter.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0, Color32::from_gray(55)),
-        egui::StrokeKind::Inside,
-    );
-
-    // Ignore extreme clipping bins 0 and 255 for vertical normalization so histogram remains legible
-    let max_val = (1..255)
-        .flat_map(|i| [bins.red[i], bins.green[i], bins.blue[i], bins.luma[i]])
-        .max()
-        .unwrap_or(1)
-        .max(1) as f32;
-
-    let draw_channel = |counts: &[u32; 256], color: Color32| {
-        let mut points = Vec::with_capacity(256);
-        for (i, &c) in counts.iter().enumerate() {
-            let x = rect.left() + (i as f32 / 255.0) * rect.width();
-            let norm = (c as f32 / max_val).min(1.0);
-            let y = rect.bottom() - norm * (rect.height() - 6.0) - 2.0;
-            points.push(Pos2::new(x, y));
-        }
-        painter.add(egui::Shape::line(points, Stroke::new(1.2, color)));
-    };
-
-    draw_channel(
-        &bins.luma,
-        Color32::from_rgba_unmultiplied(210, 210, 210, 140),
-    );
-    draw_channel(&bins.red, Color32::from_rgba_unmultiplied(235, 80, 80, 190));
-    draw_channel(
-        &bins.green,
-        Color32::from_rgba_unmultiplied(80, 215, 110, 190),
-    );
-    draw_channel(
-        &bins.blue,
-        Color32::from_rgba_unmultiplied(85, 150, 245, 190),
-    );
-}
-
-fn builtin_presets() -> Vec<(&'static str, DevelopParams)> {
-    vec![
-        ("Neutral Default", DevelopParams::default()),
-        (
-            "AgX Punchy Contrast",
-            DevelopParams {
-                contrast: 25.0,
-                highlights: -20.0,
-                shadows: 15.0,
-                vibrance: 18.0,
-                ..Default::default()
-            },
-        ),
-        (
-            "Warm Golden Hour",
-            DevelopParams {
-                white_balance: rawsuite_develop_core::WhiteBalance {
-                    temperature: 6600.0,
-                    tint: 8.0,
-                },
-                exposure: 0.25,
-                highlights: -25.0,
-                shadows: 20.0,
-                vibrance: 22.0,
-                ..Default::default()
-            },
-        ),
-        (
-            "Moody Low-Key",
-            DevelopParams {
-                exposure: -0.4,
-                contrast: 30.0,
-                highlights: -35.0,
-                blacks: -25.0,
-                saturation: -15.0,
-                ..Default::default()
-            },
-        ),
-        (
-            "Monochrome Classic",
-            DevelopParams {
-                contrast: 35.0,
-                highlights: -15.0,
-                shadows: 10.0,
-                saturation: -100.0,
-                ..Default::default()
-            },
-        ),
-    ]
-}
-
 #[allow(dead_code)]
 fn _keep_unused_imports_clean(_: ColorLabel, _: HashSet<u8>) {}
 
@@ -4469,8 +3703,10 @@ mod tests {
     #[test]
     fn unchecked_mask_local_edits_are_ignored_for_render_and_export() {
         let default_develop = DevelopParams::default();
-        let mut edited = DevelopParams::default();
-        edited.exposure = 1.25;
+        let edited = DevelopParams {
+            exposure: 1.25,
+            ..Default::default()
+        };
         let mut mask = MaskLayer {
             id: 9,
             label: "Sky".into(),

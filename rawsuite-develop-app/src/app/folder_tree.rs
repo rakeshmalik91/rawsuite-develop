@@ -1,11 +1,18 @@
 use super::*;
 
+#[derive(Default)]
+struct DirTreeRenderState {
+    open_in_active: Option<PathBuf>,
+    open_in_new_tab: Option<PathBuf>,
+    move_drop: Option<(PathBuf, PathBuf)>,
+    paste_to_dir: Option<PathBuf>,
+    expanded_this_frame: bool,
+    scrolled_to_current: bool,
+}
+
 impl RawSuiteDevelopApp {
     pub(super) fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
-        let mut open_in_active: Option<PathBuf> = None;
-        let mut open_in_new_tab: Option<PathBuf> = None;
-        let mut move_drop: Option<(PathBuf, PathBuf)> = None;
-        let mut paste_to_dir: Option<PathBuf> = None;
+        let mut tree_state = DirTreeRenderState::default();
 
         // Roots: current folder's drive/root + common Windows drives or "/"
         let mut roots: Vec<PathBuf> = Vec::new();
@@ -29,8 +36,6 @@ impl RawSuiteDevelopApp {
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
 
         let tree_h = self.ui_state.folder_tree_height.clamp(100.0, 600.0);
-        let mut expanded_this_frame = false;
-        let mut scrolled_to_current = false;
         egui::ScrollArea::both()
             .wheel_scroll_multiplier(Vec2::new(10.0, 10.0))
             .id_salt("br_folder_tree_scroll")
@@ -43,13 +48,8 @@ impl RawSuiteDevelopApp {
                         ui,
                         &root,
                         cur_canon.as_deref(),
-                        &mut open_in_active,
-                        &mut open_in_new_tab,
-                        &mut move_drop,
-                        &mut paste_to_dir,
                         0,
-                        &mut expanded_this_frame,
-                        &mut scrolled_to_current,
+                        &mut tree_state,
                     );
                 }
             });
@@ -79,19 +79,19 @@ impl RawSuiteDevelopApp {
             self.ui_state_dirty = true;
         }
 
-        if let Some(folder) = open_in_active {
+        if let Some(folder) = tree_state.open_in_active {
             self.open_folder(&folder, None);
         }
-        if let Some(folder) = open_in_new_tab {
+        if let Some(folder) = tree_state.open_in_new_tab {
             self.open_folder_tab(&folder, None, true);
         }
-        if let Some((src, dest_dir)) = move_drop {
+        if let Some((src, dest_dir)) = tree_state.move_drop {
             self.move_file_to_folder(&src, &dest_dir);
         }
-        if let Some(dest_dir) = paste_to_dir {
+        if let Some(dest_dir) = tree_state.paste_to_dir {
             self.paste_file_to_folder(&dest_dir);
         }
-        if expanded_this_frame {
+        if tree_state.expanded_this_frame {
             self.scroll_folder_tree_to_active = true;
             ui.ctx().request_repaint();
         } else {
@@ -132,18 +132,13 @@ impl RawSuiteDevelopApp {
         info
     }
 
-    pub(super) fn render_dir_node(
+    fn render_dir_node(
         &mut self,
         ui: &mut egui::Ui,
         dir: &Path,
         cur_canon: Option<&Path>,
-        open_in_active: &mut Option<PathBuf>,
-        open_in_new_tab: &mut Option<PathBuf>,
-        move_drop: &mut Option<(PathBuf, PathBuf)>,
-        paste_to_dir: &mut Option<PathBuf>,
         depth: usize,
-        expanded_this_frame: &mut bool,
-        scrolled_to_current: &mut bool,
+        tree_state: &mut DirTreeRenderState,
     ) {
         if depth > 6 {
             return;
@@ -175,7 +170,7 @@ impl RawSuiteDevelopApp {
         if self.scroll_folder_tree_to_active && is_ancestor && !state.is_open() {
             state.set_open(true);
             state.store(ui.ctx());
-            *expanded_this_frame = true;
+            tree_state.expanded_this_frame = true;
         }
 
         let has_paste_file = self.has_pasteable_file();
@@ -191,7 +186,7 @@ impl RawSuiteDevelopApp {
             let btn = ui.selectable_label(is_current, txt);
             if is_current && self.scroll_folder_tree_to_active {
                 btn.scroll_to_me(Some(egui::Align::Center));
-                *scrolled_to_current = true;
+                tree_state.scrolled_to_current = true;
             }
             if btn.dnd_hover_payload::<PathBuf>().is_some() {
                 ui.painter().rect_stroke(
@@ -202,32 +197,32 @@ impl RawSuiteDevelopApp {
                 );
             }
             if let Some(dropped_path) = btn.dnd_release_payload::<PathBuf>() {
-                *move_drop = Some(((*dropped_path).clone(), dir.to_path_buf()));
+                tree_state.move_drop = Some(((*dropped_path).clone(), dir.to_path_buf()));
             }
             if btn.clicked() {
                 if photo_count == 0 && has_children {
                     toggle_expand = true;
                 } else if photo_count > 0 {
-                    *open_in_active = Some(dir.to_path_buf());
+                    tree_state.open_in_active = Some(dir.to_path_buf());
                 }
             }
             if btn.middle_clicked() {
-                *open_in_new_tab = Some(dir.to_path_buf());
+                tree_state.open_in_new_tab = Some(dir.to_path_buf());
             }
             btn.context_menu(|ui| {
                 if ui.button("Open in Active Tab").clicked() {
-                    *open_in_active = Some(dir.to_path_buf());
+                    tree_state.open_in_active = Some(dir.to_path_buf());
                     ui.close();
                 }
                 if ui.button("Open in New Tab").clicked() {
-                    *open_in_new_tab = Some(dir.to_path_buf());
+                    tree_state.open_in_new_tab = Some(dir.to_path_buf());
                     ui.close();
                 }
                 if ui
                     .add_enabled(has_paste_file, egui::Button::new("📋 Paste File"))
                     .clicked()
                 {
-                    *paste_to_dir = Some(dir.to_path_buf());
+                    tree_state.paste_to_dir = Some(dir.to_path_buf());
                     ui.close();
                 }
                 ui.separator();
@@ -243,13 +238,8 @@ impl RawSuiteDevelopApp {
                     ui,
                     &child,
                     cur_canon,
-                    open_in_active,
-                    open_in_new_tab,
-                    move_drop,
-                    paste_to_dir,
                     depth + 1,
-                    expanded_this_frame,
-                    scrolled_to_current,
+                    tree_state,
                 );
             }
         });
@@ -293,12 +283,10 @@ impl RawSuiteDevelopApp {
                 if ui
                     .add_enabled(can_paste, egui::Button::new("Paste"))
                     .clicked()
-                {
-                    if let Some(clip) = self.clipboard_develop.clone() {
+                    && let Some(clip) = self.clipboard_develop.clone() {
                         self.doc.develop = clip;
                         self.mark_dirty_and_push_history(None);
                     }
-                }
             });
 
             ui.add_space(8.0);

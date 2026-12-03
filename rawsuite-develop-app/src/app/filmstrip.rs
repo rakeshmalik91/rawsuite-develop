@@ -247,8 +247,8 @@ impl RawSuiteDevelopApp {
         if let Some(idx) = clicked_idx {
             self.select_index(idx);
         }
-        if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx()) {
-            if let Some(pointer) = ui.ctx().pointer_interact_pos() {
+        if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx())
+            && let Some(pointer) = ui.ctx().pointer_interact_pos() {
                 let name = drag_path
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -262,7 +262,6 @@ impl RawSuiteDevelopApp {
                         });
                     });
             }
-        }
         if let Some((idx, path, op)) = ctx_action {
             match op {
                 "copy" => {

@@ -82,6 +82,7 @@ impl Sharpener {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sharpen_linear_rgb(
         &mut self,
         rgb: &[f32],
@@ -228,12 +229,11 @@ impl Sharpener {
                     }
                 }
 
-                for ty in 0..tile_h {
-                    let wy = window_y[ty];
-                    for tx in 0..tile_w {
+                for (ty, &wy) in window_y.iter().enumerate().take(tile_h) {
+                    for (tx, &wx) in window_x.iter().enumerate().take(tile_w) {
                         let source = ty * padded_w + tx;
                         let target_pixel = (y + ty) * width + x + tx;
-                        let weight = window_x[tx] * wy;
+                        let weight = wx * wy;
                         weight_sum[target_pixel] += weight;
                         for channel in 0..3 {
                             let value = if tile_exploded {
@@ -452,9 +452,9 @@ pub fn deconvolve_linear_rgb_with_progress(
             let orig_lin = srgb_to_linear(l_orig).max(1e-5);
             let target_lin = srgb_to_linear(l_target);
             let gain = (target_lin / orig_lin).clamp(0.25, 3.0);
-            for ch in 0..3 {
-                if pixel[ch] > 0.0 {
-                    pixel[ch] *= gain;
+            for ch in pixel.iter_mut().take(3) {
+                if *ch > 0.0 {
+                    *ch *= gain;
                 }
             }
         });
@@ -545,7 +545,7 @@ mod tests {
         // Neutral gray input must stay neutral (catches DirectML rainbow checkerboard artifacts).
         assert!(
             output
-                .chunks_exact(3)
+                .as_chunks::<3>().0.iter()
                 .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
             "AI sharpen introduced unexpected color divergence on neutral input"
         );
@@ -570,7 +570,7 @@ mod tests {
         let output = sharpen_linear_rgb(&model, &rgb, 640, 640, 0.29, &AtomicBool::new(false))
             .expect("sharpen smooth multi-tile image");
         let max_diff = output
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|p| (p[0] - p[1]).abs().max((p[1] - p[2]).abs()))
             .fold(0.0_f32, f32::max);
         assert!(
@@ -611,7 +611,7 @@ mod tests {
         assert_ne!(output, rgb);
         assert!(
             output
-                .chunks_exact(3)
+                .as_chunks::<3>().0.iter()
                 .all(|p| (p[0] - p[1]).abs() < 1e-5 && (p[1] - p[2]).abs() < 1e-5),
             "Fast deconvolution altered neutral gray balance"
         );

@@ -190,11 +190,7 @@ impl RawSuiteDevelopApp {
             }
         }
 
-        if is_middle_panning {
-            self.dragging_split = false;
-        } else if is_pinching {
-            self.dragging_split = false;
-        } else if mask_painting || mask_segmenting {
+        if is_middle_panning || is_pinching || mask_painting || mask_segmenting {
             self.dragging_split = false;
         } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
@@ -415,8 +411,8 @@ impl RawSuiteDevelopApp {
             self.render_mask_overlay(ui, &painter, img_rect, after_clip_rect, proxy_w, proxy_h);
         }
 
-        if self.ui_state.show_focus_point && !self.crop_mode {
-            if let Some(fp) = focus_point {
+        if self.ui_state.show_focus_point && !self.crop_mode
+            && let Some(fp) = focus_point {
                 let (u, v, bw, bh) = if let Some(cr) = &self.doc.crop.region {
                     (
                         (fp.norm_x - cr.x) / cr.width.max(1e-4),
@@ -446,7 +442,6 @@ impl RawSuiteDevelopApp {
                     );
                 }
             }
-        }
 
         if self.crop_mode {
             self.render_crop_overlay(
@@ -511,8 +506,8 @@ impl RawSuiteDevelopApp {
                 });
                 self.mask_stroke_active = true;
             }
-        } else if response.dragged_by(egui::PointerButton::Primary) && self.mask_stroke_active {
-            if let Some(position) = response.interact_pointer_pos()
+        } else if response.dragged_by(egui::PointerButton::Primary) && self.mask_stroke_active
+            && let Some(position) = response.interact_pointer_pos()
                 && interaction_clip.contains(position)
                 && img_rect.contains(position)
                 && let Some(point) = to_source_uv(position)
@@ -528,7 +523,6 @@ impl RawSuiteDevelopApp {
                     stroke.points.push(point);
                 }
             }
-        }
         if response.drag_stopped_by(egui::PointerButton::Primary) && self.mask_stroke_active {
             if let Some(position) = response.interact_pointer_pos()
                 && interaction_clip.contains(position)
@@ -1034,13 +1028,12 @@ impl RawSuiteDevelopApp {
                 // Dragging outside the crop box pans the view cleanly
                 self.pan += response.drag_delta();
             }
-        } else if response.drag_stopped() {
-            if self.crop_drag.take().is_some() {
+        } else if response.drag_stopped()
+            && self.crop_drag.take().is_some() {
                 self.crop_drag_aspect = None;
                 self.crop_fit_pending = true;
                 self.end_drag_if_any();
             }
-        }
 
         // Recompute rect after drag
         let crop_rect = Rect::from_min_size(
@@ -1204,6 +1197,20 @@ fn apply_zoom_at_anchor(
     *pan = (*pan - anchor) * ratio + anchor;
     *zoom = next_zoom;
     true
+}
+
+const COMPARE_SPLIT_LINE_HIT_HALF_WIDTH: f32 = 40.0;
+const COMPARE_SPLIT_HANDLE_HIT_RADIUS: f32 = 48.0;
+
+fn is_near_compare_split(pos: Pos2, split_x: f32, center_y: f32) -> bool {
+    (pos.x - split_x).abs() <= COMPARE_SPLIT_LINE_HIT_HALF_WIDTH
+        || pos.distance(Pos2::new(split_x, center_y)) <= COMPARE_SPLIT_HANDLE_HIT_RADIUS
+}
+
+fn mask_visible_in_overlay(mask: &MaskLayer) -> bool {
+    mask.enabled
+        && matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
+        && (mask.segmentation.is_some() || !mask.brush_strokes.is_empty())
 }
 
 #[cfg(test)]
@@ -1402,18 +1409,4 @@ mod tests {
         mask.enabled = true;
         assert!(mask_visible_in_overlay(&mask));
     }
-}
-
-const COMPARE_SPLIT_LINE_HIT_HALF_WIDTH: f32 = 40.0;
-const COMPARE_SPLIT_HANDLE_HIT_RADIUS: f32 = 48.0;
-
-fn is_near_compare_split(pos: Pos2, split_x: f32, center_y: f32) -> bool {
-    (pos.x - split_x).abs() <= COMPARE_SPLIT_LINE_HIT_HALF_WIDTH
-        || pos.distance(Pos2::new(split_x, center_y)) <= COMPARE_SPLIT_HANDLE_HIT_RADIUS
-}
-
-fn mask_visible_in_overlay(mask: &MaskLayer) -> bool {
-    mask.enabled
-        && matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-        && (mask.segmentation.is_some() || !mask.brush_strokes.is_empty())
 }

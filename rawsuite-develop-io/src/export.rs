@@ -47,11 +47,10 @@ pub fn export_image(
         });
     }
 
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
-    }
 
     let file = File::create(output_path)?;
     let writer = BufWriter::new(file);
@@ -59,7 +58,7 @@ pub fn export_image(
     match format {
         ExportFormat::Jpeg { quality } => {
             let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
-            for px in pixels_rgba8.chunks_exact(4) {
+            for px in pixels_rgba8.as_chunks::<4>().0 {
                 rgb.extend_from_slice(&px[..3]);
             }
             let encoder = JpegEncoder::new_with_quality(writer, quality.clamp(1, 100));
@@ -71,7 +70,7 @@ pub fn export_image(
         }
         ExportFormat::Tiff16 => {
             let mut rgb16 = Vec::with_capacity((width as usize) * (height as usize) * 3);
-            for px in pixels_rgba8.chunks_exact(4) {
+            for px in pixels_rgba8.as_chunks::<4>().0 {
                 rgb16.push((px[0] as u16) * 257);
                 rgb16.push((px[1] as u16) * 257);
                 rgb16.push((px[2] as u16) * 257);
@@ -80,7 +79,7 @@ pub fn export_image(
         }
         ExportFormat::Dng => {
             let mut rgb16 = Vec::with_capacity((width as usize) * (height as usize) * 3);
-            for px in pixels_rgba8.chunks_exact(4) {
+            for px in pixels_rgba8.as_chunks::<4>().0 {
                 for &c in &px[..3] {
                     let lin = rawsuite_develop_core::srgb_to_linear(c as f32 / 255.0);
                     rgb16.push((lin.clamp(0.0, 1.0) * 65535.0).round() as u16);
@@ -112,14 +111,14 @@ pub fn export_image_u16(
     match format {
         ExportFormat::Tiff16 => {
             let mut rgb16 = Vec::with_capacity((width as usize) * (height as usize) * 3);
-            for px in pixels_rgba16.chunks_exact(4) {
+            for px in pixels_rgba16.as_chunks::<4>().0 {
                 rgb16.extend_from_slice(&px[..3]);
             }
             export_rgb16_tiff(&rgb16, width, height, output_path)
         }
         ExportFormat::Dng => {
             let mut rgb16 = Vec::with_capacity((width as usize) * (height as usize) * 3);
-            for px in pixels_rgba16.chunks_exact(4) {
+            for px in pixels_rgba16.as_chunks::<4>().0 {
                 rgb16.extend_from_slice(&px[..3]);
             }
             export_rgb16_dng(&rgb16, width, height, output_path)
@@ -140,11 +139,10 @@ fn export_rgb16_dng(
     height: u32,
     output_path: &Path,
 ) -> Result<(), ExportError> {
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
-    }
     let file = File::create(output_path)?;
     let writer = BufWriter::new(file);
     let mut dng = rawler::dng::writer::DngWriter::new(writer, rawler::dng::DNG_VERSION_V1_4)
@@ -174,11 +172,10 @@ fn export_rgb16_tiff(
     height: u32,
     output_path: &Path,
 ) -> Result<(), ExportError> {
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
-    }
     let file = File::create(output_path)?;
     let writer = BufWriter::new(file);
     let byte_slice: &[u8] = bytemuck_cast_u16_slice(rgb16);
@@ -221,11 +218,10 @@ fn should_copy_exif_field(field: &Field) -> bool {
     {
         return false;
     }
-    if let Value::Undefined(bytes, _) = &field.value {
-        if bytes.len() > 256 {
+    if let Value::Undefined(bytes, _) = &field.value
+        && bytes.len() > 256 {
             return false;
         }
-    }
     true
 }
 

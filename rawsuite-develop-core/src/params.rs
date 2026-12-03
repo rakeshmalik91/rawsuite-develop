@@ -1036,8 +1036,10 @@ mod tests {
         assert!(legacy.constrain_crop_to_image);
         assert!(!legacy.ai_denoise_open);
 
-        let mut state = UiState::default();
-        state.compare_match_crop = false;
+        let state = UiState {
+            compare_match_crop: false,
+            ..Default::default()
+        };
         let serialized = serde_json::to_string(&state).expect("serialize UI state");
         let restored: UiState = serde_json::from_str(&serialized).expect("restore UI state");
         assert!(!restored.compare_match_crop);
@@ -1083,14 +1085,18 @@ mod tests {
 
     #[test]
     fn combine_develop_params_is_additive_and_clamped() {
-        let mut global = DevelopParams::default();
-        global.exposure = 1.5;
-        global.contrast = 20.0;
+        let mut global = DevelopParams {
+            exposure: 1.5,
+            contrast: 20.0,
+            ..Default::default()
+        };
         global.white_balance.temperature = 6500.0;
 
-        let mut delta = DevelopParams::default();
-        delta.exposure = 1.0;
-        delta.contrast = 90.0;
+        let mut delta = DevelopParams {
+            exposure: 1.0,
+            contrast: 90.0,
+            ..Default::default()
+        };
         delta.white_balance.temperature = 6000.0; // +500K delta
 
         let combined = combine_develop_params(&global, &delta);
@@ -1136,16 +1142,36 @@ mod tests {
 
     #[test]
     fn combine_develop_params_clamps_grain_and_color_grain() {
-        let mut global = DevelopParams::default();
-        global.grain = 140.0;
-        global.color_grain = 70.0;
+        let global = DevelopParams {
+            grain: 140.0,
+            color_grain: 70.0,
+            ..Default::default()
+        };
 
-        let mut delta = DevelopParams::default();
-        delta.grain = 90.0;
-        delta.color_grain = 60.0;
+        let delta = DevelopParams {
+            grain: 90.0,
+            color_grain: 60.0,
+            ..Default::default()
+        };
 
         let combined = combine_develop_params(&global, &delta);
         assert_eq!(combined.grain, 200.0);
         assert_eq!(combined.color_grain, 100.0);
+    }
+
+    #[test]
+    fn fullscreen_panels_default_and_partial_deserialization() {
+        let legacy: UiState = serde_json::from_str("{}").expect("empty ui state");
+        assert!(legacy.fullscreen_panels.inspector.open);
+        assert!(!legacy.fullscreen_panels.folders.open);
+        assert!(!legacy.fullscreen_panels.filmstrip.open);
+        assert!(!legacy.fullscreen_panels.tabs.open);
+
+        let partial: UiState =
+            serde_json::from_str(r#"{"fullscreen_panels":{"folders":{"open":true,"pos":[12.0,90.0]}}}"#)
+                .expect("partial ui state");
+        assert!(partial.fullscreen_panels.folders.open);
+        assert_eq!(partial.fullscreen_panels.folders.pos, Some([12.0, 90.0]));
+        assert!(partial.fullscreen_panels.inspector.open);
     }
 }

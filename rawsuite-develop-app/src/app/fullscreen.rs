@@ -129,11 +129,13 @@ impl RawSuiteDevelopApp {
         let mut folders_geo = self.ui_state.fullscreen_panels.folders;
         let folders_changed = show_persisted_fullscreen_window(
             ctx,
-            "develop_fullscreen_folders",
-            "Folders",
-            screen,
-            Pos2::new(screen.left() + 16.0, screen.top() + 82.0),
-            Vec2::new(290.0, 460.0),
+            FullscreenWindowSpec {
+                id: "develop_fullscreen_folders",
+                title: "Folders",
+                screen,
+                default_pos: Pos2::new(screen.left() + 16.0, screen.top() + 82.0),
+                default_size: Vec2::new(290.0, 460.0),
+            },
             &mut folders_geo,
             |ui| self.render_left_drawer(ui),
         );
@@ -142,14 +144,16 @@ impl RawSuiteDevelopApp {
         let mut inspector_geo = self.ui_state.fullscreen_panels.inspector;
         let inspector_changed = show_persisted_fullscreen_window(
             ctx,
-            "develop_fullscreen_inspector",
-            "Develop",
-            screen,
-            Pos2::new(right, screen.top() + 82.0),
-            Vec2::new(
-                340.0,
-                fullscreen_inspector_default_height(screen.height()),
-            ),
+            FullscreenWindowSpec {
+                id: "develop_fullscreen_inspector",
+                title: "Develop",
+                screen,
+                default_pos: Pos2::new(right, screen.top() + 82.0),
+                default_size: Vec2::new(
+                    340.0,
+                    fullscreen_inspector_default_height(screen.height()),
+                ),
+            },
             &mut inspector_geo,
             |ui| self.render_right_inspector(ui),
         );
@@ -158,11 +162,13 @@ impl RawSuiteDevelopApp {
         let mut filmstrip_geo = self.ui_state.fullscreen_panels.filmstrip;
         let filmstrip_changed = show_persisted_fullscreen_window(
             ctx,
-            "develop_fullscreen_filmstrip",
-            "Filmstrip",
-            screen,
-            Pos2::new(screen.left() + 16.0, bottom),
-            Vec2::new((screen.width() * 0.6).clamp(320.0, 900.0), 220.0),
+            FullscreenWindowSpec {
+                id: "develop_fullscreen_filmstrip",
+                title: "Filmstrip",
+                screen,
+                default_pos: Pos2::new(screen.left() + 16.0, bottom),
+                default_size: Vec2::new((screen.width() * 0.6).clamp(320.0, 900.0), 220.0),
+            },
             &mut filmstrip_geo,
             |ui| self.render_filmstrip(ui),
         );
@@ -171,11 +177,13 @@ impl RawSuiteDevelopApp {
         let mut tabs_geo = self.ui_state.fullscreen_panels.tabs;
         let tabs_changed = show_persisted_fullscreen_window(
             ctx,
-            "develop_fullscreen_tabs",
-            "Workspaces",
-            screen,
-            Pos2::new(tabs_left, screen.top() + 82.0),
-            Vec2::new(420.0, 120.0),
+            FullscreenWindowSpec {
+                id: "develop_fullscreen_tabs",
+                title: "Workspaces",
+                screen,
+                default_pos: Pos2::new(tabs_left, screen.top() + 82.0),
+                default_size: Vec2::new(420.0, 120.0),
+            },
             &mut tabs_geo,
             |ui| self.render_tab_strip(ui),
         );
@@ -187,34 +195,40 @@ impl RawSuiteDevelopApp {
     }
 }
 
-fn show_persisted_fullscreen_window(
-    ctx: &egui::Context,
-    id_str: &str,
-    title: &str,
+struct FullscreenWindowSpec<'a> {
+    id: &'a str,
+    title: &'a str,
     screen: Rect,
     default_pos: Pos2,
     default_size: Vec2,
+}
+
+fn clamp_window_pos(pos: [f32; 2], screen: Rect) -> Pos2 {
+    Pos2::new(
+        pos[0].clamp(screen.left(), (screen.right() - 80.0).max(screen.left())),
+        pos[1].clamp(screen.top(), (screen.bottom() - 40.0).max(screen.top())),
+    )
+}
+
+fn show_persisted_fullscreen_window(
+    ctx: &egui::Context,
+    spec: FullscreenWindowSpec<'_>,
     state: &mut FullscreenPanelGeometry,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let mut open = state.open;
     let init_pos = state
         .pos
-        .map(|[x, y]| {
-            Pos2::new(
-                x.clamp(screen.left(), (screen.right() - 80.0).max(screen.left())),
-                y.clamp(screen.top(), (screen.bottom() - 40.0).max(screen.top())),
-            )
-        })
-        .unwrap_or(default_pos);
+        .map(|pos| clamp_window_pos(pos, spec.screen))
+        .unwrap_or(spec.default_pos);
     let init_size = state
         .size
         .map(|[w, h]| Vec2::new(w.max(120.0), h.max(80.0)))
-        .unwrap_or(default_size);
+        .unwrap_or(spec.default_size);
 
     let mut changed = false;
-    if let Some(ir) = egui::Window::new(title)
-        .id(egui::Id::unique(id_str))
+    if let Some(ir) = egui::Window::new(spec.title)
+        .id(egui::Id::unique(spec.id))
         .default_pos(init_pos)
         .default_size(init_size)
         .resizable(true)
@@ -289,5 +303,17 @@ mod tests {
         assert!((fullscreen_inspector_default_height(1000.0) - 800.0).abs() < 1e-3);
         assert!((fullscreen_inspector_default_height(1440.0) - 1152.0).abs() < 1e-3);
         assert_eq!(fullscreen_inspector_default_height(200.0), 240.0);
+    }
+
+    #[test]
+    fn clamp_window_pos_keeps_offscreen_panels_reachable() {
+        let screen = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0));
+        assert_eq!(clamp_window_pos([-200.0, -50.0], screen), Pos2::new(0.0, 0.0));
+        assert_eq!(
+            clamp_window_pos([2500.0, 1400.0], screen),
+            Pos2::new(1840.0, 1040.0)
+        );
+        let tiny = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(50.0, 40.0));
+        assert_eq!(clamp_window_pos([999.0, 999.0], tiny), Pos2::new(10.0, 20.0));
     }
 }

@@ -7,6 +7,10 @@
 
 ---
 
+### 03-12-2026
+
+- [ ] App froze on launch, not reproduced again
+
 ### 01-12-2026
 
 - [x] Add Github Copilot Fusion to co-author in about section of all 3 apps
