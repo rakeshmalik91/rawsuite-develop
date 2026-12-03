@@ -767,6 +767,45 @@ pub struct FocusPoint {
     pub box_h: Option<f32>,
 }
 
+/// Persisted open state, position, and size of a single floating fullscreen panel.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct FullscreenPanelGeometry {
+    pub open: bool,
+    pub pos: Option<[f32; 2]>,
+    pub size: Option<[f32; 2]>,
+}
+
+fn default_open_fullscreen_panel() -> FullscreenPanelGeometry {
+    FullscreenPanelGeometry {
+        open: true,
+        pos: None,
+        size: None,
+    }
+}
+
+/// Persisted state, position, and size of all floating fullscreen panels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FullscreenPanelsState {
+    pub folders: FullscreenPanelGeometry,
+    #[serde(default = "default_open_fullscreen_panel")]
+    pub inspector: FullscreenPanelGeometry,
+    pub filmstrip: FullscreenPanelGeometry,
+    pub tabs: FullscreenPanelGeometry,
+}
+
+impl Default for FullscreenPanelsState {
+    fn default() -> Self {
+        Self {
+            folders: FullscreenPanelGeometry::default(),
+            inspector: default_open_fullscreen_panel(),
+            filmstrip: FullscreenPanelGeometry::default(),
+            tabs: FullscreenPanelGeometry::default(),
+        }
+    }
+}
+
 /// Persisted window geometry, panel layout, component states, and open files/folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -791,6 +830,8 @@ pub struct UiState {
     pub show_filmstrip: bool,
     #[serde(default = "default_filmstrip_height")]
     pub filmstrip_height: f32,
+    #[serde(default)]
+    pub fullscreen_panels: FullscreenPanelsState,
 
     // Collapsible sections
     #[serde(default = "default_true")]
@@ -873,6 +914,7 @@ impl Default for UiState {
             right_inspector_width: default_right_inspector_width(),
             show_filmstrip: true,
             filmstrip_height: default_filmstrip_height(),
+            fullscreen_panels: FullscreenPanelsState::default(),
             folders_open: true,
             folder_tree_height: default_folder_tree_height(),
             presets_open: true,

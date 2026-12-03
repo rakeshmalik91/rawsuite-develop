@@ -697,29 +697,42 @@ impl RawSuiteDevelopApp {
             hdr_export.body(|ui| {
                 let has_image = self.loaded.is_some();
                 if has_image {
-                    match self.doc.last_exported_at {
-                        None => {
-                            ui.label(
-                                RichText::new("○ Not yet exported")
-                                    .size(11.5)
-                                    .weak(),
-                            );
+                    ui.horizontal(|ui| {
+                        match self.doc.last_exported_at {
+                            None => {
+                                ui.label(
+                                    RichText::new("○ Not yet exported")
+                                        .size(11.5)
+                                        .weak(),
+                                );
+                            }
+                            Some(_) if self.doc.modified_at > self.doc.last_exported_at.unwrap() => {
+                                ui.label(
+                                    RichText::new("● Edited since last export")
+                                        .size(11.5)
+                                        .color(Color32::from_rgb(251, 191, 36)),
+                                );
+                            }
+                            Some(_) => {
+                                ui.label(
+                                    RichText::new("✓ Exported (up to date)")
+                                        .size(11.5)
+                                        .color(Color32::from_rgb(52, 211, 153)),
+                                );
+                            }
                         }
-                        Some(_) if self.doc.modified_at > self.doc.last_exported_at.unwrap() => {
-                            ui.label(
-                                RichText::new("● Edited since last export")
-                                    .size(11.5)
-                                    .color(Color32::from_rgb(251, 191, 36)),
-                            );
+                        if self.doc.last_exported_at.is_some() {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(egui::Button::new("Clear").small())
+                                    .on_hover_text("Clear exported flag")
+                                    .clicked()
+                                {
+                                    self.clear_exported_flag();
+                                }
+                            });
                         }
-                        Some(_) => {
-                            ui.label(
-                                RichText::new("✓ Exported (up to date)")
-                                    .size(11.5)
-                                    .color(Color32::from_rgb(52, 211, 153)),
-                            );
-                        }
-                    }
+                    });
                     ui.add_space(4.0);
                 }
                 if ui

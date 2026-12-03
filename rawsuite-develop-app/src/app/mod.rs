@@ -482,7 +482,6 @@ pub struct RawSuiteDevelopApp {
     last_wheel_swipe_at: Instant,
     is_fullscreen: bool,
     fullscreen_changed_this_frame: bool,
-    fullscreen_panels: fullscreen::FullscreenPanelState,
     crop_mode: bool,
     crop_drag: Option<CropDragKind>,
     crop_drag_aspect: Option<f32>,
@@ -743,7 +742,6 @@ impl RawSuiteDevelopApp {
             last_wheel_swipe_at: Instant::now(),
             is_fullscreen: false,
             fullscreen_changed_this_frame: false,
-            fullscreen_panels: fullscreen::FullscreenPanelState::default(),
             crop_mode: false,
             crop_drag: None,
             crop_drag_aspect: None,
@@ -2512,6 +2510,17 @@ impl RawSuiteDevelopApp {
         self.flush_current_doc_to_sidecar(true);
     }
 
+    pub(super) fn clear_exported_flag(&mut self) {
+        if self.doc.last_exported_at.is_none() {
+            return;
+        }
+        self.doc.last_exported_at = None;
+        self.doc_dirty = true;
+        self.update_active_filmstrip_status();
+        self.flush_current_doc_to_sidecar(false);
+        self.show_toast("Cleared exported flag", false);
+    }
+
     fn export_current_to_path(&mut self, format: ExportFormat, out_path: &Path) -> bool {
         let (Some(ctx), Some(loaded)) = (&self.gpu_ctx, &self.loaded) else {
             self.show_toast("No image loaded to export", true);
@@ -4210,7 +4219,6 @@ impl RawSuiteDevelopApp {
         }
         self.is_fullscreen = fullscreen;
         self.fullscreen_changed_this_frame = true;
-        self.fullscreen_panels = fullscreen::FullscreenPanelState::default();
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
     }
 }

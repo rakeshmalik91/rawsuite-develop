@@ -1,22 +1,5 @@
 use super::*;
-
-pub(super) struct FullscreenPanelState {
-    pub folders_open: bool,
-    pub inspector_open: bool,
-    pub filmstrip_open: bool,
-    pub tabs_open: bool,
-}
-
-impl Default for FullscreenPanelState {
-    fn default() -> Self {
-        Self {
-            folders_open: false,
-            inspector_open: true,
-            filmstrip_open: false,
-            tabs_open: false,
-        }
-    }
-}
+use rawsuite_develop_core::FullscreenPanelGeometry;
 
 impl RawSuiteDevelopApp {
     pub(super) fn render_fullscreen_overlays(&mut self, ctx: &egui::Context) {
@@ -103,26 +86,25 @@ impl RawSuiteDevelopApp {
                                 }
                             }
 
-                            toggle_panel_button(
+                            if toggle_panel_button(
                                 ui,
                                 "Folders",
-                                &mut self.fullscreen_panels.folders_open,
-                            );
-                            toggle_panel_button(
+                                &mut self.ui_state.fullscreen_panels.folders.open,
+                            ) || toggle_panel_button(
                                 ui,
                                 "Develop",
-                                &mut self.fullscreen_panels.inspector_open,
-                            );
-                            toggle_panel_button(
+                                &mut self.ui_state.fullscreen_panels.inspector.open,
+                            ) || toggle_panel_button(
                                 ui,
                                 "Filmstrip",
-                                &mut self.fullscreen_panels.filmstrip_open,
-                            );
-                            toggle_panel_button(
+                                &mut self.ui_state.fullscreen_panels.filmstrip.open,
+                            ) || toggle_panel_button(
                                 ui,
                                 "Workspaces",
-                                &mut self.fullscreen_panels.tabs_open,
-                            );
+                                &mut self.ui_state.fullscreen_panels.tabs.open,
+                            ) {
+                                self.ui_state_dirty = true;
+                            }
 
                             if touch_button(ui, "Exit", true).clicked() {
                                 self.set_fullscreen(ctx, false);
@@ -144,53 +126,121 @@ impl RawSuiteDevelopApp {
         let bottom = (screen.bottom() - 250.0).max(screen.top() + 80.0);
         let tabs_left = (screen.center().x - 210.0).max(screen.left() + 16.0);
 
-        let mut folders_open = self.fullscreen_panels.folders_open;
-        egui::Window::new("Folders")
-            .id(egui::Id::unique("develop_fullscreen_folders"))
-            .default_pos(Pos2::new(screen.left() + 16.0, screen.top() + 82.0))
-            .default_size(Vec2::new(290.0, 460.0))
-            .resizable(true)
-            .movable(true)
-            .open(&mut folders_open)
-            .show(ctx, |ui| self.render_left_drawer(ui));
-        self.fullscreen_panels.folders_open = folders_open;
+        let mut folders_geo = self.ui_state.fullscreen_panels.folders;
+        let folders_changed = show_persisted_fullscreen_window(
+            ctx,
+            "develop_fullscreen_folders",
+            "Folders",
+            screen,
+            Pos2::new(screen.left() + 16.0, screen.top() + 82.0),
+            Vec2::new(290.0, 460.0),
+            &mut folders_geo,
+            |ui| self.render_left_drawer(ui),
+        );
+        self.ui_state.fullscreen_panels.folders = folders_geo;
 
-        let mut inspector_open = self.fullscreen_panels.inspector_open;
-        egui::Window::new("Develop")
-            .id(egui::Id::unique("develop_fullscreen_inspector"))
-            .default_pos(Pos2::new(right, screen.top() + 82.0))
-            .default_size(Vec2::new(
+        let mut inspector_geo = self.ui_state.fullscreen_panels.inspector;
+        let inspector_changed = show_persisted_fullscreen_window(
+            ctx,
+            "develop_fullscreen_inspector",
+            "Develop",
+            screen,
+            Pos2::new(right, screen.top() + 82.0),
+            Vec2::new(
                 340.0,
                 fullscreen_inspector_default_height(screen.height()),
-            ))
-            .resizable(true)
-            .movable(true)
-            .open(&mut inspector_open)
-            .show(ctx, |ui| self.render_right_inspector(ui));
-        self.fullscreen_panels.inspector_open = inspector_open;
+            ),
+            &mut inspector_geo,
+            |ui| self.render_right_inspector(ui),
+        );
+        self.ui_state.fullscreen_panels.inspector = inspector_geo;
 
-        let mut filmstrip_open = self.fullscreen_panels.filmstrip_open;
-        egui::Window::new("Filmstrip")
-            .id(egui::Id::unique("develop_fullscreen_filmstrip"))
-            .default_pos(Pos2::new(screen.left() + 16.0, bottom))
-            .default_size(Vec2::new((screen.width() * 0.6).clamp(320.0, 900.0), 220.0))
-            .resizable(true)
-            .movable(true)
-            .open(&mut filmstrip_open)
-            .show(ctx, |ui| self.render_filmstrip(ui));
-        self.fullscreen_panels.filmstrip_open = filmstrip_open;
+        let mut filmstrip_geo = self.ui_state.fullscreen_panels.filmstrip;
+        let filmstrip_changed = show_persisted_fullscreen_window(
+            ctx,
+            "develop_fullscreen_filmstrip",
+            "Filmstrip",
+            screen,
+            Pos2::new(screen.left() + 16.0, bottom),
+            Vec2::new((screen.width() * 0.6).clamp(320.0, 900.0), 220.0),
+            &mut filmstrip_geo,
+            |ui| self.render_filmstrip(ui),
+        );
+        self.ui_state.fullscreen_panels.filmstrip = filmstrip_geo;
 
-        let mut tabs_open = self.fullscreen_panels.tabs_open;
-        egui::Window::new("Workspaces")
-            .id(egui::Id::unique("develop_fullscreen_tabs"))
-            .default_pos(Pos2::new(tabs_left, screen.top() + 82.0))
-            .default_size(Vec2::new(420.0, 120.0))
-            .resizable(true)
-            .movable(true)
-            .open(&mut tabs_open)
-            .show(ctx, |ui| self.render_tab_strip(ui));
-        self.fullscreen_panels.tabs_open = tabs_open;
+        let mut tabs_geo = self.ui_state.fullscreen_panels.tabs;
+        let tabs_changed = show_persisted_fullscreen_window(
+            ctx,
+            "develop_fullscreen_tabs",
+            "Workspaces",
+            screen,
+            Pos2::new(tabs_left, screen.top() + 82.0),
+            Vec2::new(420.0, 120.0),
+            &mut tabs_geo,
+            |ui| self.render_tab_strip(ui),
+        );
+        self.ui_state.fullscreen_panels.tabs = tabs_geo;
+
+        if folders_changed || inspector_changed || filmstrip_changed || tabs_changed {
+            self.ui_state_dirty = true;
+        }
     }
+}
+
+fn show_persisted_fullscreen_window(
+    ctx: &egui::Context,
+    id_str: &str,
+    title: &str,
+    screen: Rect,
+    default_pos: Pos2,
+    default_size: Vec2,
+    state: &mut FullscreenPanelGeometry,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let mut open = state.open;
+    let init_pos = state
+        .pos
+        .map(|[x, y]| {
+            Pos2::new(
+                x.clamp(screen.left(), (screen.right() - 80.0).max(screen.left())),
+                y.clamp(screen.top(), (screen.bottom() - 40.0).max(screen.top())),
+            )
+        })
+        .unwrap_or(default_pos);
+    let init_size = state
+        .size
+        .map(|[w, h]| Vec2::new(w.max(120.0), h.max(80.0)))
+        .unwrap_or(default_size);
+
+    let mut changed = false;
+    if let Some(ir) = egui::Window::new(title)
+        .id(egui::Id::unique(id_str))
+        .default_pos(init_pos)
+        .default_size(init_size)
+        .resizable(true)
+        .movable(true)
+        .open(&mut open)
+        .show(ctx, add_contents)
+    {
+        let rect = ir.response.rect;
+        let new_pos = [rect.min.x, rect.min.y];
+        if state.pos != Some(new_pos) {
+            state.pos = Some(new_pos);
+            changed = true;
+        }
+        if ir.inner.is_some() {
+            let new_size = [rect.width(), rect.height()];
+            if state.size != Some(new_size) {
+                state.size = Some(new_size);
+                changed = true;
+            }
+        }
+    }
+    if state.open != open {
+        state.open = open;
+        changed = true;
+    }
+    changed
 }
 
 fn touch_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
@@ -202,7 +252,7 @@ fn touch_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response
     )
 }
 
-fn toggle_panel_button(ui: &mut egui::Ui, label: &str, open: &mut bool) {
+fn toggle_panel_button(ui: &mut egui::Ui, label: &str, open: &mut bool) -> bool {
     let response = ui.add_sized(
         Vec2::new(92.0, 56.0),
         egui::Button::new(RichText::new(label).size(15.0).strong())
@@ -211,7 +261,9 @@ fn toggle_panel_button(ui: &mut egui::Ui, label: &str, open: &mut bool) {
     );
     if response.clicked() {
         *open = !*open;
+        return true;
     }
+    false
 }
 
 fn fullscreen_inspector_default_height(screen_height: f32) -> f32 {
@@ -221,14 +273,15 @@ fn fullscreen_inspector_default_height(screen_height: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rawsuite_develop_core::FullscreenPanelsState;
 
     #[test]
     fn fullscreen_inspector_starts_open() {
-        let panels = FullscreenPanelState::default();
-        assert!(!panels.folders_open);
-        assert!(panels.inspector_open);
-        assert!(!panels.filmstrip_open);
-        assert!(!panels.tabs_open);
+        let panels = FullscreenPanelsState::default();
+        assert!(!panels.folders.open);
+        assert!(panels.inspector.open);
+        assert!(!panels.filmstrip.open);
+        assert!(!panels.tabs.open);
     }
 
     #[test]
