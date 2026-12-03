@@ -575,6 +575,9 @@ pub struct RawSuiteDevelopApp {
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
+    cached_drive_roots: Vec<PathBuf>,
+    cached_drive_roots_at: Option<Instant>,
+    canon_path_cache: HashMap<PathBuf, PathBuf>,
     scroll_folder_tree_to_active: bool,
     splash_started_at: Instant,
     splash_logo: Option<TextureHandle>,
@@ -828,6 +831,9 @@ impl RawSuiteDevelopApp {
             export_dialog,
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
+            cached_drive_roots: Vec::new(),
+            cached_drive_roots_at: None,
+            canon_path_cache: HashMap::new(),
             scroll_folder_tree_to_active: true,
             splash_started_at: Instant::now(),
             splash_logo,
@@ -3614,48 +3620,92 @@ impl RawSuiteDevelopApp {
     }
 
     fn sync_ui_state(&mut self, ctx: &egui::Context, force_save: bool) {
-        let mut next = self.ui_state.clone();
-        next.open_folders = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(i, t)| {
-                if i == self.active_tab_idx {
-                    self.current_folder.clone()
+        let mut changed = self.ui_state.active_tab_index != self.active_tab_idx
+            || self.ui_state.export_params != self.export_dialog;
+
+        let mut open_folders_match = self.ui_state.open_folders.len() == self.tabs.len();
+        if open_folders_match {
+            for (i, t) in self.tabs.iter().enumerate() {
+                let expected = if i == self.active_tab_idx {
+                    &self.current_folder
                 } else {
-                    t.folder.clone()
+                    &t.folder
+                };
+                if expected.as_ref() != self.ui_state.open_folders.get(i) {
+                    open_folders_match = false;
+                    break;
                 }
-            })
-            .collect();
-        next.active_tab_index = self.active_tab_idx;
-        next.export_params = self.export_dialog.clone();
+            }
+        }
+        if !open_folders_match {
+            self.ui_state.open_folders = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    if i == self.active_tab_idx {
+                        self.current_folder.clone()
+                    } else {
+                        t.folder.clone()
+                    }
+                })
+                .collect();
+            changed = true;
+        }
+        if self.ui_state.active_tab_index != self.active_tab_idx {
+            self.ui_state.active_tab_index = self.active_tab_idx;
+            changed = true;
+        }
+        if self.ui_state.export_params != self.export_dialog {
+            self.ui_state.export_params = self.export_dialog.clone();
+            changed = true;
+        }
+
         ctx.input(|i| {
             let vp = i.viewport();
             if !self.is_fullscreen && !self.fullscreen_changed_this_frame {
-                if let Some(maximized) = vp.maximized {
-                    next.maximized = maximized;
+                if let Some(maximized) = vp.maximized
+                    && self.ui_state.maximized != maximized
+                {
+                    self.ui_state.maximized = maximized;
+                    changed = true;
                 }
-                if !next.maximized {
+                if !self.ui_state.maximized {
                     if let Some(inner) = vp.inner_rect
-                        && inner.width() >= 300.0 && inner.height() >= 200.0 {
-                            next.window_size = [inner.width(), inner.height()];
+                        && inner.width() >= 300.0
+                        && inner.height() >= 200.0
+                    {
+                        let sz = [inner.width(), inner.height()];
+                        if self.ui_state.window_size != sz {
+                            self.ui_state.window_size = sz;
+                            changed = true;
                         }
+                    }
                     if let Some(outer) = vp.outer_rect {
-                        next.window_pos = Some([outer.min.x, outer.min.y]);
+                        let pos = Some([outer.min.x, outer.min.y]);
+                        if self.ui_state.window_pos != pos {
+                            self.ui_state.window_pos = pos;
+                            changed = true;
+                        }
                     }
                 }
             }
         });
         self.fullscreen_changed_this_frame = false;
 
-        if next != self.ui_state {
-            self.ui_state = next;
+        if changed {
             self.ui_state_dirty = true;
         }
-        if force_save
-            || (self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1))
-        {
+        if force_save {
             let _ = save_ui_state(&self.app_paths, &self.ui_state);
+            self.ui_state_dirty = false;
+            self.last_ui_save = Instant::now();
+        } else if self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1) {
+            let paths = self.app_paths.clone();
+            let snapshot = self.ui_state.clone();
+            std::thread::spawn(move || {
+                let _ = save_ui_state(&paths, &snapshot);
+            });
             self.ui_state_dirty = false;
             self.last_ui_save = Instant::now();
         }

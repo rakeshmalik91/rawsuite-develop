@@ -11,29 +11,48 @@ struct DirTreeRenderState {
 }
 
 impl RawSuiteDevelopApp {
-    pub(super) fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
-        let mut tree_state = DirTreeRenderState::default();
-
-        // Roots: current folder's drive/root + common Windows drives or "/"
-        let mut roots: Vec<PathBuf> = Vec::new();
-        #[cfg(target_os = "windows")]
-        {
-            for letter in b'C'..=b'Z' {
-                let p = PathBuf::from(format!("{}:\\", letter as char));
-                if p.exists() {
-                    roots.push(p);
+    fn cached_drive_roots(&mut self) -> Vec<PathBuf> {
+        let stale = self
+            .cached_drive_roots_at
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(10));
+        if stale {
+            let mut roots: Vec<PathBuf> = Vec::new();
+            #[cfg(target_os = "windows")]
+            {
+                for letter in b'C'..=b'Z' {
+                    let p = PathBuf::from(format!("{}:\\", letter as char));
+                    if p.exists() {
+                        roots.push(p);
+                    }
                 }
             }
+            #[cfg(not(target_os = "windows"))]
+            {
+                roots.push(PathBuf::from("/"));
+            }
+            self.cached_drive_roots = roots;
+            self.cached_drive_roots_at = Some(Instant::now());
         }
-        #[cfg(not(target_os = "windows"))]
-        {
-            roots.push(PathBuf::from("/"));
-        }
+        self.cached_drive_roots.clone()
+    }
 
+    fn cached_canonical_path(&mut self, path: &Path) -> PathBuf {
+        if let Some(cached) = self.canon_path_cache.get(path) {
+            return cached.clone();
+        }
+        let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.canon_path_cache
+            .insert(path.to_path_buf(), canon.clone());
+        canon
+    }
+
+    pub(super) fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
+        let mut tree_state = DirTreeRenderState::default();
+        let roots = self.cached_drive_roots();
         let cur_canon = self
             .current_folder
-            .as_ref()
-            .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()));
+            .clone()
+            .map(|p| self.cached_canonical_path(&p));
 
         let tree_h = self.ui_state.folder_tree_height.clamp(100.0, 600.0);
         egui::ScrollArea::both()
@@ -143,7 +162,7 @@ impl RawSuiteDevelopApp {
         if depth > 6 {
             return;
         }
-        let dir_canon = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let dir_canon = self.cached_canonical_path(dir);
         let is_current = cur_canon == Some(dir_canon.as_path());
         let is_ancestor = cur_canon.is_some_and(|c| c.starts_with(&dir_canon) && c != dir_canon);
 
