@@ -27,7 +27,17 @@ pub const SCUNET_GAN_MODEL_FILE: &str = "scunet-gan.onnx";
 pub const SCUNET_GAN_MODEL_SHA256: &str =
     "79ae6073c91c2d25d1f199137a67c8d0f0807df27219cdd7d890f3cc6d5b43e7";
 
+pub const NAFNET_SIDD_MODEL_FILE: &str = "nafnet-sidd-width64.onnx";
+pub const NAFNET_SIDD_MODEL_SHA256: &str =
+    "9b8d0cf8a9563b04213e0253c6d7bf595beb49d77824bfed8facee7c59ba4d40";
+
 pub const NAFNET_REDS_MODEL_FILE: &str = "nafnet-reds-width64.onnx";
+pub const RESTORMER_DEFOCUS_MODEL_FILE: &str = "restormer-defocus.onnx";
+pub const RESTORMER_DEFOCUS_MODEL_SHA256: &str =
+    "a67b476ad969a41a537f2a4308093600deee56efb0986f27ffc217d69798bde0";
+pub const RESTORMER_MOTION_MODEL_FILE: &str = "restormer-motion.onnx";
+pub const RESTORMER_MOTION_MODEL_SHA256: &str =
+    "2a2ecfe14be281ff18fb8dfdbe010381386b13b7c8bde779f2583ea92f34412c";
 pub const NAFNET_REDS_MODEL_SHA256: &str =
     "fb5b264996d26cb1f7399a0af4e25cd26dbd5241910e58f7a4f1275734f76ea1";
 
@@ -682,5 +692,129 @@ mod tests {
         .expect("scunet gan 200%");
         assert_eq!(out_100, out_200);
         assert!(out_200.iter().all(|&v| v >= 0.0 && v.is_finite()));
+    }
+
+    #[test]
+    fn nafnet_sidd_denoises_without_color_divergence_or_extrapolation() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai")
+            .join(NAFNET_SIDD_MODEL_FILE);
+        if !model.is_file() {
+            return;
+        }
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64 {
+            for x in 0..64 {
+                let n = if (x + y) % 2 == 0 { 0.025 } else { -0.025 };
+                let v = (0.22_f32 + n).clamp(0.0, 1.0);
+                rgb.extend([v, v, v]);
+            }
+        }
+        let out_100 = restore_linear_rgb_with_progress(
+            &model,
+            NAFNET_SIDD_MODEL_SHA256,
+            "NAFNet SIDD",
+            false,
+            &rgb,
+            64,
+            64,
+            1.0,
+            20.0,
+            1.0,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .expect("nafnet sidd 100%");
+        let out_200 = restore_linear_rgb_with_progress(
+            &model,
+            NAFNET_SIDD_MODEL_SHA256,
+            "NAFNet SIDD",
+            false,
+            &rgb,
+            64,
+            64,
+            2.0,
+            20.0,
+            1.0,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .expect("nafnet sidd 200%");
+        assert_eq!(out_100, out_200);
+        assert!(
+            out_100
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
+            "NAFNet SIDD introduced unexpected color divergence on neutral input"
+        );
+    }
+
+    #[test]
+    fn restormer_defocus_and_motion_run_cleanly_on_neutral_patch() {
+        let ai_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai");
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64 {
+            for x in 0..64 {
+                let v = if x < 30 {
+                    0.15_f32
+                } else if x > 34 {
+                    0.45_f32
+                } else {
+                    0.15 + (0.45 - 0.15) * ((x - 30) as f32 / 4.0)
+                };
+                let _ = y;
+                rgb.extend([v, v, v]);
+            }
+        }
+        for (file, sha, label) in [
+            (
+                RESTORMER_DEFOCUS_MODEL_FILE,
+                RESTORMER_DEFOCUS_MODEL_SHA256,
+                "Restormer Defocus",
+            ),
+            (
+                RESTORMER_MOTION_MODEL_FILE,
+                RESTORMER_MOTION_MODEL_SHA256,
+                "Restormer Motion",
+            ),
+        ] {
+            let model = ai_dir.join(file);
+            if !model.is_file() {
+                continue;
+            }
+            let out = restore_linear_rgb_with_progress(
+                &model,
+                sha,
+                label,
+                false,
+                &rgb,
+                64,
+                64,
+                0.75,
+                5.0,
+                5.0,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .expect(label);
+            assert_eq!(out.len(), rgb.len());
+            assert!(out.iter().all(|&v| v >= 0.0 && v.is_finite()));
+            assert!(
+                out.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
+                "{label} introduced unexpected color divergence on neutral input"
+            );
+        }
     }
 }

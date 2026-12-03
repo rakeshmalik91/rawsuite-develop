@@ -29,11 +29,15 @@ pub const AI_DENOISE_MODEL_ID: &str =
     "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
 pub const AI_DENOISE_SCUNET_PSNR_MODEL_ID: &str = "deepghs/scunet-psnr@b0f8c12f";
 pub const AI_DENOISE_SCUNET_GAN_MODEL_ID: &str = "deepghs/scunet-gan@79ae6073";
+pub const AI_DENOISE_NAFNET_SIDD_MODEL_ID: &str = "deepghs/nafnet-sidd-width64@9b8d0cf8";
 
 pub fn is_supported_ai_denoise_model_id(model_id: &str) -> bool {
     matches!(
         model_id,
-        AI_DENOISE_MODEL_ID | AI_DENOISE_SCUNET_PSNR_MODEL_ID | AI_DENOISE_SCUNET_GAN_MODEL_ID
+        AI_DENOISE_MODEL_ID
+            | AI_DENOISE_SCUNET_PSNR_MODEL_ID
+            | AI_DENOISE_SCUNET_GAN_MODEL_ID
+            | AI_DENOISE_NAFNET_SIDD_MODEL_ID
     )
 }
 
@@ -78,6 +82,8 @@ impl AiDenoiseParams {
 pub const AI_SHARPEN_FAST_MODEL_ID: &str = "rawsuite/fast_deconvolution_v1";
 pub const AI_SHARPEN_REDS_MODEL_ID: &str = "deepghs/nafnet-reds-width64@fb5b2649";
 pub const AI_SHARPEN_SCUNET_GAN_MODEL_ID: &str = "deepghs/scunet-gan@79ae6073";
+pub const AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID: &str = "swz30/restormer-defocus@a67b476a";
+pub const AI_SHARPEN_RESTORMER_MOTION_MODEL_ID: &str = "swz30/restormer-motion@2a2ecfe1";
 pub const AI_SHARPEN_MODEL_ID: &str =
     "opencv/deblurring_nafnet@f1f255116cdb628a311d2b5749871189a4639d84";
 
@@ -87,6 +93,8 @@ pub fn is_supported_ai_sharpen_model_id(model_id: &str) -> bool {
         AI_SHARPEN_FAST_MODEL_ID
             | AI_SHARPEN_REDS_MODEL_ID
             | AI_SHARPEN_SCUNET_GAN_MODEL_ID
+            | AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID
+            | AI_SHARPEN_RESTORMER_MOTION_MODEL_ID
             | AI_SHARPEN_MODEL_ID
     )
 }

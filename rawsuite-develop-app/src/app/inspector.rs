@@ -527,6 +527,66 @@ impl RawSuiteDevelopApp {
                     }
                 });
 
+                ui.horizontal(|ui| {
+                    ui.label("Model:");
+                    let denoise_label = match self.settings.ai_denoise_model_id.as_str() {
+                        rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => {
+                            "NAFNet SIDD (Low-Light / High ISO)"
+                        }
+                        rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
+                            "SCUNet PSNR (Blind)"
+                        }
+                        rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => {
+                            "SCUNet GAN (Detail)"
+                        }
+                        _ => "Ivme Denoise v1 (DirectML)",
+                    };
+                    let mut model_changed = false;
+                    egui::ComboBox::from_id_salt("inspector_ai_denoise_model")
+                        .selected_text(denoise_label)
+                        .show_ui(ui, |ui| {
+                            for (id, label) in [
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_MODEL_ID,
+                                    "Ivme Denoise v1 (DirectML)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID,
+                                    "NAFNet SIDD (Low-Light / High ISO)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID,
+                                    "SCUNet PSNR (Blind)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
+                                    "SCUNet GAN (Detail)",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.settings.ai_denoise_model_id,
+                                        id.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    model_changed = true;
+                                }
+                            }
+                        });
+                    if model_changed {
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                        self.last_ai_key = None;
+                        if enabled && !self.settings.auto_ai_preview {
+                            self.ai_manual_trigger = true;
+                        }
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                });
+
                 let ai_denoise_mask_changed = render_ai_mask_selector(
                     ui,
                     &self.doc.masks,
@@ -605,6 +665,74 @@ impl RawSuiteDevelopApp {
                             .size(10.5),
                     );
                 }
+
+                ui.horizontal(|ui| {
+                    ui.label("Model:");
+                    let sharpen_label = match self.settings.ai_sharpen_model_id.as_str() {
+                        rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
+                        rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
+                            "NAFNet REDS (Motion)"
+                        }
+                        rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID => {
+                            "Restormer Defocus (Out-of-Focus)"
+                        }
+                        rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID => {
+                            "Restormer Motion (Heavy Blur)"
+                        }
+                        rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => {
+                            "SCUNet GAN (Legacy)"
+                        }
+                        _ => "NAFNet Deblur (GoPro)",
+                    };
+                    let mut model_changed = false;
+                    egui::ComboBox::from_id_salt("inspector_ai_sharpen_model")
+                        .selected_text(sharpen_label)
+                        .show_ui(ui, |ui| {
+                            for (id, label) in [
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_MODEL_ID,
+                                    "NAFNet Deblur (GoPro)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID,
+                                    "NAFNet REDS (Motion)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID,
+                                    "Restormer Defocus (Out-of-Focus)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID,
+                                    "Restormer Motion (Heavy Blur)",
+                                ),
+                                (
+                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
+                                    "Fast Deconvolution",
+                                ),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.settings.ai_sharpen_model_id,
+                                        id.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    model_changed = true;
+                                }
+                            }
+                        });
+                    if model_changed {
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                        self.last_ai_key = None;
+                        if enabled && !self.settings.auto_ai_preview {
+                            self.ai_manual_trigger = true;
+                        }
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                    }
+                });
 
                 let ai_sharpen_mask_changed = render_ai_mask_selector(
                     ui,

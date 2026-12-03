@@ -452,6 +452,26 @@ pub(super) fn run_ai_denoise(
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
     match model_id {
+        rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::NAFNET_SIDD_MODEL_FILE,
+                "NAFNet SIDD",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::NAFNET_SIDD_MODEL_SHA256,
+                "NAFNet SIDD",
+                use_gpu,
+                rgb,
+                width,
+                height,
+                strength,
+                20.0,
+                1.0,
+                cancel,
+                on_progress,
+            )
+        }
         rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => {
             let path = resolve_ai_model_path(
                 rawsuite_develop_ai::SCUNET_PSNR_MODEL_FILE,
@@ -540,6 +560,46 @@ pub(super) fn run_ai_sharpen(
                 rawsuite_develop_ai::NAFNET_REDS_MODEL_SHA256,
                 "NAFNet REDS",
                 use_gpu,
+                rgb,
+                width,
+                height,
+                strength,
+                5.0,
+                5.0,
+                cancel,
+                on_progress,
+            )
+        }
+        rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_FILE,
+                "Restormer Defocus",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_SHA256,
+                "Restormer Defocus",
+                false,
+                rgb,
+                width,
+                height,
+                strength,
+                5.0,
+                5.0,
+                cancel,
+                on_progress,
+            )
+        }
+        rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID => {
+            let path = resolve_ai_model_path(
+                rawsuite_develop_ai::RESTORMER_MOTION_MODEL_FILE,
+                "Restormer Motion",
+            )?;
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+                &path,
+                rawsuite_develop_ai::RESTORMER_MOTION_MODEL_SHA256,
+                "Restormer Motion",
+                false,
                 rgb,
                 width,
                 height,

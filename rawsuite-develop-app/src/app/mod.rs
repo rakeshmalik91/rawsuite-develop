@@ -3098,67 +3098,6 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         });
                                                     });
                                                 });
-                                                ui.add_space(8.0);
-                                                card_frame().show(ui, |ui| {
-                                                    ui.set_width(ui.available_width());
-                                                    ui.horizontal(|ui| {
-                                                        ui.vertical(|ui| {
-                                                            ui.label(RichText::new("AI Denoise Model").strong().size(13.0));
-                                                            ui.label(RichText::new("Default: Ivme Denoise v1 (DirectML).").size(11.5).weak());
-                                                        });
-                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            let denoise_label = match self.settings.ai_denoise_model_id.as_str() {
-                                                                rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => "SCUNet PSNR (ONNX · Blind)",
-                                                                rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => "SCUNet GAN (ONNX · Detail)",
-                                                                _ => "Ivme Denoise v1 (DirectML)",
-                                                            };
-                                                            egui::ComboBox::from_id_salt("settings_ai_denoise_model")
-                                                                .selected_text(denoise_label)
-                                                                .show_ui(ui, |ui| {
-                                                                    for (id, label) in [
-                                                                        (rawsuite_develop_core::AI_DENOISE_MODEL_ID, "Ivme Denoise v1 (DirectML)"),
-                                                                        (rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID, "SCUNet PSNR (ONNX · Blind)"),
-                                                                        (rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID, "SCUNet GAN (ONNX · Detail)"),
-                                                                    ] {
-                                                                        if ui.selectable_value(&mut self.settings.ai_denoise_model_id, id.to_string(), label).changed() {
-                                                                            changed = true;
-                                                                        }
-                                                                    }
-                                                                });
-                                                        });
-                                                    });
-                                                });
-                                                ui.add_space(8.0);
-                                                card_frame().show(ui, |ui| {
-                                                    ui.set_width(ui.available_width());
-                                                    ui.horizontal(|ui| {
-                                                        ui.vertical(|ui| {
-                                                            ui.label(RichText::new("AI Sharpen Model").strong().size(13.0));
-                                                            ui.label(RichText::new("Default: NAFNet Deblur (ONNX).").size(11.5).weak());
-                                                        });
-                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            let sharpen_label = match self.settings.ai_sharpen_model_id.as_str() {
-                                                                rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
-                                                                rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => "NAFNet REDS (ONNX · DirectML)",
-                                                                rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => "SCUNet GAN (ONNX · Crisp Detail)",
-                                                                _ => "NAFNet Deblur (ONNX)",
-                                                            };
-                                                            egui::ComboBox::from_id_salt("settings_ai_sharpen_model")
-                                                                .selected_text(sharpen_label)
-                                                                .show_ui(ui, |ui| {
-                                                                    for (id, label) in [
-                                                                        (rawsuite_develop_core::AI_SHARPEN_MODEL_ID, "NAFNet Deblur (ONNX)"),
-                                                                        (rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID, "NAFNet REDS (ONNX · DirectML)"),
-                                                                        (rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID, "Fast Deconvolution"),
-                                                                    ] {
-                                                                        if ui.selectable_value(&mut self.settings.ai_sharpen_model_id, id.to_string(), label).changed() {
-                                                                            changed = true;
-                                                                        }
-                                                                    }
-                                                                });
-                                                        });
-                                                    });
-                                                });
                                             }
                                             SettingsTab::Performance => {
                                                 ui.label(RichText::new("Performance").strong().size(18.0));

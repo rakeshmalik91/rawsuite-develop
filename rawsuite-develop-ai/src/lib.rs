@@ -105,11 +105,12 @@ pub use segment::{
     segment_semantic_linear_rgb,
 };
 pub use sharpen::{
-    NAFNET_REDS_MODEL_FILE, NAFNET_REDS_MODEL_SHA256, SCUNET_GAN_MODEL_FILE,
-    SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256,
-    SHARPEN_MODEL_FILE, SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256,
-    deconvolve_linear_rgb_with_progress, restore_linear_rgb_with_progress, sharpen_linear_rgb,
-    sharpen_linear_rgb_with_progress,
+    NAFNET_REDS_MODEL_FILE, NAFNET_REDS_MODEL_SHA256, NAFNET_SIDD_MODEL_FILE,
+    NAFNET_SIDD_MODEL_SHA256, RESTORMER_DEFOCUS_MODEL_FILE, RESTORMER_DEFOCUS_MODEL_SHA256,
+    RESTORMER_MOTION_MODEL_FILE, RESTORMER_MOTION_MODEL_SHA256, SCUNET_GAN_MODEL_FILE,
+    SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256, SHARPEN_MODEL_FILE,
+    SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, deconvolve_linear_rgb_with_progress,
+    restore_linear_rgb_with_progress, sharpen_linear_rgb, sharpen_linear_rgb_with_progress,
 };
 
 pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
