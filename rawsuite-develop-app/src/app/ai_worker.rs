@@ -467,6 +467,7 @@ pub(super) fn run_ai_denoise(
                 height,
                 strength,
                 20.0,
+                1.0,
                 cancel,
                 on_progress,
             )
@@ -486,6 +487,7 @@ pub(super) fn run_ai_denoise(
                 height,
                 strength,
                 20.0,
+                1.0,
                 cancel,
                 on_progress,
             )
@@ -543,6 +545,7 @@ pub(super) fn run_ai_sharpen(
                 height,
                 strength,
                 5.0,
+                5.0,
                 cancel,
                 on_progress,
             )
@@ -561,6 +564,7 @@ pub(super) fn run_ai_sharpen(
                 width,
                 height,
                 strength,
+                5.0,
                 5.0,
                 cancel,
                 on_progress,

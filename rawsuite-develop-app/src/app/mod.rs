@@ -3149,7 +3149,6 @@ impl eframe::App for RawSuiteDevelopApp {
                                                                     for (id, label) in [
                                                                         (rawsuite_develop_core::AI_SHARPEN_MODEL_ID, "NAFNet Deblur (ONNX)"),
                                                                         (rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID, "NAFNet REDS (ONNX · DirectML)"),
-                                                                        (rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID, "SCUNet GAN (ONNX · Crisp Detail)"),
                                                                         (rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID, "Fast Deconvolution"),
                                                                     ] {
                                                                         if ui.selectable_value(&mut self.settings.ai_sharpen_model_id, id.to_string(), label).changed() {

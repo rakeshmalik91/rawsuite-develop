@@ -90,6 +90,7 @@ impl Sharpener {
         height: u32,
         strength: f32,
         max_strength: f32,
+        max_blend_strength: f32,
         cancel: &AtomicBool,
         on_progress: &mut impl FnMut(usize, usize),
     ) -> Result<Vec<f32>, String> {
@@ -255,6 +256,7 @@ impl Sharpener {
             return Err("AI sharpen cancelled".to_string());
         }
 
+        let blend_strength = strength.min(max_blend_strength);
         accumulated
             .par_chunks_exact_mut(3)
             .zip(rgb.par_chunks_exact(3).zip(weight_sum.par_iter().copied()))
@@ -270,7 +272,8 @@ impl Sharpener {
                         srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
                             + (original_scaled - model_input);
                     let sharpened = sharpened_scaled * exposure_scale;
-                    pixel[channel] = blend_denoised_value(original, sharpened, strength);
+                    pixel[channel] =
+                        blend_denoised_value(original, sharpened, blend_strength).max(0.0);
                 }
                 Ok(())
             })?;
@@ -326,6 +329,7 @@ pub fn sharpen_linear_rgb_with_progress(
         height,
         strength,
         5.0,
+        5.0,
         cancel,
         on_progress,
     )
@@ -342,6 +346,7 @@ pub fn restore_linear_rgb_with_progress(
     height: u32,
     strength: f32,
     max_strength: f32,
+    max_blend_strength: f32,
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
@@ -357,7 +362,16 @@ pub fn restore_linear_rgb_with_progress(
     runners
         .get_mut(&key)
         .expect("model initialized")
-        .sharpen_linear_rgb(rgb, width, height, strength, max_strength, cancel, on_progress)
+        .sharpen_linear_rgb(
+            rgb,
+            width,
+            height,
+            strength,
+            max_strength,
+            max_blend_strength,
+            cancel,
+            on_progress,
+        )
 }
 
 /// Fast, artifact-free edge-aware Richardson-Lucy luminance deconvolution on scene-linear RGB.
@@ -615,5 +629,58 @@ mod tests {
                 .all(|p| (p[0] - p[1]).abs() < 1e-5 && (p[1] - p[2]).abs() < 1e-5),
             "Fast deconvolution altered neutral gray balance"
         );
+    }
+
+    #[test]
+    fn scunet_gan_caps_blend_strength_at_one_to_avoid_extrapolation_noise() {
+        let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai")
+            .join(crate::SCUNET_GAN_MODEL_FILE);
+        if !model.is_file() {
+            return;
+        }
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64 {
+            for x in 0..64 {
+                let n = if (x + y) % 2 == 0 { 0.02 } else { -0.02 };
+                let v = (0.25_f32 + n).clamp(0.0, 1.0);
+                rgb.extend([v, v, v]);
+            }
+        }
+        let out_100 = restore_linear_rgb_with_progress(
+            &model,
+            crate::SCUNET_GAN_MODEL_SHA256,
+            "SCUNet GAN",
+            false,
+            &rgb,
+            64,
+            64,
+            1.0,
+            20.0,
+            1.0,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .expect("scunet gan 100%");
+        let out_200 = restore_linear_rgb_with_progress(
+            &model,
+            crate::SCUNET_GAN_MODEL_SHA256,
+            "SCUNet GAN",
+            false,
+            &rgb,
+            64,
+            64,
+            2.0,
+            20.0,
+            1.0,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .expect("scunet gan 200%");
+        assert_eq!(out_100, out_200);
+        assert!(out_200.iter().all(|&v| v >= 0.0 && v.is_finite()));
     }
 }
