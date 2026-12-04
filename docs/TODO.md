@@ -7,9 +7,23 @@
 
 ---
 
-### 03-12-2026
+### 04-12-2026
 
-- [ ] App froze on launch, not reproduced again
+- [ ] for both apps (Pick and Develop):
+  - [ ] ensure select the file in windows explorer after "Open containing folder"
+  - [ ] ensure support for Ctrl+C to copy active file and paste on windows file explorer
+  - [ ] add support for dragging thumbnail out of thumbnail list and drop to windows file explorer
+- [ ] ai denoise/sharpen
+  - [ ] make the denoise/sharpen sliders such that half of the slider is 0-100, rest of it is 100-2000 or 100-500 marked in red.
+  - [ ] for denoise:SCUNet-GAN & sharpen:fast-deconvolution default and first one in the dropdown list
+  - [ ] enable AI Denoise & Sharpen, then disable AI sharpen only. now AI sharpen preview doesnt cache, it generates preview everytime i change the denoise strength
+  - [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
+- [ ] to find exact expencted behaviour of exposure, shadow, highlights, blacks, vibrance, texture, clarity, structure etc and fix them
+  - [ ] shadow is changing very well lighted area as well, even sky (resources\edit-test\DSC08993.ARW)
+  - [ ] Exposure is working more like brightness. exposure should be more like a mixture of brightness and contrast
+- [ ] To check what is usual standard for populating in exif/metadata regarding which software was used to develop, what edits were done on it etc, and implement same here
+- [ ] to create docs for auto mode for denoise and sharpen
+- [ ] BUG: App froze on launch --- NOT REPRODUCED AGAIN
 
 ### 01-12-2026
 
