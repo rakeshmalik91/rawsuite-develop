@@ -53,6 +53,7 @@ mod shortcuts;
 mod tray;
 mod viewport;
 mod widgets;
+mod win_shell;
 
 use widgets::*;
 

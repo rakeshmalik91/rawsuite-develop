@@ -24,52 +24,26 @@ pub(super) fn default_tone_mapper_for_path(
     }
 }
 
+#[cfg(test)]
 pub(super) fn windows_explorer_path(path: &Path) -> String {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let s = resolved.to_string_lossy();
-    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    stripped.replace('/', "\\")
+    #[cfg(windows)]
+    {
+        let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        super::win_shell::windows_clean_path(&resolved)
+            .unwrap_or_else(|| resolved.to_string_lossy().replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 pub(super) fn open_folder_in_explorer(dir: &Path) {
-    #[cfg(target_os = "windows")]
-    {
-        let win_path = windows_explorer_path(dir);
-        let _ = std::process::Command::new("explorer")
-            .arg(&win_path)
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open").arg(dir).spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-    }
+    super::win_shell::open_folder_in_explorer(dir);
 }
 
 pub(super) fn reveal_file_in_explorer(path: &Path) {
-    #[cfg(target_os = "windows")]
-    {
-        let win_path = windows_explorer_path(path);
-        let _ = std::process::Command::new("explorer")
-            .arg("/select,")
-            .arg(&win_path)
-            .spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open")
-            .args(["-R", &path.to_string_lossy()])
-            .spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Some(parent) = path.parent() {
-            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
-        }
-    }
+    super::win_shell::reveal_file_in_explorer(path);
 }
 
 pub(super) fn empty_doc(path: PathBuf) -> EditDocument {

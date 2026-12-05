@@ -248,20 +248,22 @@ impl RawSuiteDevelopApp {
             self.select_index(idx);
         }
         if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx())
-            && let Some(pointer) = ui.ctx().pointer_interact_pos() {
-                let name = drag_path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("file");
-                egui::Area::new(egui::Id::unique("develop_thumb_drag_preview"))
-                    .interactable(false)
-                    .fixed_pos(pointer + Vec2::new(14.0, 14.0))
-                    .show(ui.ctx(), |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.label(RichText::new(format!("Move {name}")).size(11.5));
-                        });
+            && !win_shell::maybe_start_external_file_drag(ui.ctx(), &[drag_path.as_ref().clone()])
+            && let Some(pointer) = ui.ctx().pointer_interact_pos()
+        {
+            let name = drag_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file");
+            egui::Area::new(egui::Id::unique("develop_thumb_drag_preview"))
+                .interactable(false)
+                .fixed_pos(pointer + Vec2::new(14.0, 14.0))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(RichText::new(format!("Move {name}")).size(11.5));
                     });
-            }
+                });
+        }
         if let Some((idx, path, op)) = ctx_action {
             match op {
                 "copy" => {

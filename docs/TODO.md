@@ -9,10 +9,10 @@
 
 ### 04-12-2026
 
-- [ ] for both apps (Pick and Develop):
-  - [ ] ensure select the file in windows explorer after "Open containing folder"
-  - [ ] ensure support for Ctrl+C to copy active file and paste on windows file explorer
-  - [ ] add support for dragging thumbnail out of thumbnail list and drop to windows file explorer
+- [x] for both apps (Pick and Develop):
+  - [x] ensure select the file in windows explorer after "Open containing folder"
+  - [x] ensure support for Ctrl+C to copy active file and paste on windows file explorer
+  - [x] add support for dragging thumbnail out of thumbnail list and drop to windows file explorer
 - [ ] ai denoise/sharpen
   - [ ] make the denoise/sharpen sliders such that half of the slider is 0-100, rest of it is 100-2000 or 100-500 marked in red.
   - [ ] for denoise:SCUNet-GAN & sharpen:fast-deconvolution default and first one in the dropdown list

@@ -42,7 +42,9 @@ impl RawSuiteDevelopApp {
             if i.key_pressed(egui::Key::F11) {
                 toggle_fullscreen = true;
             }
-            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C) {
+            if i.events.iter().any(|e| matches!(e, egui::Event::Copy))
+                || (i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C))
+            {
                 copy_file_req = true;
             }
             if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
