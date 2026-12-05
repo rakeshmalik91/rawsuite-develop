@@ -498,9 +498,13 @@ impl RawSuiteDevelopApp {
 
                 let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
                 ui.horizontal(|ui| {
-                    let response = ui.add_enabled(
+                    let response = render_piecewise_ai_strength_slider(
+                        ui,
+                        "ai_denoise_strength_slider",
+                        &mut strength,
+                        2000.0,
+                        "Strength (%)",
                         has_image && enabled,
-                        egui::Slider::new(&mut strength, 0.0..=2000.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
                         self.doc.develop.ai_denoise.strength = 0.75;
@@ -547,6 +551,10 @@ impl RawSuiteDevelopApp {
                         .show_ui(ui, |ui| {
                             for (id, label) in [
                                 (
+                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
+                                    "SCUNet GAN (Detail)",
+                                ),
+                                (
                                     rawsuite_develop_core::AI_DENOISE_MODEL_ID,
                                     "Ivme Denoise v1 (DirectML)",
                                 ),
@@ -557,10 +565,6 @@ impl RawSuiteDevelopApp {
                                 (
                                     rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID,
                                     "SCUNet PSNR (Blind)",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
-                                    "SCUNet GAN (Detail)",
                                 ),
                             ] {
                                 if ui
@@ -626,9 +630,13 @@ impl RawSuiteDevelopApp {
 
                 let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
                 ui.horizontal(|ui| {
-                    let response = ui.add_enabled(
+                    let response = render_piecewise_ai_strength_slider(
+                        ui,
+                        "ai_sharpen_strength_slider",
+                        &mut strength,
+                        500.0,
+                        "Strength (%)",
                         has_image && enabled,
-                        egui::Slider::new(&mut strength, 0.0..=500.0).text("Strength (%)"),
                     );
                     if response.double_clicked() {
                         self.doc.develop.ai_sharpen.strength = 0.30;
@@ -690,6 +698,10 @@ impl RawSuiteDevelopApp {
                         .show_ui(ui, |ui| {
                             for (id, label) in [
                                 (
+                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
+                                    "Fast Deconvolution",
+                                ),
+                                (
                                     rawsuite_develop_core::AI_SHARPEN_MODEL_ID,
                                     "NAFNet Deblur (GoPro)",
                                 ),
@@ -704,10 +716,6 @@ impl RawSuiteDevelopApp {
                                 (
                                     rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID,
                                     "Restormer Motion (Heavy Blur)",
-                                ),
-                                (
-                                    rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID,
-                                    "Fast Deconvolution",
                                 ),
                             ] {
                                 if ui
@@ -1933,4 +1941,205 @@ fn render_ai_mask_selector(
 
 fn section_header_label(ui: &mut egui::Ui, title: &str) -> egui::Response {
     ui.label(RichText::new(title).strong().size(14.5))
+}
+
+/// Maps AI strength `%` (`0..=max_val`) to normalized slider position `0.0..=1.0`,
+/// where the first half (`0.0..=0.5`) is `0..=100%` and the second half (`0.5..=1.0`) is `100..=max_val%`.
+fn ai_strength_to_norm(value: f32, max_val: f32) -> f32 {
+    let v = value.clamp(0.0, max_val);
+    if v <= 100.0 {
+        (v / 100.0) * 0.5
+    } else if max_val > 100.0 {
+        0.5 + ((v - 100.0) / (max_val - 100.0)) * 0.5
+    } else {
+        1.0
+    }
+}
+
+/// Inverse of `ai_strength_to_norm`.
+fn norm_to_ai_strength(norm: f32, max_val: f32) -> f32 {
+    let t = norm.clamp(0.0, 1.0);
+    if t <= 0.5 {
+        (t * 2.0) * 100.0
+    } else {
+        100.0 + ((t - 0.5) * 2.0) * (max_val - 100.0)
+    }
+}
+
+/// Renders a piece-wise slider where `[0..0.5]` covers `0..=100%` and `[0.5..1.0]` covers
+/// `100..=max_val%` with a red-marked boosted zone, plus numeric input and label.
+fn render_piecewise_ai_strength_slider(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    value: &mut f32,
+    max_val: f32,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let mut changed = false;
+    let slider_w = ui.spacing().slider_width.max(115.0);
+    let track_h = 18.0;
+
+    let mut slider_resp = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, mut resp) = ui.allocate_exact_size(
+                Vec2::new(slider_w, track_h),
+                egui::Sense::click_and_drag(),
+            );
+            let painter = ui.painter();
+            let track_y = rect.center().y;
+            let r = 6.0;
+            let left_x = rect.left() + r;
+            let right_x = rect.right() - r;
+            let span = (right_x - left_x).max(1.0);
+            let mid_x = left_x + span * 0.5;
+
+            if (resp.dragged() || resp.clicked())
+                && let Some(pos) = resp.interact_pointer_pos()
+            {
+                let norm = ((pos.x - left_x) / span).clamp(0.0, 1.0);
+                let next = norm_to_ai_strength(norm, max_val).round();
+                if (*value - next).abs() > 1e-3 {
+                    *value = next;
+                    changed = true;
+                }
+            }
+
+            let norm = ai_strength_to_norm(*value, max_val);
+            let knob_x = left_x + norm * span;
+            let in_red = *value > 100.0;
+
+            let normal_bg = if enabled {
+                Color32::from_rgb(52, 58, 70)
+            } else {
+                Color32::from_rgb(38, 42, 50)
+            };
+            let red_bg = if enabled {
+                Color32::from_rgb(120, 36, 36)
+            } else {
+                Color32::from_rgb(72, 32, 32)
+            };
+
+            // Left half (0..100%)
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::Pos2::new(left_x, track_y - 3.0),
+                    egui::Pos2::new(mid_x, track_y + 3.0),
+                ),
+                2.0,
+                normal_bg,
+            );
+            // Right half (100..max_val% in red)
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::Pos2::new(mid_x, track_y - 3.0),
+                    egui::Pos2::new(right_x, track_y + 3.0),
+                ),
+                2.0,
+                red_bg,
+            );
+
+            // Active fill up to knob
+            let fill_left_end = knob_x.min(mid_x);
+            if fill_left_end > left_x {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::Pos2::new(left_x, track_y - 3.0),
+                        egui::Pos2::new(fill_left_end, track_y + 3.0),
+                    ),
+                    2.0,
+                    if enabled {
+                        Color32::from_rgb(59, 130, 246)
+                    } else {
+                        Color32::from_rgb(68, 86, 120)
+                    },
+                );
+            }
+            if knob_x > mid_x {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::Pos2::new(mid_x, track_y - 3.0),
+                        egui::Pos2::new(knob_x, track_y + 3.0),
+                    ),
+                    2.0,
+                    if enabled {
+                        Color32::from_rgb(239, 68, 68)
+                    } else {
+                        Color32::from_rgb(130, 64, 64)
+                    },
+                );
+            }
+
+            // 100% midpoint tick
+            painter.line_segment(
+                [
+                    egui::Pos2::new(mid_x, track_y - 6.0),
+                    egui::Pos2::new(mid_x, track_y + 6.0),
+                ],
+                egui::Stroke::new(1.0, Color32::from_rgb(200, 205, 215)),
+            );
+
+            // Knob
+            let knob_color = if !enabled {
+                Color32::from_rgb(110, 115, 125)
+            } else if in_red {
+                Color32::from_rgb(248, 113, 113)
+            } else {
+                Color32::from_rgb(226, 232, 240)
+            };
+            painter.circle_filled(egui::Pos2::new(knob_x, track_y), r, knob_color);
+            if resp.hovered() || resp.dragged() {
+                painter.circle_stroke(
+                    egui::Pos2::new(knob_x, track_y),
+                    r + 1.0,
+                    egui::Stroke::new(1.2, Color32::WHITE),
+                );
+            }
+
+            let dv_resp = ui
+                .push_id(id_salt, |ui| {
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .range(0.0..=max_val)
+                            .speed(1.0)
+                            .fixed_decimals(0),
+                    )
+                })
+                .inner;
+            if dv_resp.changed() {
+                changed = true;
+            }
+            ui.label(label);
+            if changed {
+                resp.mark_changed();
+            }
+            resp
+        })
+        .inner;
+
+    slider_resp = slider_resp.on_hover_text(format!(
+        "0–100% (normal) | 100–{}% (boosted, red zone). Double-click to reset.",
+        max_val as u32
+    ));
+    slider_resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn piecewise_ai_strength_slider_maps_midpoint_and_bounds() {
+        assert!((ai_strength_to_norm(0.0, 2000.0) - 0.0).abs() < 1e-6);
+        assert!((ai_strength_to_norm(50.0, 2000.0) - 0.25).abs() < 1e-6);
+        assert!((ai_strength_to_norm(100.0, 2000.0) - 0.5).abs() < 1e-6);
+        assert!((ai_strength_to_norm(1050.0, 2000.0) - 0.75).abs() < 1e-6);
+        assert!((ai_strength_to_norm(2000.0, 2000.0) - 1.0).abs() < 1e-6);
+
+        assert!((norm_to_ai_strength(0.0, 500.0) - 0.0).abs() < 1e-6);
+        assert!((norm_to_ai_strength(0.25, 500.0) - 50.0).abs() < 1e-6);
+        assert!((norm_to_ai_strength(0.5, 500.0) - 100.0).abs() < 1e-6);
+        assert!((norm_to_ai_strength(0.75, 500.0) - 300.0).abs() < 1e-6);
+        assert!((norm_to_ai_strength(1.0, 500.0) - 500.0).abs() < 1e-6);
+    }
 }

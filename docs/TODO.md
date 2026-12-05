@@ -9,20 +9,29 @@
 
 ### 04-12-2026
 
-- [x] for both apps (Pick and Develop):
+- [ ] for both apps (Pick and Develop):
   - [x] ensure select the file in windows explorer after "Open containing folder"
   - [x] ensure support for Ctrl+C to copy active file and paste on windows file explorer
   - [x] add support for dragging thumbnail out of thumbnail list and drop to windows file explorer
+  - [ ] middle click to close a tab
 - [ ] ai denoise/sharpen
-  - [ ] make the denoise/sharpen sliders such that half of the slider is 0-100, rest of it is 100-2000 or 100-500 marked in red.
-  - [ ] for denoise:SCUNet-GAN & sharpen:fast-deconvolution default and first one in the dropdown list
-  - [ ] enable AI Denoise & Sharpen, then disable AI sharpen only. now AI sharpen preview doesnt cache, it generates preview everytime i change the denoise strength
+  - [x] make the denoise/sharpen sliders such that half of the slider is 0-100, rest of it is 100-2000 or 100-500 marked in red.
+  - [x] for denoise:SCUNet-GAN & sharpen:fast-deconvolution default and first one in the dropdown list
+  - [x] BUG: enable AI Denoise & Sharpen, then disable AI sharpen only. now AI sharpen preview doesnt cache, it generates preview everytime i change the denoise strength
   - [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
+  - [ ] ensure all model licenses are attached (add it to agent.md too)
+  - [ ] denoise export looks way darker than preview (resources\denoise-test\DSC03465_RSD_SCUNetGAN_100.jpg, resources\denoise-test\DSC03465_RSD_LVME_500.jpg)
+  - [ ] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved
+  - [ ] ability to control mask opacity specific to denoise or sharpen (e.g. denoise to applied on subject 100% but on background 50%)
 - [ ] to find exact expencted behaviour of exposure, shadow, highlights, blacks, vibrance, texture, clarity, structure etc and fix them
   - [ ] shadow is changing very well lighted area as well, even sky (resources\edit-test\DSC08993.ARW)
   - [ ] Exposure is working more like brightness. exposure should be more like a mixture of brightness and contrast
 - [ ] To check what is usual standard for populating in exif/metadata regarding which software was used to develop, what edits were done on it etc, and implement same here
-- [ ] to create docs for auto mode for denoise and sharpen
+- [ ] ability to control global mask opacity
+- [ ] from settings, associate image file context menu item "Edit with RawSuite Develop"
+- [ ] auto mode for denoise and sharpen
+  - [x] create doc
+  - [ ] implement
 - [ ] BUG: App froze on launch --- NOT REPRODUCED AGAIN
 
 ### 01-12-2026

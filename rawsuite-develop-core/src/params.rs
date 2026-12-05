@@ -62,7 +62,7 @@ impl Default for AiDenoiseParams {
         Self {
             enabled: false,
             strength: 0.75,
-            model_id: AI_DENOISE_MODEL_ID.to_string(),
+            model_id: AI_DENOISE_SCUNET_GAN_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
         }
@@ -120,7 +120,7 @@ impl Default for AiSharpenParams {
         Self {
             enabled: false,
             strength: 0.30,
-            model_id: AI_SHARPEN_MODEL_ID.to_string(),
+            model_id: AI_SHARPEN_FAST_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
         }
@@ -631,11 +631,11 @@ pub struct AppSettings {
 }
 
 fn default_ai_denoise_model_id() -> String {
-    AI_DENOISE_MODEL_ID.to_string()
+    AI_DENOISE_SCUNET_GAN_MODEL_ID.to_string()
 }
 
 fn default_ai_sharpen_model_id() -> String {
-    AI_SHARPEN_MODEL_ID.to_string()
+    AI_SHARPEN_FAST_MODEL_ID.to_string()
 }
 
 impl Default for AppSettings {

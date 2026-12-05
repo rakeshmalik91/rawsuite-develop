@@ -1937,20 +1937,52 @@ impl RawSuiteDevelopApp {
             path: path.clone(),
             use_gpu: self.settings.use_gpu_for_ai,
             enabled: params.enabled,
-            strength_bits: params.strength.to_bits(),
-            model_id: denoise_model_id.clone(),
+            strength_bits: if params.enabled {
+                params.strength.to_bits()
+            } else {
+                0
+            },
+            model_id: if params.enabled {
+                denoise_model_id.clone()
+            } else {
+                String::new()
+            },
             region: if any_enabled {
                 self.ai_view_region
             } else {
                 None
             },
-            mask_ids: denoise_mask_ids.clone(),
-            mask_revisions: denoise_mask_revisions,
+            mask_ids: if params.enabled {
+                denoise_mask_ids.clone()
+            } else {
+                Vec::new()
+            },
+            mask_revisions: if params.enabled {
+                denoise_mask_revisions
+            } else {
+                Vec::new()
+            },
             sharpen_enabled: sharpen_params.enabled,
-            sharpen_strength_bits: sharpen_params.strength.to_bits(),
-            sharpen_model_id: sharpen_model_id.clone(),
-            sharpen_mask_ids: sharpen_mask_ids.clone(),
-            sharpen_mask_revisions,
+            sharpen_strength_bits: if sharpen_params.enabled {
+                sharpen_params.strength.to_bits()
+            } else {
+                0
+            },
+            sharpen_model_id: if sharpen_params.enabled {
+                sharpen_model_id.clone()
+            } else {
+                String::new()
+            },
+            sharpen_mask_ids: if sharpen_params.enabled {
+                sharpen_mask_ids.clone()
+            } else {
+                Vec::new()
+            },
+            sharpen_mask_revisions: if sharpen_params.enabled {
+                sharpen_mask_revisions
+            } else {
+                Vec::new()
+            },
         };
         if !self.settings.auto_ai_preview && !self.ai_manual_trigger {
             if !any_enabled {
@@ -1989,10 +2021,6 @@ impl RawSuiteDevelopApp {
                 self.ai_preview_cancelled = false;
                 self.ai_preview_error = None;
                 self.last_ai_ms = None;
-                if let Some(loaded) = &mut self.loaded {
-                    loaded.ai_input_tex = None;
-                    loaded.dirty_gpu = true;
-                }
                 self.egui_ctx.request_repaint_after(AI_PREVIEW_COOLDOWN);
                 return;
             }
@@ -2010,11 +2038,11 @@ impl RawSuiteDevelopApp {
         self.ai_preview_cancelled = false;
         self.ai_preview_error = None;
         self.last_ai_ms = None;
-        if let Some(loaded) = &mut self.loaded {
-            loaded.ai_input_tex = None;
-            loaded.dirty_gpu = true;
-        }
         if !any_enabled {
+            if let Some(loaded) = &mut self.loaded {
+                loaded.ai_input_tex = None;
+                loaded.dirty_gpu = true;
+            }
             return;
         }
         let denoise = if params.enabled {
