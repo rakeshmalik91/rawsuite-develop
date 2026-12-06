@@ -594,6 +594,13 @@ pub struct MaskLayer {
     /// Invert the combined segmentation and brush coverage.
     #[serde(default)]
     pub invert: bool,
+    /// Global mask opacity (`0.0..=1.0`, defaults to `1.0`).
+    #[serde(default = "default_mask_opacity")]
+    pub opacity: f32,
+}
+
+fn default_mask_opacity() -> f32 {
+    1.0
 }
 
 fn default_segmentation_feather() -> f32 {

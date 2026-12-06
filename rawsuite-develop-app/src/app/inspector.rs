@@ -488,12 +488,36 @@ impl RawSuiteDevelopApp {
 
                 let has_image = self.loaded.is_some();
                 let mut enabled = self.doc.develop.ai_denoise.enabled;
-                if ui
-                    .add_enabled(has_image, egui::Checkbox::new(&mut enabled, "Enable AI Denoise"))
-                    .changed()
-                {
-                    self.doc.develop.ai_denoise.enabled = enabled;
-                    self.mark_dirty_and_push_history(None);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(has_image, egui::Checkbox::new(&mut enabled, "Enable AI Denoise"))
+                        .changed()
+                    {
+                        self.doc.develop.ai_denoise.enabled = enabled;
+                        self.ai_denoise_auto_note = None;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                    if ui
+                        .add_enabled(has_image, egui::Button::new("Auto").small())
+                        .on_hover_text("Automatically choose AI Denoise model and strength from ISO, shadow/exposure push, and image noise")
+                        .clicked()
+                        && let Some(loaded) = &self.loaded
+                    {
+                        let rec = super::ai_auto::recommend_auto_denoise(&loaded.raw, &self.doc.develop);
+                        self.doc.develop.ai_denoise.enabled = true;
+                        self.doc.develop.ai_denoise.strength = rec.strength;
+                        self.settings.ai_denoise_model_id = rec.model_id.to_string();
+                        self.ai_denoise_auto_note = Some(rec.reason);
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                        self.last_ai_key = None;
+                        if !self.settings.auto_ai_preview {
+                            self.ai_manual_trigger = true;
+                        }
+                        self.mark_dirty_and_push_history_labeled(None, Some("Auto AI Denoise"));
+                    }
+                });
+                if let Some(note) = &self.ai_denoise_auto_note {
+                    ui.label(RichText::new(note).weak().size(10.5));
                 }
 
                 let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
@@ -618,15 +642,43 @@ impl RawSuiteDevelopApp {
             hdr_ai_sharpen.body(|ui| {
                 let has_image = self.loaded.is_some();
                 let mut enabled = self.doc.develop.ai_sharpen.enabled;
-                if ui
-                    .add_enabled(
-                        has_image,
-                        egui::Checkbox::new(&mut enabled, "Enable AI Sharpen"),
-                    )
-                    .changed()
-                {
-                    self.doc.develop.ai_sharpen.enabled = enabled;
-                    self.mark_dirty_and_push_history(None);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            has_image,
+                            egui::Checkbox::new(&mut enabled, "Enable AI Sharpen"),
+                        )
+                        .changed()
+                    {
+                        self.doc.develop.ai_sharpen.enabled = enabled;
+                        self.ai_sharpen_auto_note = None;
+                        self.mark_dirty_and_push_history(None);
+                    }
+                    if ui
+                        .add_enabled(has_image, egui::Button::new("Auto").small())
+                        .on_hover_text("Automatically choose AI Sharpen model and strength from shutter/focal shake risk, edge blur, and resolution")
+                        .clicked()
+                        && let Some(loaded) = &self.loaded
+                    {
+                        let rec = super::ai_auto::recommend_auto_sharpen(
+                            &loaded.raw,
+                            &self.doc.crop,
+                            self.doc.develop.ai_denoise.enabled,
+                        );
+                        self.doc.develop.ai_sharpen.enabled = true;
+                        self.doc.develop.ai_sharpen.strength = rec.strength;
+                        self.settings.ai_sharpen_model_id = rec.model_id.to_string();
+                        self.ai_sharpen_auto_note = Some(rec.reason);
+                        let _ = save_settings(&self.app_paths, &self.settings);
+                        self.last_ai_key = None;
+                        if !self.settings.auto_ai_preview {
+                            self.ai_manual_trigger = true;
+                        }
+                        self.mark_dirty_and_push_history_labeled(None, Some("Auto AI Sharpen"));
+                    }
+                });
+                if let Some(note) = &self.ai_sharpen_auto_note {
+                    ui.label(RichText::new(note).weak().size(10.5));
                 }
 
                 let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
@@ -1058,6 +1110,7 @@ impl RawSuiteDevelopApp {
                         segmentation_model_id: None,
                         segmentation_feather: 4.0 / 1024.0,
                         invert: false,
+                        opacity: 1.0,
                     });
                     self.mask_editor_selected = Some(id);
                     self.mask_paint_mode = true;
@@ -1307,6 +1360,26 @@ impl RawSuiteDevelopApp {
             self.doc.masks[mask_index].invert = inverted;
             self.mark_dirty_and_push_history(None);
         }
+
+        let mut opacity_pct = self.doc.masks[mask_index].opacity.clamp(0.0, 1.0) * 100.0;
+        ui.horizontal(|ui| {
+            let resp = ui.add(
+                egui::Slider::new(&mut opacity_pct, 0.0..=100.0)
+                    .text("Mask Opacity (%)")
+                    .fixed_decimals(0),
+            );
+            if resp.double_clicked() {
+                self.doc.masks[mask_index].opacity = 1.0;
+                self.mark_dirty_and_push_history_labeled(None, Some("Reset Mask Opacity"));
+            } else if resp.changed() {
+                self.doc.masks[mask_index].opacity = (opacity_pct / 100.0).clamp(0.0, 1.0);
+                let group = format!("mask_opacity_{id}");
+                self.mark_dirty_and_push_history(Some(&group));
+            }
+            if resp.drag_stopped() {
+                self.end_drag_if_any();
+            }
+        });
 
         let has_mask_data = self.doc.masks[mask_index].segmentation.is_some()
             || !self.doc.masks[mask_index].brush_strokes.is_empty();

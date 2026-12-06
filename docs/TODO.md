@@ -31,11 +31,11 @@
   - [ ] shadow is changing very well lighted area as well, even sky (resources\edit-test\DSC08993.ARW)
   - [ ] Exposure is working more like brightness. exposure should be more like a mixture of brightness and contrast
 - [ ] To check what is usual standard for populating in exif/metadata regarding which software was used to develop, what edits were done on it etc, and implement same here
-- [ ] ability to control global mask opacity
+- [x] ability to control global mask opacity
 - [x] from settings, associate image file context menu item "Edit with RawSuite Develop"
-- [ ] auto mode for denoise and sharpen
+- [x] auto mode for denoise and sharpen
   - [x] create doc
-  - [ ] implement
+  - [x] implement
 - [ ] BUG: App froze on launch --- NOT REPRODUCED AGAIN
 
 ### 01-12-2026

@@ -41,6 +41,7 @@ use rawsuite_develop_io::{
     save_settings, save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for,
 };
 
+mod ai_auto;
 mod ai_worker;
 mod export_ops;
 mod file_ops;
@@ -162,6 +163,7 @@ fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
     mask.id.hash(&mut hasher);
     mask.enabled.hash(&mut hasher);
     mask.invert.hash(&mut hasher);
+    mask.opacity.to_bits().hash(&mut hasher);
     if let Some(raster) = &mask.segmentation {
         raster.width.hash(&mut hasher);
         raster.height.hash(&mut hasher);
@@ -529,6 +531,8 @@ pub struct RawSuiteDevelopApp {
     ai_preview_progress: Option<(&'static str, usize, usize)>,
     ai_preview_started_at: Option<Instant>,
     last_ai_ms: Option<f32>,
+    ai_denoise_auto_note: Option<String>,
+    ai_sharpen_auto_note: Option<String>,
     mask_raster_cache: HashMap<(u64, u32, u32), Vec<u8>>,
     mask_tx: Sender<mask_worker::Request>,
     mask_rx: Receiver<mask_worker::Response>,
@@ -795,6 +799,8 @@ impl RawSuiteDevelopApp {
             ai_preview_progress: None,
             ai_preview_started_at: None,
             last_ai_ms: None,
+            ai_denoise_auto_note: None,
+            ai_sharpen_auto_note: None,
             mask_raster_cache: HashMap::new(),
             mask_tx,
             mask_rx,
@@ -1865,6 +1871,7 @@ impl RawSuiteDevelopApp {
                         segmentation_model_id: Some(model_id),
                         segmentation_feather: 4.0 / 1024.0,
                         invert: false,
+                        opacity: 1.0,
                     });
                     self.mask_editor_selected = Some(id);
                     self.mask_segment_mode = false;
@@ -3871,6 +3878,7 @@ mod tests {
             segmentation_model_id: None,
             invert: false,
             segmentation_feather: 0.0,
+            opacity: 1.0,
         };
         assert!(!mask_has_active_local_edits(&mask, &default_develop));
         mask.enabled = true;
@@ -3900,6 +3908,7 @@ mod tests {
             segmentation_model_id: None,
             segmentation_feather: 0.0,
             invert: false,
+            opacity: 1.0,
         };
 
         assert_eq!(
@@ -4011,6 +4020,7 @@ mod tests {
             segmentation_model_id: Some("model".into()),
             segmentation_feather: 0.02,
             invert: false,
+            opacity: 1.0,
         };
         assert_eq!(
             ai_denoise_mask_layers(&params, std::slice::from_ref(&ai_mask)).unwrap(),
@@ -4053,6 +4063,7 @@ mod tests {
             segmentation_model_id: None,
             segmentation_feather: 0.0,
             invert: false,
+            opacity: 1.0,
         };
         assert!(ai_denoise_mask_layers(&params, &[gradient_mask]).is_err());
     }
@@ -4077,6 +4088,7 @@ mod tests {
             segmentation_model_id: None,
             segmentation_feather: 0.0,
             invert: false,
+            opacity: 1.0,
         };
         let base = mask_layer_revision(Some(&mask));
         assert_ne!(base, 0);

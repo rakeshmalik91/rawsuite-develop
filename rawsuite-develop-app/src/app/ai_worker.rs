@@ -754,6 +754,7 @@ mod tests {
             segmentation_model_id: None,
             segmentation_feather: 0.0,
             invert: false,
+            opacity: 1.0,
         };
         let subj = mk(1, vec![255, 0]);
         let bg = mk(2, vec![0, 255]);

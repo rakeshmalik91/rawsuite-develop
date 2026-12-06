@@ -1404,6 +1404,7 @@ mod tests {
             segmentation_feather: 0.0,
             develop_override: DevelopParams::default(),
             local_adjustments_enabled: false,
+            opacity: 1.0,
         };
         assert!(!mask_visible_in_overlay(&mask));
         mask.enabled = true;

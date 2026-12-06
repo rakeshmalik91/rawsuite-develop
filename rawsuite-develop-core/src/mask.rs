@@ -180,9 +180,10 @@ pub fn rasterize_mask_layer(
     if mask.invert {
         coverage.iter_mut().for_each(|value| *value = 1.0 - *value);
     }
+    let opacity = mask.opacity.clamp(0.0, 1.0);
     Ok(coverage
         .into_iter()
-        .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .map(|value| (value.clamp(0.0, 1.0) * opacity * 255.0).round() as u8)
         .collect())
 }
 
@@ -625,6 +626,7 @@ mod tests {
             segmentation_model_id: Some("test-model".into()),
             segmentation_feather: 0.0,
             invert: true,
+            opacity: 1.0,
         };
         assert_eq!(
             rasterize_mask_layer(&mask, 2, 2).unwrap(),
@@ -655,6 +657,7 @@ mod tests {
             segmentation_model_id: Some("test-model".into()),
             segmentation_feather: 0.1,
             invert: false,
+            opacity: 1.0,
         };
         let result = rasterize_mask_layer(&mask, 5, 5).unwrap();
         assert!(result[2 * 5 + 2] > result[2 * 5 + 1]);
@@ -688,6 +691,7 @@ mod tests {
             segmentation_model_id: Some("test-model".into()),
             segmentation_feather: 0.0,
             invert: false,
+            opacity: 1.0,
         };
         let crop = CropParams {
             region: Some(CropRegion {
@@ -782,6 +786,7 @@ mod tests {
             segmentation_model_id: None,
             segmentation_feather: 0.0,
             invert: false,
+            opacity: 1.0,
         });
         let mut value = serde_json::to_value(document).unwrap();
         value["masks"][0]
