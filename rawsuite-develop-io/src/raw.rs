@@ -165,16 +165,50 @@ impl RawImage {
             return (dst_w, dst_h, out);
         }
 
+        let out = resize_linear_rgb_lanczos2_with(&self.data, src_w, src_h, dw, dh, transform);
+        (dst_w, dst_h, out)
+    }
+}
+
+/// Resizes an interleaved scene-linear RGB buffer (`src_w x src_h`) to `dst_w x dst_h`
+/// using separable 2-pass Lanczos-2 filtering.
+pub fn resize_linear_rgb_lanczos2(
+    src: &[f32],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Vec<f32> {
+    if src_w == dst_w && src_h == dst_h {
+        return src.to_vec();
+    }
+    resize_linear_rgb_lanczos2_with(
+        src,
+        src_w.max(1) as usize,
+        src_h.max(1) as usize,
+        dst_w.max(1) as usize,
+        dst_h.max(1) as usize,
+        |rgb| rgb,
+    )
+}
+
+fn resize_linear_rgb_lanczos2_with<const CHANNELS: usize>(
+    src: &[f32],
+    src_w: usize,
+    src_h: usize,
+    dw: usize,
+    dh: usize,
+    transform: impl Fn([f32; 3]) -> [f32; CHANNELS] + Send + Sync,
+) -> Vec<f32> {
         let x_taps = precompute_lanczos2_taps(src_w, dw);
         let y_taps = precompute_lanczos2_taps(src_h, dh);
-
         // Pass 1: Horizontal Lanczos-2 (src_w x src_h -> dw x src_h, linear RGB)
         let mut horiz = vec![0.0_f32; dw * src_h * 3];
         horiz
             .par_chunks_exact_mut(dw * 3)
             .enumerate()
             .for_each(|(sy, dst_row)| {
-                let src_row = &self.data[(sy * src_w * 3)..((sy + 1) * src_w * 3)];
+                let src_row = &src[(sy * src_w * 3)..((sy + 1) * src_w * 3)];
                 for (dx, &(start, end, ref weights)) in x_taps.iter().enumerate() {
                     let mut r = 0.0_f32;
                     let mut g = 0.0_f32;
@@ -216,8 +250,7 @@ impl RawImage {
                 }
             });
 
-        (dst_w, dst_h, out)
-    }
+        out
 }
 
 fn lanczos2_kernel(x: f64) -> f64 {

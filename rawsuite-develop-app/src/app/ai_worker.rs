@@ -196,7 +196,41 @@ pub(super) fn spawn_worker(
                     let region = region.clamp_to(width, height).ok_or_else(|| {
                         "AI preview region is outside the source image".to_string()
                     })?;
-                    let mut working_crop = crop_rgb(&linear_rgb, width, region);
+                    let is_full_res_proxy = width == raw.width && height == raw.height;
+                    let ai_region = if is_full_res_proxy {
+                        region
+                    } else {
+                        let fx = ((region.x as f64 / width.max(1) as f64) * raw.width as f64)
+                            .floor() as u32;
+                        let fy = ((region.y as f64 / height.max(1) as f64) * raw.height as f64)
+                            .floor() as u32;
+                        let fx_end = (((region.x + region.width) as f64 / width.max(1) as f64)
+                            * raw.width as f64)
+                            .ceil() as u32;
+                        let fy_end = (((region.y + region.height) as f64 / height.max(1) as f64)
+                            * raw.height as f64)
+                            .ceil() as u32;
+                        PreviewRegion {
+                            x: fx,
+                            y: fy,
+                            width: fx_end.saturating_sub(fx).max(1),
+                            height: fy_end.saturating_sub(fy).max(1),
+                        }
+                        .clamp_to(raw.width, raw.height)
+                        .unwrap_or(PreviewRegion {
+                            x: 0,
+                            y: 0,
+                            width: raw.width,
+                            height: raw.height,
+                        })
+                    };
+                    let ai_src_w = if is_full_res_proxy { width } else { raw.width };
+                    let ai_src_h = if is_full_res_proxy { height } else { raw.height };
+                    let mut working_crop = if is_full_res_proxy {
+                        crop_rgb(&linear_rgb, width, ai_region)
+                    } else {
+                        crop_rgb(&raw.data, raw.width, ai_region)
+                    };
                     if let Some((model_id, strength, mask_layers)) = denoise {
                         let is_scunet = matches!(
                             model_id.as_str(),
@@ -207,8 +241,8 @@ pub(super) fn spawn_worker(
                         let run_strength = if can_blend_from_full { 1.0 } else { strength };
                         let denoise_key = DenoiseFullCacheKey {
                             path: path.clone(),
-                            proxy_max_edge,
-                            region,
+                            proxy_max_edge: if is_full_res_proxy { proxy_max_edge } else { 0 },
+                            region: ai_region,
                             use_gpu: use_gpu_denoise,
                             model_id: model_id.clone(),
                             sigma_strength_bits: run_strength.to_bits(),
@@ -233,8 +267,8 @@ pub(super) fn spawn_worker(
                                 &model_id,
                                 use_gpu_denoise,
                                 &working_crop,
-                                region.width,
-                                region.height,
+                                ai_region.width,
+                                ai_region.height,
                                 run_strength,
                                 &cancel,
                                 &mut |completed, total| {
@@ -261,10 +295,10 @@ pub(super) fn spawn_worker(
                         working_crop = if !mask_layers.is_empty() {
                             let mask = combine_mask_layers_coverage_with_opacities(
                                 &mask_layers,
-                                width,
-                                height,
+                                ai_src_w,
+                                ai_src_h,
                             )?;
-                            let mask_crop = crop_mask(&mask, width, height, region)?;
+                            let mask_crop = crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?;
                             apply_masked_rgb(&working_crop, &denoised_crop, &mask_crop)
                                 .map_err(|error| error.to_string())?
                         } else {
@@ -274,8 +308,8 @@ pub(super) fn spawn_worker(
                     if let Some((model_id, strength, mask_layers)) = sharpen {
                         let sharpen_key = SharpenFullCacheKey {
                             path: path.clone(),
-                            proxy_max_edge,
-                            region,
+                            proxy_max_edge: if is_full_res_proxy { proxy_max_edge } else { 0 },
+                            region: ai_region,
                             use_gpu: use_gpu_sharpen,
                             model_id: model_id.clone(),
                             denoise_model_id: cache_key.denoise_model_id.clone(),
@@ -303,8 +337,8 @@ pub(super) fn spawn_worker(
                                 &model_id,
                                 use_gpu_sharpen,
                                 &working_crop,
-                                region.width,
-                                region.height,
+                                ai_region.width,
+                                ai_region.height,
                                 1.0,
                                 &cancel,
                                 &mut |completed, total| {
@@ -331,17 +365,28 @@ pub(super) fn spawn_worker(
                         working_crop = if !mask_layers.is_empty() {
                             let mask = combine_mask_layers_coverage_with_opacities(
                                 &mask_layers,
-                                width,
-                                height,
+                                ai_src_w,
+                                ai_src_h,
                             )?;
-                            let mask_crop = crop_mask(&mask, width, height, region)?;
+                            let mask_crop = crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?;
                             apply_masked_rgb(&working_crop, &sharpened_crop, &mask_crop)
                                 .map_err(|error| error.to_string())?
                         } else {
                             sharpened_crop
                         };
                     }
-                    paste_rgb(&mut linear_rgb, width, region, &working_crop);
+                    let proxy_crop = if is_full_res_proxy {
+                        working_crop
+                    } else {
+                        rawsuite_develop_io::resize_linear_rgb_lanczos2(
+                            &working_crop,
+                            ai_region.width,
+                            ai_region.height,
+                            region.width,
+                            region.height,
+                        )
+                    };
+                    paste_rgb(&mut linear_rgb, width, region, &proxy_crop);
                     let xyz = raw.linear_rgb_to_xyz_rgba_f32_with_dimensions(
                         &linear_rgb,
                         width,
