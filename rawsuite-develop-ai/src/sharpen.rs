@@ -485,6 +485,8 @@ pub fn deconvolve_linear_rgb_with_progress(
             }
         });
 
+    crate::preserve_low_frequency_color(rgb, &mut out, width, height);
+
     Ok(out)
 }
 
