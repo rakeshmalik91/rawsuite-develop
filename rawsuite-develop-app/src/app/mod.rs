@@ -2869,7 +2869,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                                 egui::ProgressBar::new(frac)
                                                     .desired_width(240.0)
                                                     .text(format!(
-                                                        "{stage}: {completed}/{total} ({:.0}%){eta_text}",
+                                                        "{stage}: {:.0}%{eta_text}",
                                                         frac * 100.0
                                                     )),
                                             );
@@ -3358,6 +3358,7 @@ impl eframe::App for RawSuiteDevelopApp {
             let mut open = self.show_export_modal;
             let mut cancel_clicked = false;
             let mut trigger_export: Option<(ExportFormat, PathBuf)> = None;
+            let mut trigger_save_as: Option<(ExportFormat, PathBuf)> = None;
             let mut trigger_batch_export: Option<(ExportFormat, Vec<PathBuf>, bool)> = None;
             let visible_indices = self.visible_filmstrip_indices();
             let all_visible_paths: Vec<PathBuf> = visible_indices
@@ -3635,6 +3636,14 @@ impl eframe::App for RawSuiteDevelopApp {
                         );
                         ui.add_space(8.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let current_fmt = || match self.export_dialog.format_kind {
+                                ExportFormatKind::Jpeg => ExportFormat::Jpeg {
+                                    quality: self.export_dialog.jpeg_quality,
+                                },
+                                ExportFormatKind::Png => ExportFormat::Png,
+                                ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
+                                ExportFormatKind::Dng => ExportFormat::Dng,
+                            };
                             let enter_pressed =
                                 ctx.input(|i| i.key_pressed(egui::Key::Enter));
                             if ui
@@ -3645,15 +3654,14 @@ impl eframe::App for RawSuiteDevelopApp {
                                 .clicked()
                                 || enter_pressed
                             {
-                                let fmt = match self.export_dialog.format_kind {
-                                    ExportFormatKind::Jpeg => ExportFormat::Jpeg {
-                                        quality: self.export_dialog.jpeg_quality,
-                                    },
-                                    ExportFormatKind::Png => ExportFormat::Png,
-                                    ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
-            ExportFormatKind::Dng => ExportFormat::Dng,
-                                };
-                                trigger_export = Some((fmt, resolved));
+                                trigger_export = Some((current_fmt(), resolved.clone()));
+                            }
+                            if ui
+                                .add_sized(Vec2::new(105.0, 28.0), egui::Button::new("Save As..."))
+                                .on_hover_text("Choose destination in File Explorer without changing saved export settings")
+                                .clicked()
+                            {
+                                trigger_save_as = Some((current_fmt(), resolved));
                             }
                             if ui
                                 .add_sized(Vec2::new(90.0, 28.0), egui::Button::new("Cancel"))
@@ -3675,6 +3683,23 @@ impl eframe::App for RawSuiteDevelopApp {
                     self.pending_export_overwrite = Some((fmt, out_path));
                     self.show_export_modal = false;
                 } else if self.export_current_to_path(fmt, &out_path) {
+                    self.show_export_modal = false;
+                }
+            } else if let Some((fmt, suggested_path)) = trigger_save_as {
+                let ext = fmt.default_extension();
+                let mut dlg = rfd::FileDialog::new()
+                    .add_filter(ext.to_uppercase(), &[ext]);
+                if let Some(dir) = suggested_path.parent()
+                    && !dir.as_os_str().is_empty()
+                {
+                    dlg = dlg.set_directory(dir);
+                }
+                if let Some(name) = suggested_path.file_name().and_then(|n| n.to_str()) {
+                    dlg = dlg.set_file_name(name);
+                }
+                if let Some(chosen_path) = dlg.save_file()
+                    && self.export_current_to_path(fmt, &chosen_path)
+                {
                     self.show_export_modal = false;
                 }
             } else if let Some((fmt, paths, overwrite_existing)) = trigger_batch_export

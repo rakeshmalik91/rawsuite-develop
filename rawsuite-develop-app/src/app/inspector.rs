@@ -1500,7 +1500,7 @@ impl RawSuiteDevelopApp {
                     };
                     ui.add(
                         egui::ProgressBar::new(frac)
-                            .text(format!("{stage}: {completed}/{total}{eta_text}")),
+                            .text(format!("{stage}: {:.0}%{eta_text}", frac * 100.0)),
                     );
                 }
             } else if self.ai_preview_cancelled {
