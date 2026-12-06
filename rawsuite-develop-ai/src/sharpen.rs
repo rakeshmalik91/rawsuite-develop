@@ -288,6 +288,8 @@ impl Sharpener {
                 Ok(())
             })?;
 
+        crate::preserve_low_frequency_color(rgb, &mut accumulated, width, height);
+
         Ok(accumulated)
     }
 }

@@ -335,8 +335,110 @@ impl Denoiser {
                 }
             });
 
+        preserve_low_frequency_color(rgb, &mut accumulated, width, height);
+
         Ok(accumulated)
     }
+}
+
+/// Anchors the coarse-scale (low-frequency) luminance and color balance of `output`
+/// to `input`, eliminating brightness/hue drift between preview and full-res export
+/// while preserving all high-frequency AI denoising/sharpening detail.
+pub(crate) fn preserve_low_frequency_color(
+    input: &[f32],
+    output: &mut [f32],
+    width: usize,
+    height: usize,
+) {
+    if width == 0 || height == 0 || input.len() != output.len() || input.len() != width * height * 3 {
+        return;
+    }
+    let block = (width.max(height) / 96).clamp(16, 64);
+    let blocks_x = width.div_ceil(block).max(1);
+    let blocks_y = height.div_ceil(block).max(1);
+
+    let mut delta_grid = vec![[0.0_f32; 3]; blocks_x * blocks_y];
+    for by in 0..blocks_y {
+        let y0 = by * block;
+        let y1 = (y0 + block).min(height);
+        for bx in 0..blocks_x {
+            let x0 = bx * block;
+            let x1 = (x0 + block).min(width);
+            let mut sum = [0.0_f64; 3];
+            let mut count = 0_usize;
+            for y in y0..y1 {
+                let row = y * width;
+                for x in x0..x1 {
+                    let idx = (row + x) * 3;
+                    for c in 0..3 {
+                        sum[c] += (input[idx + c] - output[idx + c]) as f64;
+                    }
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                let inv = 1.0 / count as f64;
+                delta_grid[by * blocks_x + bx] = [
+                    (sum[0] * inv) as f32,
+                    (sum[1] * inv) as f32,
+                    (sum[2] * inv) as f32,
+                ];
+            }
+        }
+    }
+
+    // 3x3 smooth pass over the coarse delta grid to prevent block seams
+    let mut smoothed = delta_grid.clone();
+    for by in 0..blocks_y {
+        for bx in 0..blocks_x {
+            let mut acc = [0.0_f32; 3];
+            let mut w_sum = 0.0_f32;
+            for dy in -1_isize..=1 {
+                let sy = (by as isize + dy).clamp(0, blocks_y as isize - 1) as usize;
+                let wy = if dy == 0 { 2.0 } else { 1.0 };
+                for dx in -1_isize..=1 {
+                    let sx = (bx as isize + dx).clamp(0, blocks_x as isize - 1) as usize;
+                    let wx = if dx == 0 { 2.0 } else { 1.0 };
+                    let w = wx * wy;
+                    let d = delta_grid[sy * blocks_x + sx];
+                    for c in 0..3 {
+                        acc[c] += d[c] * w;
+                    }
+                    w_sum += w;
+                }
+            }
+            smoothed[by * blocks_x + bx] = [acc[0] / w_sum, acc[1] / w_sum, acc[2] / w_sum];
+        }
+    }
+
+    let inv_block = 1.0 / block as f32;
+    output
+        .par_chunks_exact_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let gy = ((y as f32 + 0.5) * inv_block - 0.5).clamp(0.0, (blocks_y - 1) as f32);
+            let y0 = gy.floor() as usize;
+            let y1 = (y0 + 1).min(blocks_y - 1);
+            let fy = gy - y0 as f32;
+            for x in 0..width {
+                let gx = ((x as f32 + 0.5) * inv_block - 0.5).clamp(0.0, (blocks_x - 1) as f32);
+                let x0 = gx.floor() as usize;
+                let x1 = (x0 + 1).min(blocks_x - 1);
+                let fx = gx - x0 as f32;
+
+                let d00 = smoothed[y0 * blocks_x + x0];
+                let d10 = smoothed[y0 * blocks_x + x1];
+                let d01 = smoothed[y1 * blocks_x + x0];
+                let d11 = smoothed[y1 * blocks_x + x1];
+                let px = &mut row[x * 3..x * 3 + 3];
+                for c in 0..3 {
+                    let top = d00[c] * (1.0 - fx) + d10[c] * fx;
+                    let bot = d01[c] * (1.0 - fx) + d11[c] * fx;
+                    let delta = top * (1.0 - fy) + bot * fy;
+                    px[c] = (px[c] + delta).max(0.0);
+                }
+            }
+        });
 }
 
 pub fn blend_linear_rgb(original: &[f32], processed: &[f32], strength: f32) -> Vec<f32> {
@@ -717,5 +819,45 @@ mod tests {
 
         let bright = vec![2.5_f32; 4096 * 3];
         assert!((compute_robust_exposure_scale(&bright) - 2.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn preserve_low_frequency_color_removes_dc_and_color_bias() {
+        let w = 64_usize;
+        let h = 64_usize;
+        let mut input = vec![0.0_f32; w * h * 3];
+        let mut output = vec![0.0_f32; w * h * 3];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = (y * w + x) * 3;
+                let base_r = 0.20 + (x as f32 / w as f32) * 0.10;
+                let base_g = 0.18;
+                let base_b = 0.16;
+                let detail = if (x + y) % 2 == 0 { 0.01 } else { -0.01 };
+                input[idx] = base_r + detail;
+                input[idx + 1] = base_g + detail;
+                input[idx + 2] = base_b + detail;
+                // Simulate AI model darkening Red/Blue more than Green while smoothing detail
+                output[idx] = base_r * 0.72;
+                output[idx + 1] = base_g * 0.92;
+                output[idx + 2] = base_b * 0.70;
+            }
+        }
+        preserve_low_frequency_color(&input, &mut output, w, h);
+        let mean = |buf: &[f32]| -> [f32; 3] {
+            let mut s = [0.0_f32; 3];
+            for px in buf.as_chunks::<3>().0 {
+                s[0] += px[0];
+                s[1] += px[1];
+                s[2] += px[2];
+            }
+            let n = (w * h) as f32;
+            [s[0] / n, s[1] / n, s[2] / n]
+        };
+        let m_in = mean(&input);
+        let m_out = mean(&output);
+        for c in 0..3 {
+            assert!((m_in[c] - m_out[c]).abs() < 1e-3);
+        }
     }
 }
