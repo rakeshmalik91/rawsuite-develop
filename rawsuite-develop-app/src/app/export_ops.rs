@@ -145,6 +145,8 @@ impl RawSuiteDevelopApp {
 
         self.is_exporting = true;
         self.active_export_name = Some(name.clone());
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_export_cancel = Some(Arc::clone(&cancel));
         self.export_started_at = Instant::now();
         if let Ok(mut prog) = self.export_progress.lock() {
             *prog = ExportProgress {
@@ -155,6 +157,7 @@ impl RawSuiteDevelopApp {
             };
         }
         let export_progress = Arc::clone(&self.export_progress);
+        let cancel_worker = Arc::clone(&cancel);
         self.show_toast(format!("Exporting {name} in background..."), false);
 
         let spawn_result = std::thread::Builder::new()
@@ -162,9 +165,9 @@ impl RawSuiteDevelopApp {
             .spawn(move || {
                 let t0 = Instant::now();
                 let pipe = ProxyPipeline::new(&gpu_ctx);
+                let cancel = cancel_worker;
                 let xyz = if ai_params.enabled || ai_sharpen_params.enabled {
                     (|| {
-                        let cancel = AtomicBool::new(false);
                         let mut linear_rgb = raw.data.clone();
                         if ai_params.enabled {
                             if let Ok(mut prog) = export_progress.lock() {
@@ -258,93 +261,119 @@ impl RawSuiteDevelopApp {
                         }),
                     ),
                     Ok(xyz) => {
-                        if let Ok(mut prog) = export_progress.lock() {
-                            *prog = ExportProgress {
-                                stage: "GPU Tiled Render",
-                                completed: 0,
-                                total: 0,
-                                stage_started_at: Instant::now(),
-                            };
-                        }
-                        egui_ctx.request_repaint();
-                        let tiled = TiledPipeline::new(&pipe);
-                        let rendered = (|| {
-                            let prepared = tiled
-                                .prepare_full_res_export(xyz, raw.width, raw.height, &uniforms)
-                                .map_err(|error| error.to_string())?;
-                            let mut rendered = tiled
-                                .render_prepared_export_rgba8(
-                                    &gpu_ctx, &prepared, tile_size, &uniforms,
-                                )
-                                .map_err(|error| error.to_string())?;
-                            let default_develop = DevelopParams::default();
-                            for mask in masks
-                                .iter()
-                                .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
-                            {
-                                let coverage = rasterize_mask_layer_for_output(
-                                    mask,
-                                    raw.width,
-                                    raw.height,
-                                    prepared.width,
-                                    prepared.height,
-                                    &crop,
-                                )
-                                .map_err(|error| error.to_string())?;
-                                let effective_develop =
-                                    combine_develop_params(&global_develop, &mask.develop_override);
-                                let local_uniforms = DevelopUniforms::from_params(
-                                    &effective_develop,
-                                    &crop,
-                                    tone_mapper,
-                                    working_space,
-                                    raw.width,
-                                    raw.height,
-                                );
-                                let local = tiled
-                                    .render_prepared_export_rgba8(
-                                        &gpu_ctx,
-                                        &prepared,
-                                        tile_size,
-                                        &local_uniforms,
-                                    )
-                                    .map_err(|error| error.to_string())?;
-                                if local.width != rendered.width || local.height != rendered.height
-                                {
-                                    return Err(format!(
-                                        "Local mask '{}' rendered at unexpected dimensions.",
-                                        mask.label
-                                    ));
-                                }
-                                rendered.rgba8 =
-                                    apply_masked_rgba8(&rendered.rgba8, &local.rgba8, &coverage)
-                                        .map_err(|error| error.to_string())?;
-                            }
-                            Ok::<_, String>(rendered)
-                        })();
-                        match rendered {
-                            Ok(rendered) => match export_image(
-                                &rendered.rgba8,
-                                rendered.width,
-                                rendered.height,
-                                format,
-                                &out_path_buf,
-                            ) {
-                                Ok(()) => {
-                                    let _ = copy_exif_from_source(&source_path, &out_path_buf);
-                                    (rendered.width, rendered.height, None)
-                                }
-                                Err(e) => (
-                                    rendered.width,
-                                    rendered.height,
-                                    Some(format!("Export failed: {e}")),
-                                ),
-                            },
-                            Err(err) => (
+                        if cancel.load(Ordering::Relaxed) {
+                            (
                                 raw.width,
                                 raw.height,
-                                Some(format!("GPU export render failed: {err}")),
-                            ),
+                                Some("Export cancelled.".to_string()),
+                            )
+                        } else {
+                            if let Ok(mut prog) = export_progress.lock() {
+                                *prog = ExportProgress {
+                                    stage: "GPU Tiled Render",
+                                    completed: 0,
+                                    total: 0,
+                                    stage_started_at: Instant::now(),
+                                };
+                            }
+                            egui_ctx.request_repaint();
+                            let tiled = TiledPipeline::new(&pipe);
+                            let rendered = (|| {
+                                if cancel.load(Ordering::Relaxed) {
+                                    return Err("Export cancelled.".to_string());
+                                }
+                                let prepared = tiled
+                                    .prepare_full_res_export(xyz, raw.width, raw.height, &uniforms)
+                                    .map_err(|error| error.to_string())?;
+                                let mut rendered = tiled
+                                    .render_prepared_export_rgba8(
+                                        &gpu_ctx, &prepared, tile_size, &uniforms,
+                                    )
+                                    .map_err(|error| error.to_string())?;
+                                let default_develop = DevelopParams::default();
+                                for mask in masks
+                                    .iter()
+                                    .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
+                                {
+                                    if cancel.load(Ordering::Relaxed) {
+                                        return Err("Export cancelled.".to_string());
+                                    }
+                                    let coverage = rasterize_mask_layer_for_output(
+                                        mask,
+                                        raw.width,
+                                        raw.height,
+                                        prepared.width,
+                                        prepared.height,
+                                        &crop,
+                                    )
+                                    .map_err(|error| error.to_string())?;
+                                    let effective_develop =
+                                        combine_develop_params(&global_develop, &mask.develop_override);
+                                    let local_uniforms = DevelopUniforms::from_params(
+                                        &effective_develop,
+                                        &crop,
+                                        tone_mapper,
+                                        working_space,
+                                        raw.width,
+                                        raw.height,
+                                    );
+                                    let local = tiled
+                                        .render_prepared_export_rgba8(
+                                            &gpu_ctx,
+                                            &prepared,
+                                            tile_size,
+                                            &local_uniforms,
+                                        )
+                                        .map_err(|error| error.to_string())?;
+                                    if local.width != rendered.width || local.height != rendered.height
+                                    {
+                                        return Err(format!(
+                                            "Local mask '{}' rendered at unexpected dimensions.",
+                                            mask.label
+                                        ));
+                                    }
+                                    rendered.rgba8 =
+                                        apply_masked_rgba8(&rendered.rgba8, &local.rgba8, &coverage)
+                                            .map_err(|error| error.to_string())?;
+                                }
+                                Ok::<_, String>(rendered)
+                            })();
+                            if cancel.load(Ordering::Relaxed) {
+                                (
+                                    raw.width,
+                                    raw.height,
+                                    Some("Export cancelled.".to_string()),
+                                )
+                            } else {
+                                match rendered {
+                                    Ok(rendered) => match export_image(
+                                        &rendered.rgba8,
+                                        rendered.width,
+                                        rendered.height,
+                                        format,
+                                        &out_path_buf,
+                                    ) {
+                                        Ok(()) => {
+                                            let _ = copy_exif_from_source(&source_path, &out_path_buf);
+                                            (rendered.width, rendered.height, None)
+                                        }
+                                        Err(e) => (
+                                            rendered.width,
+                                            rendered.height,
+                                            Some(format!("Export failed: {e}")),
+                                        ),
+                                    },
+                                    Err(err) => (
+                                        raw.width,
+                                        raw.height,
+                                        Some(if err == "Export cancelled." {
+                                            err
+                                        } else {
+                                            format!("GPU export render failed: {err}")
+                                        }),
+                                    ),
+                                }
+                            }
                         }
                     }
                 };
@@ -362,6 +391,7 @@ impl RawSuiteDevelopApp {
         if let Err(error) = spawn_result {
             self.is_exporting = false;
             self.active_export_name = None;
+            self.active_export_cancel = None;
             self.show_toast(format!("Unable to start export worker: {error}"), true);
             return false;
         }
@@ -372,8 +402,10 @@ impl RawSuiteDevelopApp {
         while let Ok(res) = self.export_rx.try_recv() {
             self.is_exporting = false;
             self.active_export_name = None;
+            self.active_export_cancel = None;
             if let Some(err) = res.error {
-                self.show_toast(err, true);
+                let is_cancel = err == "Export cancelled." || err.contains("cancelled");
+                self.show_toast(err, !is_cancel);
                 continue;
             }
             if res.source_path == self.doc.source_path {

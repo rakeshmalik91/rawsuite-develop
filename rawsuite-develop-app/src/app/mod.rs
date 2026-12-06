@@ -544,6 +544,7 @@ pub struct RawSuiteDevelopApp {
     export_rx: Receiver<ExportResult>,
     is_exporting: bool,
     active_export_name: Option<String>,
+    active_export_cancel: Option<Arc<AtomicBool>>,
     export_queue: VecDeque<QueuedExportJob>,
     export_started_at: Instant,
     export_progress: Arc<std::sync::Mutex<ExportProgress>>,
@@ -573,6 +574,7 @@ pub struct RawSuiteDevelopApp {
     show_settings_modal: bool,
     explorer_context_menu_enabled: Option<bool>,
     show_export_modal: bool,
+    pending_export_overwrite: Option<(ExportFormat, PathBuf)>,
     pending_trash_path: Option<PathBuf>,
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
@@ -806,6 +808,7 @@ impl RawSuiteDevelopApp {
             export_rx,
             is_exporting: false,
             active_export_name: None,
+            active_export_cancel: None,
             export_queue: VecDeque::new(),
             export_started_at: Instant::now(),
             export_progress: Arc::new(std::sync::Mutex::new(ExportProgress::default())),
@@ -830,6 +833,7 @@ impl RawSuiteDevelopApp {
             show_settings_modal: false,
             explorer_context_menu_enabled: None,
             show_export_modal: false,
+            pending_export_overwrite: None,
             pending_trash_path: None,
             export_dialog,
             settings_tab: SettingsTab::General,
@@ -2850,6 +2854,11 @@ impl eframe::App for RawSuiteDevelopApp {
                                                 self.export_queue.clear();
                                             }
                                         }
+                                        if let Some(cancel) = &self.active_export_cancel
+                                            && ui.small_button("Cancel").clicked()
+                                        {
+                                            cancel.store(true, Ordering::Relaxed);
+                                        }
                                     });
                                 });
                         });
@@ -3467,10 +3476,58 @@ impl eframe::App for RawSuiteDevelopApp {
                 open = false;
             }
             self.show_export_modal = open;
-            if let Some((fmt, out_path)) = trigger_export
-                && self.export_current_to_path(fmt, &out_path) {
+            if let Some((fmt, out_path)) = trigger_export {
+                if out_path.exists() {
+                    self.pending_export_overwrite = Some((fmt, out_path));
+                    self.show_export_modal = false;
+                } else if self.export_current_to_path(fmt, &out_path) {
                     self.show_export_modal = false;
                 }
+            }
+        }
+
+        if let Some((fmt, out_path)) = self.pending_export_overwrite.clone() {
+            let mut open = true;
+            let mut overwrite = false;
+            let mut cancel = false;
+            let name = out_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("this file");
+            egui::Window::new("Overwrite Existing File?")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label(format!(
+                        "'{name}' already exists at:\n{}\n\nDo you want to overwrite it?",
+                        out_path.display()
+                    ));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Overwrite").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(185, 45, 45)),
+                            )
+                            .clicked()
+                        {
+                            overwrite = true;
+                        }
+                    });
+                });
+            if overwrite {
+                self.pending_export_overwrite = None;
+                self.export_current_to_path(fmt, &out_path);
+            } else if cancel || !open {
+                self.pending_export_overwrite = None;
+            }
         }
 
         if let Some(trash_path) = self.pending_trash_path.clone() {
