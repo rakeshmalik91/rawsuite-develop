@@ -138,6 +138,18 @@ impl Sharpener {
         if strength == 0.0 {
             return Ok(rgb.to_vec());
         }
+        // Very low-resolution / heavily zoomed crops (<256px) get mostly reflect-padded
+        // inside 768x768 deblurring models, which causes them to smooth rather than sharpen.
+        if max_blend_strength > 1.0 && width.min(height) < 256 {
+            return deconvolve_linear_rgb_with_progress(
+                rgb,
+                width as u32,
+                height as u32,
+                strength.clamp(0.0, 5.0),
+                cancel,
+                on_progress,
+            );
+        }
 
         let exposure_scale = crate::compute_robust_exposure_scale(rgb);
         let srgb_input: Vec<f32> = rgb
@@ -298,8 +310,45 @@ impl Sharpener {
 
         crate::preserve_low_frequency_color(rgb, &mut accumulated, width, height);
 
+        // If a sharpen model (max_blend_strength > 1.0) actually reduced high-frequency
+        // detail compared to the input, fall back to edge-aware deconvolution so AI Sharpen
+        // never blurs an image.
+        if max_blend_strength > 1.0 && mean_luma_gradient(&accumulated, width, height) < mean_luma_gradient(rgb, width, height) * 0.98 {
+            return deconvolve_linear_rgb_with_progress(
+                rgb,
+                width as u32,
+                height as u32,
+                strength.clamp(0.0, 5.0),
+                cancel,
+                on_progress,
+            );
+        }
+
         Ok(accumulated)
     }
+}
+
+fn mean_luma_gradient(rgb: &[f32], width: usize, height: usize) -> f64 {
+    if width < 2 || height < 2 || rgb.len() != width * height * 3 {
+        return 0.0;
+    }
+    let luma = |idx: usize| -> f32 {
+        0.2126 * rgb[idx] + 0.7152 * rgb[idx + 1] + 0.0722 * rgb[idx + 2]
+    };
+    let sum: f64 = (0..height - 1)
+        .into_par_iter()
+        .map(|y| {
+            let mut row_sum = 0.0_f64;
+            for x in 0..width - 1 {
+                let c = luma((y * width + x) * 3);
+                let r = luma((y * width + x + 1) * 3);
+                let d = luma(((y + 1) * width + x) * 3);
+                row_sum += ((c - r).abs() + (c - d).abs()) as f64;
+            }
+            row_sum
+        })
+        .sum();
+    sum / ((width - 1) * (height - 1)) as f64
 }
 
 fn sharpen_tile_positions(length: usize, tile_size: usize) -> Vec<usize> {
@@ -826,6 +875,10 @@ mod tests {
                     .iter()
                     .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
                 "{label} introduced unexpected color divergence on neutral input"
+            );
+            assert!(
+                mean_luma_gradient(&out, 64, 64) >= mean_luma_gradient(&rgb, 64, 64),
+                "{label} blurred a low-resolution crop instead of sharpening it"
             );
         }
     }
