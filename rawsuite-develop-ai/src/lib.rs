@@ -200,7 +200,7 @@ impl Denoiser {
             strength
         };
 
-        let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
+        let exposure_scale = compute_robust_exposure_scale(rgb);
         let gray = build_srgb_luma(rgb, width, height, exposure_scale, cancel)?;
         let sigma_grid = estimate_sigma_grid(&gray, width, height, cancel)?;
         drop(gray);
@@ -331,7 +331,7 @@ impl Denoiser {
                     let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
                         + (original_scaled - model_input);
                     let denoised = denoised_scaled * exposure_scale;
-                    pixel[channel] = blend_denoised_value(original, denoised, blend_strength);
+                    pixel[channel] = blend_denoised_value(original, denoised, blend_strength).max(0.0);
                 }
             });
 
@@ -345,6 +345,25 @@ pub fn blend_linear_rgb(original: &[f32], processed: &[f32], strength: f32) -> V
         .zip(processed.par_iter())
         .map(|(&orig, &proc_val)| blend_denoised_value(orig, proc_val, strength))
         .collect()
+}
+
+pub(crate) fn compute_robust_exposure_scale(rgb: &[f32]) -> f32 {
+    if rgb.is_empty() {
+        return 1.0;
+    }
+    let step = (rgb.len() / 16_384).max(1);
+    let mut samples: Vec<f32> = rgb
+        .iter()
+        .step_by(step)
+        .copied()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .collect();
+    if samples.is_empty() {
+        return 1.0;
+    }
+    let idx = ((samples.len() - 1) * 995) / 1000;
+    let (_, nth, _) = samples.select_nth_unstable_by(idx, f32::total_cmp);
+    nth.clamp(1.0, 4.0)
 }
 
 pub(crate) fn blend_denoised_value(original: f32, denoised: f32, strength: f32) -> f32 {
@@ -687,5 +706,16 @@ mod tests {
         assert_eq!(output.len(), rgb.len());
         assert!(output.iter().all(|value| value.is_finite()));
         assert_ne!(output, rgb);
+    }
+
+    #[test]
+    fn robust_exposure_scale_ignores_isolated_hot_pixels() {
+        let mut rgb = vec![0.18_f32; 4096 * 3];
+        rgb[0] = 25.0;
+        rgb[100] = 18.0;
+        assert_eq!(compute_robust_exposure_scale(&rgb), 1.0);
+
+        let bright = vec![2.5_f32; 4096 * 3];
+        assert!((compute_robust_exposure_scale(&bright) - 2.5).abs() < 1e-6);
     }
 }

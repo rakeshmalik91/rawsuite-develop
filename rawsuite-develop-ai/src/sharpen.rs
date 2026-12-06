@@ -131,7 +131,7 @@ impl Sharpener {
             return Ok(rgb.to_vec());
         }
 
-        let exposure_scale = rgb.par_iter().copied().reduce(|| 1.0_f32, f32::max);
+        let exposure_scale = crate::compute_robust_exposure_scale(rgb);
         let srgb_input: Vec<f32> = rgb
             .par_iter()
             .map(|&value| linear_to_srgb((value / exposure_scale).clamp(0.0, 1.0)))

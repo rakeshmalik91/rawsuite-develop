@@ -20,7 +20,7 @@
   - [x] BUG: enable AI Denoise & Sharpen, then disable AI sharpen only. now AI sharpen preview doesnt cache, it generates preview everytime i change the denoise strength
   - [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
   - [x] ensure all model licenses are attached (add it to agent.md too)
-  - [ ] denoise export looks way darker than preview (resources\denoise-test\DSC03465_RSD_SCUNetGAN_100.jpg, resources\denoise-test\DSC03465_RSD_LVME_500.jpg)
+  - [x] denoise export looks way darker than preview (resources\denoise-test\DSC03465_RSD_SCUNetGAN_100.jpg, resources\denoise-test\DSC03465_RSD_LVME_500.jpg)
   - [ ] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved
   - [ ] ability to control mask opacity specific to denoise or sharpen (e.g. denoise to applied on subject 100% but on background 50%)
 - [ ] to find exact expencted behaviour of exposure, shadow, highlights, blacks, vibrance, texture, clarity, structure etc and fix them
