@@ -7,8 +7,9 @@ pub mod sidecar;
 
 pub use error::{DecodeError, ExportError, SidecarError};
 pub use export::{
-    ExportFormat, copy_exif_from_source, embed_exif_bytes, export_image, export_image_u16,
-    extract_clean_exif_bytes,
+    ExportFormat, build_export_exif_bytes, build_export_xmp_packet, copy_exif_from_source,
+    embed_exif_bytes, embed_xmp_bytes, export_image, export_image_u16, extract_clean_exif_bytes,
+    write_export_metadata,
 };
 pub use raw::{
     ImageMetadata, RASTER_EXTENSIONS, RAW_EXTENSIONS, RawDecoder, RawImage, RawlerDecoder,

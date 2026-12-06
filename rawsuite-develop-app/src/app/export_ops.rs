@@ -362,7 +362,11 @@ impl RawSuiteDevelopApp {
                                         &out_path_buf,
                                     ) {
                                         Ok(()) => {
-                                            let _ = copy_exif_from_source(&source_path, &out_path_buf);
+                                            let _ = write_export_metadata(
+                                                &source_path,
+                                                &out_path_buf,
+                                                Some(&global_develop),
+                                            );
                                             (rendered.width, rendered.height, None)
                                         }
                                         Err(e) => (

@@ -35,7 +35,7 @@ use rawsuite_develop_gpu::{
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
-    compute_source_id, copy_exif_from_source, decode_thumbnail_rgba, export_image,
+    compute_source_id, decode_thumbnail_rgba, export_image, write_export_metadata,
     find_xmp_for_image, is_raw_extension, is_supported_image, load_edit_document,
     load_rawsuite_pick_culling_map, load_settings, read_xmp_sidecar, save_edit_document,
     save_settings, save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for,

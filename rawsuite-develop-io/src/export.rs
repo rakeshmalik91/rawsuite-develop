@@ -2,11 +2,13 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Cursor};
 use std::path::Path;
 
+use chrono::{Local, SecondsFormat, Utc};
 use exif::{Field, In, Reader, Tag, Value};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::codecs::tiff::TiffEncoder;
 use image::{ExtendedColorType, ImageEncoder};
+use rawsuite_develop_core::DevelopParams;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ExportError;
@@ -214,7 +216,9 @@ fn should_copy_exif_field(field: &Field) -> bool {
             | Tag::XResolution
             | Tag::YResolution
             | Tag::ResolutionUnit
-    ) || matches!(field.tag.1, 0x0142 | 0x0143 | 0x014a)
+            | Tag::Software
+            | Tag::DateTime
+    ) || matches!(field.tag.1, 0x000b | 0x0142 | 0x0143 | 0x014a)
     {
         return false;
     }
@@ -225,25 +229,57 @@ fn should_copy_exif_field(field: &Field) -> bool {
     true
 }
 
-/// Extracts a compact, valid TIFF-EXIF byte buffer from a source image (RAW, JPEG, PNG, TIFF).
-/// Sets `Orientation = 1` because exported pixels are already orientation-corrected.
-pub fn extract_clean_exif_bytes(source_path: &Path) -> Option<Vec<u8>> {
-    let file = File::open(source_path).ok()?;
-    let mut reader = BufReader::new(file);
-    let exif = Reader::new().read_from_container(&mut reader).ok()?;
+const EXPORT_SOFTWARE_NAME: &str = concat!("RawSuite: Develop ", env!("CARGO_PKG_VERSION"));
+const TAG_PROCESSING_SOFTWARE: Tag = Tag(exif::Context::Tiff, 0x000b);
 
+/// Extracts a compact, valid TIFF-EXIF byte buffer from a source image (RAW, JPEG, PNG, TIFF),
+/// preserving capture metadata (`DateTimeOriginal`, camera/exposure tags) while updating
+/// `Orientation = 1`, `Software`, `ProcessingSoftware`, and `DateTime`.
+pub fn extract_clean_exif_bytes(source_path: &Path) -> Option<Vec<u8>> {
+    build_export_exif_bytes(Some(source_path))
+}
+
+/// Builds TIFF-EXIF bytes for an exported image, optionally copying camera/capture tags from `source_path`.
+pub fn build_export_exif_bytes(source_path: Option<&Path>) -> Option<Vec<u8>> {
     let mut writer = exif::experimental::Writer::new();
     let orientation = Field {
         tag: Tag::Orientation,
         ifd_num: In::PRIMARY,
         value: Value::Short(vec![1]),
     };
+    let software = Field {
+        tag: Tag::Software,
+        ifd_num: In::PRIMARY,
+        value: Value::Ascii(vec![EXPORT_SOFTWARE_NAME.as_bytes().to_vec()]),
+    };
+    let processing_software = Field {
+        tag: TAG_PROCESSING_SOFTWARE,
+        ifd_num: In::PRIMARY,
+        value: Value::Ascii(vec![EXPORT_SOFTWARE_NAME.as_bytes().to_vec()]),
+    };
+    let modify_dt_str = Local::now().format("%Y:%m:%d %H:%M:%S").to_string();
+    let modify_dt = Field {
+        tag: Tag::DateTime,
+        ifd_num: In::PRIMARY,
+        value: Value::Ascii(vec![modify_dt_str.into_bytes()]),
+    };
+
     writer.push_field(&orientation);
+    writer.push_field(&software);
+    writer.push_field(&processing_software);
+    writer.push_field(&modify_dt);
 
     let mut copied_fields = Vec::new();
-    for field in exif.fields() {
-        if should_copy_exif_field(field) {
-            copied_fields.push(field.clone());
+    if let Some(src) = source_path
+        && let Ok(file) = File::open(src)
+    {
+        let mut reader = BufReader::new(file);
+        if let Ok(exif) = Reader::new().read_from_container(&mut reader) {
+            for field in exif.fields() {
+                if should_copy_exif_field(field) {
+                    copied_fields.push(field.clone());
+                }
+            }
         }
     }
     for field in &copied_fields {
@@ -332,12 +368,172 @@ pub fn embed_exif_bytes(output_path: &Path, exif_bytes: &[u8]) -> Result<(), Exp
     Ok(())
 }
 
-/// Copies EXIF metadata from `source_path` into the exported `output_path` (best-effort).
-pub fn copy_exif_from_source(source_path: &Path, output_path: &Path) -> Result<(), ExportError> {
-    if let Some(exif_bytes) = extract_clean_exif_bytes(source_path) {
+/// Builds an Adobe-compatible XMP metadata packet describing the export software, timestamp,
+/// history event, and optional develop parameters (`crs:*` and `rawsuite:*`).
+pub fn build_export_xmp_packet(develop: Option<&DevelopParams>) -> String {
+    let now_iso = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let mut develop_attrs = String::new();
+    if let Some(d) = develop {
+        develop_attrs = format!(
+            concat!(
+                "\n   crs:Temperature=\"{:.0}\"",
+                "\n   crs:Tint=\"{:+.0}\"",
+                "\n   crs:Exposure2012=\"{:+.2}\"",
+                "\n   crs:Contrast2012=\"{:+.0}\"",
+                "\n   crs:Highlights2012=\"{:+.0}\"",
+                "\n   crs:Shadows2012=\"{:+.0}\"",
+                "\n   crs:Whites2012=\"{:+.0}\"",
+                "\n   crs:Blacks2012=\"{:+.0}\"",
+                "\n   crs:Texture=\"{:+.0}\"",
+                "\n   crs:Clarity2012=\"{:+.0}\"",
+                "\n   crs:Dehaze=\"{:+.0}\"",
+                "\n   crs:Vibrance=\"{:+.0}\"",
+                "\n   crs:Saturation=\"{:+.0}\"",
+                "\n   crs:Sharpness=\"{:.0}\"",
+                "\n   crs:LuminanceSmoothing=\"{:.0}\"",
+                "\n   rawsuite:Structure=\"{:+.0}\"",
+                "\n   rawsuite:Grain=\"{:.0}\"",
+                "\n   rawsuite:ColorGrain=\"{:.0}\"",
+                "\n   rawsuite:Vignette=\"{:+.0}\"",
+                "\n   rawsuite:AiDenoiseEnabled=\"{}\"",
+                "\n   rawsuite:AiSharpenEnabled=\"{}\""
+            ),
+            d.white_balance.temperature,
+            d.white_balance.tint,
+            d.exposure,
+            d.contrast,
+            d.highlights,
+            d.shadows,
+            d.whites,
+            d.blacks,
+            d.texture,
+            d.clarity,
+            d.dehaze,
+            d.vibrance,
+            d.saturation,
+            d.sharpen,
+            d.denoise,
+            d.structure,
+            d.grain,
+            d.color_grain,
+            d.vignette,
+            d.ai_denoise.enabled,
+            d.ai_sharpen.enabled,
+        );
+    }
+
+    format!(
+        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
+<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"RawSuite: Develop\">\n\
+ <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n\
+  <rdf:Description rdf:about=\"\"\n\
+   xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n\
+   xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\"\n\
+   xmlns:xmpMM=\"http://ns.adobe.com/xap/1.0/mm/\"\n\
+   xmlns:stEvt=\"http://ns.adobe.com/xap/1.0/sType/ResourceEvent#\"\n\
+   xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"\n\
+   xmlns:rawsuite=\"https://rawsuite.dev/ns/1.0/\"\n\
+   xmp:CreatorTool=\"{software}\"\n\
+   tiff:Software=\"{software}\"\n\
+   xmp:ModifyDate=\"{now}\"\n\
+   xmp:MetadataDate=\"{now}\"{develop_attrs}>\n\
+   <xmpMM:History>\n\
+    <rdf:Seq>\n\
+     <rdf:li rdf:parseType=\"Resource\" stEvt:action=\"derived\" stEvt:softwareAgent=\"{software}\" stEvt:when=\"{now}\"/>\n\
+    </rdf:Seq>\n\
+   </xmpMM:History>\n\
+  </rdf:Description>\n\
+ </rdf:RDF>\n\
+</x:xmpmeta>\n\
+<?xpacket end=\"w\"?>",
+        software = EXPORT_SOFTWARE_NAME,
+        now = now_iso,
+        develop_attrs = develop_attrs,
+    )
+}
+
+/// Embeds an XMP packet into an already-written JPEG (`APP1`) or PNG (`iTXt`) file.
+pub fn embed_xmp_bytes(output_path: &Path, xmp_xml: &str) -> Result<(), ExportError> {
+    let ext = output_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let xmp_bytes = xmp_xml.as_bytes();
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            let data = std::fs::read(output_path)?;
+            if data.len() < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+                return Ok(());
+            }
+            const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+            let payload_len = XMP_HEADER.len() + xmp_bytes.len();
+            if payload_len + 2 > u16::MAX as usize {
+                return Ok(());
+            }
+            let seg_len = (payload_len + 2) as u16;
+            let mut out = Vec::with_capacity(data.len() + payload_len + 4);
+            out.extend_from_slice(&data[..2]);
+            out.push(0xFF);
+            out.push(0xE1);
+            out.extend_from_slice(&seg_len.to_be_bytes());
+            out.extend_from_slice(XMP_HEADER);
+            out.extend_from_slice(xmp_bytes);
+            out.extend_from_slice(&data[2..]);
+            std::fs::write(output_path, out)?;
+        }
+        "png" => {
+            let data = std::fs::read(output_path)?;
+            if data.len() < 33 || &data[..8] != b"\x89PNG\r\n\x1a\n" {
+                return Ok(());
+            }
+            let ihdr_len = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as usize;
+            let insert_at = 8 + 4 + 4 + ihdr_len + 4;
+            if insert_at > data.len() {
+                return Ok(());
+            }
+            // iTXt layout: keyword\0 + compression_flag(0) + compression_method(0) + lang\0 + translated\0 + text
+            const PNG_XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp\0\0\0\0\0";
+            let chunk_data_len = PNG_XMP_KEYWORD.len() + xmp_bytes.len();
+            let mut chunk_body = Vec::with_capacity(4 + chunk_data_len);
+            chunk_body.extend_from_slice(b"iTXt");
+            chunk_body.extend_from_slice(PNG_XMP_KEYWORD);
+            chunk_body.extend_from_slice(xmp_bytes);
+            let crc = crc32_ieee(&chunk_body);
+
+            let mut out = Vec::with_capacity(data.len() + 12 + chunk_data_len);
+            out.extend_from_slice(&data[..insert_at]);
+            out.extend_from_slice(&(chunk_data_len as u32).to_be_bytes());
+            out.extend_from_slice(&chunk_body);
+            out.extend_from_slice(&crc.to_be_bytes());
+            out.extend_from_slice(&data[insert_at..]);
+            std::fs::write(output_path, out)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Writes EXIF (source camera tags + `Software`/`ProcessingSoftware`/`DateTime`/`Orientation=1`)
+/// and XMP (`xmp:CreatorTool`, `xmpMM:History`, `crs:*`, `rawsuite:*`) metadata into `output_path`.
+pub fn write_export_metadata(
+    source_path: &Path,
+    output_path: &Path,
+    develop: Option<&DevelopParams>,
+) -> Result<(), ExportError> {
+    let xmp_xml = build_export_xmp_packet(develop);
+    embed_xmp_bytes(output_path, &xmp_xml)?;
+    if let Some(exif_bytes) = build_export_exif_bytes(Some(source_path)) {
         embed_exif_bytes(output_path, &exif_bytes)?;
     }
     Ok(())
+}
+
+/// Copies EXIF metadata from `source_path` into the exported `output_path` (best-effort)
+/// and stamps standard RawSuite: Develop EXIF/XMP export metadata.
+pub fn copy_exif_from_source(source_path: &Path, output_path: &Path) -> Result<(), ExportError> {
+    write_export_metadata(source_path, output_path, None)
 }
 
 #[cfg(test)]
@@ -424,5 +620,92 @@ mod tests {
                 .to_string()
                 .contains("ILCE-7RM5")
         );
+    }
+
+    #[test]
+    fn write_export_metadata_embeds_exif_and_xmp_in_jpeg_and_png() {
+        let dir = tempdir().unwrap();
+        let src_jpg = dir.path().join("source.jpg");
+        let out_jpg = dir.path().join("export.jpg");
+        let out_png = dir.path().join("export.png");
+        let rgba8 = vec![128_u8; 4 * 4 * 4];
+
+        export_image(&rgba8, 4, 4, ExportFormat::Jpeg { quality: 90 }, &src_jpg).unwrap();
+        export_image(&rgba8, 4, 4, ExportFormat::Jpeg { quality: 90 }, &out_jpg).unwrap();
+        export_image(&rgba8, 4, 4, ExportFormat::Png, &out_png).unwrap();
+
+        let mut writer = exif::experimental::Writer::new();
+        let make = Field {
+            tag: Tag::Make,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"SONY".to_vec()]),
+        };
+        let dto = Field {
+            tag: Tag::DateTimeOriginal,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"2024:05:01 12:34:56".to_vec()]),
+        };
+        writer.push_field(&make);
+        writer.push_field(&dto);
+        let mut buf = Cursor::new(Vec::new());
+        writer.write(&mut buf, false).unwrap();
+        embed_exif_bytes(&src_jpg, &buf.into_inner()).unwrap();
+
+        let dev = DevelopParams {
+            exposure: 0.75,
+            shadows: 35.0,
+            structure: 20.0,
+            ..Default::default()
+        };
+
+        write_export_metadata(&src_jpg, &out_jpg, Some(&dev)).unwrap();
+        write_export_metadata(&src_jpg, &out_png, Some(&dev)).unwrap();
+
+        for path in [&out_jpg, &out_png] {
+            let parsed_exif = Reader::new()
+                .read_from_container(&mut BufReader::new(File::open(path).unwrap()))
+                .unwrap();
+            assert!(
+                parsed_exif
+                    .get_field(Tag::Software, In::PRIMARY)
+                    .unwrap()
+                    .display_value()
+                    .to_string()
+                    .contains("RawSuite: Develop")
+            );
+            assert!(
+                parsed_exif
+                    .get_field(TAG_PROCESSING_SOFTWARE, In::PRIMARY)
+                    .unwrap()
+                    .display_value()
+                    .to_string()
+                    .contains("RawSuite: Develop")
+            );
+            assert!(parsed_exif.get_field(Tag::DateTime, In::PRIMARY).is_some());
+            assert!(
+                parsed_exif
+                    .get_field(Tag::DateTimeOriginal, In::PRIMARY)
+                    .unwrap()
+                    .display_value()
+                    .to_string()
+                    .contains("2024-05-01")
+            );
+            assert!(
+                parsed_exif
+                    .get_field(Tag::Make, In::PRIMARY)
+                    .unwrap()
+                    .display_value()
+                    .to_string()
+                    .contains("SONY")
+            );
+
+            let raw_bytes = std::fs::read(path).unwrap();
+            let raw_text = String::from_utf8_lossy(&raw_bytes);
+            assert!(raw_text.contains("xmp:CreatorTool=\"RawSuite: Develop"));
+            assert!(raw_text.contains("xmpMM:History"));
+            assert!(raw_text.contains("crs:Exposure2012=\"+0.75\""));
+            assert!(raw_text.contains("crs:Shadows2012=\"+35\""));
+            assert!(raw_text.contains("rawsuite:Structure=\"+20\""));
+        }
     }
 }

@@ -126,27 +126,49 @@ fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
 
-    // Blacks affect only the toe; Shadows have a softer, broader low-mid range.
-    let black_weight = 1.0 - smoothstep(0.0, 0.075, luma);
-    rgb = max(rgb + vec3<f32>(u.blacks * 0.025 * black_weight), vec3<f32>(0.0));
+    // EV zones relative to 0.18 mid-grey prevent low-end sliders from leaking into midtones/sky.
+    let ev = log2(max(luma, 1e-5) / 0.18);
 
-    let shadow_weight = 1.0 - smoothstep(0.035, 0.65, luma);
-    let highlight_weight = smoothstep(0.35, 1.8, luma);
+    // Blacks affect only the deep toe; negative Blacks smoothly crush toward zero.
+    let black_weight = 1.0 - smoothstep(-6.5, -2.5, ev);
+    if (u.blacks >= 0.0) {
+        rgb += vec3<f32>(u.blacks * 0.025 * black_weight);
+    } else {
+        rgb *= max(1.0 + u.blacks * 0.85 * black_weight, 0.0);
+    }
+
+    // Shadows taper off by +0.85 EV (~0.324 linear) so well-lit areas and bright sky stay untouched.
+    let shadow_weight = 1.0 - smoothstep(-2.5, 0.85, ev);
+    let highlight_weight = smoothstep(0.25, 2.8, ev);
     rgb *= exp2(u.shadows * 0.75 * shadow_weight);
     rgb *= exp2(u.highlights * 0.75 * highlight_weight);
 
-    let white_weight = smoothstep(0.8, 2.5, luma);
-    rgb *= 1.0 + u.whites * 0.35 * white_weight;
+    let white_weight = smoothstep(1.6, 3.8, ev);
+    rgb *= max(1.0 + u.whites * 0.35 * white_weight, 0.0);
+
+    // Photographic exposure coupling: subtle contrast boost & highlight shoulder roll-off.
+    let ev_shift = log2(max(u.exposure_mul, 1e-4));
+    if (ev_shift > 1e-4) {
+        let shoulder_start = 0.85;
+        let l_post = dot(rgb, vec3<f32>(0.2627, 0.6780, 0.0593));
+        if (l_post > shoulder_start) {
+            let excess = l_post - shoulder_start;
+            let strength = clamp(ev_shift * 0.18, 0.0, 0.45);
+            let rolled = shoulder_start + excess / (1.0 + excess * strength);
+            rgb *= rolled / l_post;
+        }
+    }
 
     // Scene-linear contrast around 0.18 mid-grey in log domain
-    if (abs(u.contrast) > 1e-4) {
+    let effective_contrast = u.contrast + clamp(ev_shift * 0.06, -0.15, 0.20);
+    if (abs(effective_contrast) > 1e-4) {
         let pivot = 0.18;
-        let power = 1.0 + u.contrast * 0.75;
+        let power = 1.0 + effective_contrast * 0.75;
         let ratio = max(rgb, vec3<f32>(1e-6)) / pivot;
         rgb = pivot * pow(ratio, vec3<f32>(power));
     }
 
-    // Saturation & Vibrance
+    // Saturation & Vibrance (with skin-tone protection for positive vibrance)
     let new_luma = dot(rgb, vec3<f32>(0.2627, 0.6780, 0.0593));
     let chroma = rgb - vec3<f32>(new_luma);
     let sat_factor = 1.0 + u.saturation;
@@ -154,7 +176,15 @@ fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
     let max_c = max(rgb.x, max(rgb.y, rgb.z));
     let min_c = min(rgb.x, min(rgb.y, rgb.z));
     let cur_sat = select(0.0, (max_c - min_c) / max_c, max_c > 1e-5);
-    let vib_factor = 1.0 + u.vibrance * (1.0 - clamp(cur_sat, 0.0, 1.0));
+
+    let hue_sum = max(rgb.x + rgb.y + rgb.z, 1e-5);
+    let r_norm = rgb.x / hue_sum;
+    let g_norm = rgb.y / hue_sum;
+    let skin_r = 1.0 - smoothstep(0.08, 0.22, abs(r_norm - 0.44));
+    let skin_g = 1.0 - smoothstep(0.06, 0.16, abs(g_norm - 0.34));
+    let skin_mask = skin_r * skin_g * select(0.0, 1.0, rgb.x > rgb.y && rgb.y > rgb.z);
+    let vib_amt = select(u.vibrance, u.vibrance * (1.0 - 0.65 * skin_mask), u.vibrance > 0.0);
+    let vib_factor = 1.0 + vib_amt * (1.0 - clamp(cur_sat, 0.0, 1.0));
 
     rgb = vec3<f32>(new_luma) + chroma * (sat_factor * vib_factor);
     return max(rgb, vec3<f32>(0.0));
@@ -284,44 +314,60 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Stage 7: Exposure
     working *= u.exposure_mul;
 
-    // Texture: fine detail contrast. Structure: broader local contrast.
+    // Texture: fine detail contrast (8-tap isotropic). Structure: broader local contrast (8-tap isotropic).
     if (abs(u.texture) > 0.001 || abs(u.structure) > 0.001) {
         let luma_c = dot(working, vec3<f32>(0.2627, 0.6780, 0.0593));
         if (luma_c > 1e-5) {
+            let luma_w = vec3<f32>(0.2627, 0.6780, 0.0593);
             if (abs(u.texture) > 0.001) {
-                let f0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -1.0, 0.0) * u.exposure_mul;
-                let f1 = wb_mat * sample_xyz_offset(gid.x, gid.y, 1.0, 0.0) * u.exposure_mul;
-                let f2 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -1.0) * u.exposure_mul;
-                let f3 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, 1.0) * u.exposure_mul;
-                let fine_avg = (dot(f0, vec3<f32>(0.2627, 0.6780, 0.0593))
-                    + dot(f1, vec3<f32>(0.2627, 0.6780, 0.0593))
-                    + dot(f2, vec3<f32>(0.2627, 0.6780, 0.0593))
-                    + dot(f3, vec3<f32>(0.2627, 0.6780, 0.0593))) * 0.25;
+                let r = 1.25;
+                let d = 0.884;
+                let fine_avg = (
+                    (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -r) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0,  r) * u.exposure_mul, luma_w)) * 0.15
+                  + (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d, -d) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d, -d) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d,  d) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d,  d) * u.exposure_mul, luma_w)) * 0.10
+                );
                 let delta = (luma_c - fine_avg) * u.texture * 1.2;
                 working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
             }
             if (abs(u.structure) > 0.001) {
-                let f0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -6.0, 0.0) * u.exposure_mul;
-                let f1 = wb_mat * sample_xyz_offset(gid.x, gid.y, 6.0, 0.0) * u.exposure_mul;
-                let f2 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -6.0) * u.exposure_mul;
-                let f3 = wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, 6.0) * u.exposure_mul;
-                let broad_avg = (dot(f0, vec3<f32>(0.2627, 0.6780, 0.0593))
-                    + dot(f1, vec3<f32>(0.2627, 0.6780, 0.0593))
-                    + dot(f2, vec3<f32>(0.2627, 0.6780, 0.0593))
-                    + dot(f3, vec3<f32>(0.2627, 0.6780, 0.0593))) * 0.25;
+                let r = 6.0;
+                let d = 4.243;
+                let broad_avg = (
+                    (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -r) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0,  r) * u.exposure_mul, luma_w)) * 0.15
+                  + (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d, -d) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d, -d) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d,  d) * u.exposure_mul, luma_w)
+                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d,  d) * u.exposure_mul, luma_w)) * 0.10
+                );
                 let delta = (luma_c - broad_avg) * u.structure * 0.8;
                 working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
             }
         }
     }
 
-    // Clarity: local midtone contrast via wider neighborhood luminance
+    // Clarity: local midtone contrast via 8-tap isotropic neighborhood luminance
     if (abs(u.clarity) > 0.001) {
-        let s0 = wb_mat * sample_xyz_offset(gid.x, gid.y, -2.5, -2.5) * u.exposure_mul;
-        let s1 = wb_mat * sample_xyz_offset(gid.x, gid.y,  2.5, -2.5) * u.exposure_mul;
-        let s2 = wb_mat * sample_xyz_offset(gid.x, gid.y, -2.5,  2.5) * u.exposure_mul;
-        let s3 = wb_mat * sample_xyz_offset(gid.x, gid.y,  2.5,  2.5) * u.exposure_mul;
-        let local_avg = (s0 + s1 + s2 + s3) * 0.25;
+        let r = 3.5;
+        let d = 2.475;
+        let local_avg = (
+            (wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul
+           + wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul
+           + wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -r) * u.exposure_mul
+           + wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0,  r) * u.exposure_mul) * 0.15
+          + (wb_mat * sample_xyz_offset(gid.x, gid.y, -d, -d) * u.exposure_mul
+           + wb_mat * sample_xyz_offset(gid.x, gid.y,  d, -d) * u.exposure_mul
+           + wb_mat * sample_xyz_offset(gid.x, gid.y, -d,  d) * u.exposure_mul
+           + wb_mat * sample_xyz_offset(gid.x, gid.y,  d,  d) * u.exposure_mul) * 0.10
+        );
         let luma_c = dot(working, vec3<f32>(0.2627, 0.6780, 0.0593));
         let luma_avg = dot(local_avg, vec3<f32>(0.2627, 0.6780, 0.0593));
         let mid_weight = 4.0 * clamp(luma_c / (luma_c + 0.25), 0.0, 1.0)

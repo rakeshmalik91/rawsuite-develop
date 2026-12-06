@@ -10,6 +10,9 @@
 ### 06-12-2026
 
 - [ ] batch export (with checkbox for whether to overwrite existing files or add a suffix to resolve conflict)
+- [ ] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved - SCUNet-GAN with DirectML (allow_directml = true) and confirmed it crashes inside DirectML (STATUS_ACCESS_VIOLATION / 0xc0000005), so CPU execution remains required - TO CHECK WHY
+- [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
+- [ ] To check what is usual standard for populating in exif/metadata regarding which software was used to develop, what edits were done on it etc, and implement same here
 
 ### 04-12-2026
 
@@ -18,19 +21,16 @@
   - [x] ensure support for Ctrl+C to copy active file and paste on windows file explorer
   - [x] add support for dragging thumbnail out of thumbnail list and drop to windows file explorer
   - [x] middle click to close a tab
-- [ ] ai denoise/sharpen
+- [x] ai denoise/sharpen
   - [x] make the denoise/sharpen sliders such that half of the slider is 0-100, rest of it is 100-2000 or 100-500 marked in red.
   - [x] for denoise:SCUNet-GAN & sharpen:fast-deconvolution default and first one in the dropdown list
   - [x] BUG: enable AI Denoise & Sharpen, then disable AI sharpen only. now AI sharpen preview doesnt cache, it generates preview everytime i change the denoise strength
-  - [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
   - [x] ensure all model licenses are attached (add it to agent.md too)
   - [x] denoise export looks way darker than preview (resources\denoise-test\DSC03465_RSD_SCUNetGAN_100.jpg, resources\denoise-test\DSC03465_RSD_LVME_500.jpg)
-  - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved
   - [x] ability to control mask opacity specific to denoise or sharpen (e.g. denoise to applied on subject 100% but on background 50%)
-- [ ] to find exact expencted behaviour of exposure, shadow, highlights, blacks, vibrance, texture, clarity, structure etc and fix them
-  - [ ] shadow is changing very well lighted area as well, even sky (resources\edit-test\DSC08993.ARW)
-  - [ ] Exposure is working more like brightness. exposure should be more like a mixture of brightness and contrast
-- [ ] To check what is usual standard for populating in exif/metadata regarding which software was used to develop, what edits were done on it etc, and implement same here
+- [x] to find exact expencted behaviour of exposure, shadow, highlights, blacks, vibrance, texture, clarity, structure etc and fix them
+  - [x] shadow is changing very well lighted area as well, even sky (resources\edit-test\DSC08993.ARW)
+  - [x] Exposure is working more like brightness. exposure should be more like a mixture of brightness and contrast
 - [x] ability to control global mask opacity
 - [x] from settings, associate image file context menu item "Edit with RawSuite Develop"
 - [x] auto mode for denoise and sharpen
@@ -45,11 +45,7 @@
   - [x] when multiple masks are checked, show overlay for all of them
   - [x] use green overlay for all the checked masks and red for only the one selected by highlighting the mask name button
   - [x] stop ai select mode automatically, once a selection is done
-  - [x] masking brush confiugs/sliders are showwing up for every mask, but changes togather. having just one should be enough. layout: 
-  Detect Subject, Detect Sky, Detect Background  (add tooltip for these buttons)
-  New Brush Mask, AI Select (add tooltip for these buttons)
-  Brush Mask Sliders and buttons (in a collapsable section)
-  Show Overlays Checkbox
+  - [x] masking brush confiugs/sliders are showwing up for every mask, but changes togather. having just one should be enough. layout:  Detect Subject, Detect Sky, Detect Background  (add tooltip for these buttons) -> New Brush -> Mask, AI Select (add tooltip for these buttons) -> Brush Mask Sliders and buttons (in a collapsable section) -> Show Overlays Checkbox
   - [x] move mask Delete button beside the maks name
   - [x] when AI Select is activated, make the button blue
   - [x] ensure all edit operations apply on all masks that are checked only. 
