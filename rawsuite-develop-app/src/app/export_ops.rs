@@ -24,7 +24,8 @@ impl RawSuiteDevelopApp {
         ai_params.model_id = self.settings.ai_denoise_model_id.clone();
         let mut ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
         ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
-        let use_gpu_for_ai = self.settings.use_gpu_for_ai;
+        let use_gpu_for_ai_denoise = self.settings.use_gpu_for_ai_denoise;
+        let use_gpu_for_ai_sharpen = self.settings.use_gpu_for_ai_sharpen;
         let masks = self.doc.masks.clone();
         let crop = self.doc.crop.clone();
         let global_develop = self.doc.develop.clone();
@@ -87,7 +88,8 @@ impl RawSuiteDevelopApp {
             out_path_buf,
             ai_params,
             ai_sharpen_params,
-            use_gpu_for_ai,
+            use_gpu_for_ai_denoise,
+            use_gpu_for_ai_sharpen,
             ai_mask_layers,
             ai_sharpen_mask_layers,
             masks,
@@ -124,7 +126,8 @@ impl RawSuiteDevelopApp {
             out_path_buf,
             ai_params,
             ai_sharpen_params,
-            use_gpu_for_ai,
+            use_gpu_for_ai_denoise,
+            use_gpu_for_ai_sharpen,
             ai_mask_layers,
             ai_sharpen_mask_layers,
             masks,
@@ -181,7 +184,7 @@ impl RawSuiteDevelopApp {
                             egui_ctx.request_repaint();
                             let denoised_rgb = ai_worker::run_ai_denoise(
                                 &ai_params.model_id,
-                                use_gpu_for_ai,
+                                use_gpu_for_ai_denoise,
                                 &linear_rgb,
                                 raw.width,
                                 raw.height,
@@ -223,7 +226,7 @@ impl RawSuiteDevelopApp {
                             egui_ctx.request_repaint();
                             let sharpened_rgb = ai_worker::run_ai_sharpen(
                                 &ai_sharpen_params.model_id,
-                                use_gpu_for_ai,
+                                use_gpu_for_ai_sharpen,
                                 &linear_rgb,
                                 raw.width,
                                 raw.height,

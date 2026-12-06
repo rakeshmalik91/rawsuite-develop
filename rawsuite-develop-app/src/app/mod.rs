@@ -272,7 +272,8 @@ struct QueuedExportJob {
     source_path: PathBuf,
     ai_params: rawsuite_develop_core::AiDenoiseParams,
     ai_sharpen_params: rawsuite_develop_core::AiSharpenParams,
-    use_gpu_for_ai: bool,
+    use_gpu_for_ai_denoise: bool,
+    use_gpu_for_ai_sharpen: bool,
     ai_mask_layers: Vec<MaskLayer>,
     ai_sharpen_mask_layers: Vec<MaskLayer>,
     masks: Vec<MaskLayer>,
@@ -287,7 +288,8 @@ struct QueuedExportJob {
 #[derive(PartialEq, Eq)]
 struct AiPreviewKey {
     path: PathBuf,
-    use_gpu: bool,
+    use_gpu_denoise: bool,
+    use_gpu_sharpen: bool,
     enabled: bool,
     strength_bits: u32,
     model_id: String,
@@ -1950,7 +1952,8 @@ impl RawSuiteDevelopApp {
         let sharpen_model_id = self.settings.ai_sharpen_model_id.clone();
         let key = AiPreviewKey {
             path: path.clone(),
-            use_gpu: self.settings.use_gpu_for_ai,
+            use_gpu_denoise: self.settings.use_gpu_for_ai_denoise,
+            use_gpu_sharpen: self.settings.use_gpu_for_ai_sharpen,
             enabled: params.enabled,
             strength_bits: if params.enabled {
                 params.strength.to_bits()
@@ -2156,7 +2159,8 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge,
             region,
-            use_gpu: self.settings.use_gpu_for_ai,
+            use_gpu_denoise: self.settings.use_gpu_for_ai_denoise,
+            use_gpu_sharpen: self.settings.use_gpu_for_ai_sharpen,
             denoise,
             sharpen,
             cancel,
@@ -2950,6 +2954,9 @@ impl eframe::App for RawSuiteDevelopApp {
                             }
                         });
                 });
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
+                open = false;
+            }
             self.show_help_modal = open;
         }
 
@@ -3204,11 +3211,26 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     ui.set_width(ui.available_width());
                                                     ui.horizontal(|ui| {
                                                         ui.vertical(|ui| {
-                                                            ui.label(RichText::new("Use GPU (DirectML) for AI Denoise & Sharpen").strong().size(13.0));
-                                                            ui.label(RichText::new("Accelerate supported AI models (Ivme Denoise v1, NAFNet REDS) on GPU via DirectML. Disable to run all AI models on CPU.").size(11.5).weak());
+                                                            ui.label(RichText::new("Use GPU (DirectML) for AI Denoise").strong().size(13.0));
+                                                            ui.label(RichText::new("Accelerate AI Denoise (SCUNet GAN/PSNR, NAFNet SIDD, Ivme Denoise v1) on GPU via DirectML. Disable to run on CPU.").size(11.5).weak());
                                                         });
                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            if ui.checkbox(&mut self.settings.use_gpu_for_ai, "").changed() {
+                                                            if ui.checkbox(&mut self.settings.use_gpu_for_ai_denoise, "").changed() {
+                                                                changed = true;
+                                                            }
+                                                        });
+                                                    });
+                                                });
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.vertical(|ui| {
+                                                            ui.label(RichText::new("Use GPU (DirectML) for AI Sharpen").strong().size(13.0));
+                                                            ui.label(RichText::new("Accelerate AI Sharpen (NAFNet Deblur, NAFNet REDS, Restormer) on GPU via DirectML. Disable to run on CPU.").size(11.5).weak());
+                                                        });
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            if ui.checkbox(&mut self.settings.use_gpu_for_ai_sharpen, "").changed() {
                                                                 changed = true;
                                                             }
                                                         });
@@ -3314,6 +3336,9 @@ impl eframe::App for RawSuiteDevelopApp {
                         );
                     });
                 });
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
+                open = false;
+            }
             self.show_about_modal = open;
         }
 
@@ -3485,12 +3510,15 @@ impl eframe::App for RawSuiteDevelopApp {
                         );
                         ui.add_space(8.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let enter_pressed =
+                                ctx.input(|i| i.key_pressed(egui::Key::Enter));
                             if ui
                                 .add_sized(
                                     Vec2::new(110.0, 28.0),
                                     egui::Button::new(RichText::new("Export").strong()),
                                 )
                                 .clicked()
+                                || enter_pressed
                             {
                                 let fmt = match self.export_dialog.format_kind {
                                     ExportFormatKind::Jpeg => ExportFormat::Jpeg {
@@ -3513,7 +3541,7 @@ impl eframe::App for RawSuiteDevelopApp {
                         ui.label(RichText::new("No image loaded.").weak());
                     }
                 });
-            if cancel_clicked {
+            if cancel_clicked || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 open = false;
             }
             self.show_export_modal = open;
@@ -3563,6 +3591,11 @@ impl eframe::App for RawSuiteDevelopApp {
                         }
                     });
                 });
+            if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                overwrite = true;
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
             if overwrite {
                 self.pending_export_overwrite = None;
                 self.export_current_to_path(fmt, &out_path);
@@ -3607,6 +3640,11 @@ impl eframe::App for RawSuiteDevelopApp {
                         }
                     });
                 });
+            if ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::D)) {
+                confirm = true;
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
             if confirm {
                 self.confirm_trash_file();
             } else if cancel || !open {

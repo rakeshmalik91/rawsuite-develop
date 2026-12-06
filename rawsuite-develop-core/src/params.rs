@@ -653,9 +653,15 @@ pub struct AppSettings {
     /// Automatically generate AI Denoise / AI Sharpen viewport previews when settings or zoom change.
     #[serde(default = "default_true")]
     pub auto_ai_preview: bool,
-    /// Use DirectML GPU acceleration for supported AI Denoise / AI Sharpen models.
+    /// Legacy combined GPU toggle (kept for backward-compatible deserialization).
     #[serde(default = "default_true")]
     pub use_gpu_for_ai: bool,
+    /// Use DirectML GPU acceleration for AI Denoise models.
+    #[serde(default = "default_true")]
+    pub use_gpu_for_ai_denoise: bool,
+    /// Use DirectML GPU acceleration for AI Sharpen models.
+    #[serde(default = "default_true")]
+    pub use_gpu_for_ai_sharpen: bool,
     /// Selected AI Denoise model ID.
     #[serde(default = "default_ai_denoise_model_id")]
     pub ai_denoise_model_id: String,
@@ -684,6 +690,8 @@ impl Default for AppSettings {
             auto_write_xmp: true,
             auto_ai_preview: true,
             use_gpu_for_ai: true,
+            use_gpu_for_ai_denoise: true,
+            use_gpu_for_ai_sharpen: true,
             ai_denoise_model_id: default_ai_denoise_model_id(),
             ai_sharpen_model_id: default_ai_sharpen_model_id(),
         }

@@ -13,8 +13,8 @@
 - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved - SCUNet-GAN with DirectML (allow_directml = true) and confirmed it crashes inside DirectML (STATUS_ACCESS_VIOLATION / 0xc0000005), so CPU execution remains required - TO CHECK WHY
 - [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
 - [ ] To check what is usual standard for populating in exif/metadata regarding which software was used to develop, what edits were done on it etc, and implement same here
-- [ ] make whether to use GPU or not configurable in settings for denoise/sharpen ai
-- [ ] in develop app, in export modal, enter doesnt start export. check all modals across both Pick and Develop app for such issues. any delete modal should have both Enter and D mapped
+- [x] make whether to use GPU or not configurable in settings for denoise/sharpen ai
+- [x] in develop app, in export modal, enter doesnt start export. check all modals across both Pick and Develop app for such issues. any delete modal should have both Enter and D mapped
 
 ### 04-12-2026
 
