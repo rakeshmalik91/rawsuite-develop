@@ -21,11 +21,11 @@ pub const SHARPEN_MODEL_SHA256: &str =
 
 pub const SCUNET_PSNR_MODEL_FILE: &str = "scunet-psnr.onnx";
 pub const SCUNET_PSNR_MODEL_SHA256: &str =
-    "b0f8c12f1575bb49e39a85924152f1c6d4b527a4aae0432c9e5c7397123465e3";
+    "aafc8e3bc494b90aaad2889e16235f1c2f07da51b113dc2b816514ce3499f7e0";
 
 pub const SCUNET_GAN_MODEL_FILE: &str = "scunet-gan.onnx";
 pub const SCUNET_GAN_MODEL_SHA256: &str =
-    "79ae6073c91c2d25d1f199137a67c8d0f0807df27219cdd7d890f3cc6d5b43e7";
+    "c9ab7aed3d90da112e4594b72fa47d2b699ee9e0f8830af5bd12a3411787d082";
 
 pub const NAFNET_SIDD_MODEL_FILE: &str = "nafnet-sidd-width64.onnx";
 pub const NAFNET_SIDD_MODEL_SHA256: &str =
@@ -72,11 +72,19 @@ impl Sharpener {
         let session =
             create_ort_session_with_ep(environment, model_path, label, allow_directml)?;
 
-        let input_name = session
+        let first_input = session
             .inputs()
             .first()
-            .map(|input| input.name().to_string())
             .ok_or_else(|| "AI sharpen model has no input".to_string())?;
+        let input_name = first_input.name().to_string();
+        let fixed_tile_size = match first_input.dtype() {
+            ort::value::ValueType::Tensor { shape, .. }
+                if shape.len() == 4 && shape[2] > 0 && shape[2] == shape[3] =>
+            {
+                Some(shape[2] as usize)
+            }
+            _ => None,
+        };
         if session.outputs().is_empty() {
             return Err("AI sharpen model has no output".to_string());
         }
@@ -84,11 +92,11 @@ impl Sharpener {
         Ok(Self {
             session,
             input_name,
-            tile_size: if allow_directml {
+            tile_size: fixed_tile_size.unwrap_or(if allow_directml {
                 SHARPEN_GPU_TILE_SIZE
             } else {
                 SHARPEN_TILE_SIZE
-            },
+            }),
         })
     }
 
@@ -819,6 +827,50 @@ mod tests {
                     .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
                 "{label} introduced unexpected color divergence on neutral input"
             );
+        }
+    }
+
+    #[test]
+    fn scunet_gan_and_psnr_run_with_directml_enabled() {
+        let ai_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai");
+        let rgb = vec![0.25_f32; 64 * 64 * 3];
+        for (file, sha, label) in [
+            (
+                SCUNET_GAN_MODEL_FILE,
+                SCUNET_GAN_MODEL_SHA256,
+                "SCUNet GAN DirectML",
+            ),
+            (
+                SCUNET_PSNR_MODEL_FILE,
+                SCUNET_PSNR_MODEL_SHA256,
+                "SCUNet PSNR DirectML",
+            ),
+        ] {
+            let model = ai_dir.join(file);
+            if !model.is_file() {
+                continue;
+            }
+            let out = restore_linear_rgb_with_progress(
+                &model,
+                sha,
+                label,
+                true,
+                &rgb,
+                64,
+                64,
+                1.0,
+                20.0,
+                1.0,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .expect(label);
+            assert_eq!(out.len(), rgb.len());
+            assert!(out.iter().all(|&v| v >= 0.0 && v.is_finite()));
         }
     }
 }

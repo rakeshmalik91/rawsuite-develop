@@ -83,11 +83,17 @@ pub(crate) fn create_ort_session_with_ep(
     #[cfg(target_os = "windows")]
     if allow_directml
         && let Ok(mut builder) = build_base().and_then(|b| {
-            b.with_execution_providers([
-                ort::ep::DirectML::default().build(),
-                ort::ep::CPU::default().build(),
-            ])
-            .map_err(|error| format!("Unable to configure DirectML for {label}: {error}"))
+            b.with_memory_pattern(false)
+                .map_err(|error| format!("Unable to disable memory pattern for {label}: {error}"))?
+                .with_parallel_execution(false)
+                .map_err(|error| {
+                    format!("Unable to disable parallel execution for {label}: {error}")
+                })?
+                .with_execution_providers([
+                    ort::ep::DirectML::default().build(),
+                    ort::ep::CPU::default().build(),
+                ])
+                .map_err(|error| format!("Unable to configure DirectML for {label}: {error}"))
         })
             && let Ok(session) = builder.commit_from_file(model_path) {
                 return Ok(session);
