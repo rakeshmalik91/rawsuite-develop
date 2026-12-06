@@ -264,11 +264,21 @@ impl Default for ExportProgress {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ExportBatchScope {
+    #[default]
+    CurrentImage,
+    AllVisible,
+    EditedOnly,
+    PickedOnly,
+}
+
 struct QueuedExportJob {
     format: ExportFormat,
     out_path_buf: PathBuf,
+    overwrite_existing: bool,
     gpu_ctx: GpuContext,
-    raw: Arc<RawImage>,
+    raw: Option<Arc<RawImage>>,
     source_path: PathBuf,
     ai_params: rawsuite_develop_core::AiDenoiseParams,
     ai_sharpen_params: rawsuite_develop_core::AiSharpenParams,
@@ -282,7 +292,7 @@ struct QueuedExportJob {
     tone_mapper: ToneMapperChoice,
     working_space: WorkingColorSpace,
     tile_size: u32,
-    uniforms: DevelopUniforms,
+    uniforms: Option<DevelopUniforms>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -554,6 +564,7 @@ pub struct RawSuiteDevelopApp {
     active_export_name: Option<String>,
     active_export_cancel: Option<Arc<AtomicBool>>,
     export_queue: VecDeque<QueuedExportJob>,
+    export_batch_scope: ExportBatchScope,
     export_started_at: Instant,
     export_progress: Arc<std::sync::Mutex<ExportProgress>>,
 
@@ -820,6 +831,7 @@ impl RawSuiteDevelopApp {
             active_export_name: None,
             active_export_cancel: None,
             export_queue: VecDeque::new(),
+            export_batch_scope: ExportBatchScope::CurrentImage,
             export_started_at: Instant::now(),
             export_progress: Arc::new(std::sync::Mutex::new(ExportProgress::default())),
             thumb_tx,
@@ -3346,7 +3358,27 @@ impl eframe::App for RawSuiteDevelopApp {
             let mut open = self.show_export_modal;
             let mut cancel_clicked = false;
             let mut trigger_export: Option<(ExportFormat, PathBuf)> = None;
-            let modal_size = Vec2::new(560.0, 420.0);
+            let mut trigger_batch_export: Option<(ExportFormat, Vec<PathBuf>, bool)> = None;
+            let visible_indices = self.visible_filmstrip_indices();
+            let all_visible_paths: Vec<PathBuf> = visible_indices
+                .iter()
+                .filter_map(|&idx| self.filmstrip.get(idx).map(|i| i.path.clone()))
+                .collect();
+            let edited_paths: Vec<PathBuf> = visible_indices
+                .iter()
+                .filter_map(|&idx| {
+                    let item = self.filmstrip.get(idx)?;
+                    item.has_edits.then(|| item.path.clone())
+                })
+                .collect();
+            let picked_paths: Vec<PathBuf> = visible_indices
+                .iter()
+                .filter_map(|&idx| {
+                    let item = self.filmstrip.get(idx)?;
+                    (item.pick_flag == PickFlag::Picked).then(|| item.path.clone())
+                })
+                .collect();
+            let modal_size = Vec2::new(560.0, 470.0);
             egui::Window::new("Export Image")
                 .open(&mut open)
                 .collapsible(false)
@@ -3501,7 +3533,100 @@ impl eframe::App for RawSuiteDevelopApp {
                     });
 
                     ui.add_space(8.0);
-                    if let Some(loaded) = &self.loaded {
+                    card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Scope & Conflict Handling").strong().size(13.0));
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.selectable_value(
+                                &mut self.export_batch_scope,
+                                ExportBatchScope::CurrentImage,
+                                "Current Image",
+                            );
+                            ui.selectable_value(
+                                &mut self.export_batch_scope,
+                                ExportBatchScope::AllVisible,
+                                format!("All Visible ({})", all_visible_paths.len()),
+                            );
+                            ui.selectable_value(
+                                &mut self.export_batch_scope,
+                                ExportBatchScope::EditedOnly,
+                                format!("Edited ({})", edited_paths.len()),
+                            );
+                            ui.selectable_value(
+                                &mut self.export_batch_scope,
+                                ExportBatchScope::PickedOnly,
+                                format!("Picked ({})", picked_paths.len()),
+                            );
+                        });
+                        if self.export_batch_scope != ExportBatchScope::CurrentImage {
+                            ui.add_space(4.0);
+                            ui.checkbox(
+                                &mut self.export_dialog.batch_overwrite_existing,
+                                "Overwrite existing files (uncheck to add _1, _2 suffix)",
+                            );
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    let batch_paths = match self.export_batch_scope {
+                        ExportBatchScope::CurrentImage => None,
+                        ExportBatchScope::AllVisible => Some(&all_visible_paths),
+                        ExportBatchScope::EditedOnly => Some(&edited_paths),
+                        ExportBatchScope::PickedOnly => Some(&picked_paths),
+                    };
+                    if let Some(paths) = batch_paths {
+                        ui.label(
+                            RichText::new(format!(
+                                "Batch Output: {} image(s) ({})",
+                                paths.len(),
+                                if self.export_dialog.batch_overwrite_existing {
+                                    "overwrite existing"
+                                } else {
+                                    "add suffix on conflict"
+                                }
+                            ))
+                            .size(11.5)
+                            .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                        ui.add_space(8.0);
+                        let can_batch = !paths.is_empty();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let enter_pressed =
+                                can_batch && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                            if ui
+                                .add_enabled_ui(can_batch, |ui| {
+                                    ui.add_sized(
+                                        Vec2::new(130.0, 28.0),
+                                        egui::Button::new(RichText::new("Batch Export").strong()),
+                                    )
+                                })
+                                .inner
+                                .clicked()
+                                || enter_pressed
+                            {
+                                let fmt = match self.export_dialog.format_kind {
+                                    ExportFormatKind::Jpeg => ExportFormat::Jpeg {
+                                        quality: self.export_dialog.jpeg_quality,
+                                    },
+                                    ExportFormatKind::Png => ExportFormat::Png,
+                                    ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
+                                    ExportFormatKind::Dng => ExportFormat::Dng,
+                                };
+                                trigger_batch_export = Some((
+                                    fmt,
+                                    paths.clone(),
+                                    self.export_dialog.batch_overwrite_existing,
+                                ));
+                            }
+                            if ui
+                                .add_sized(Vec2::new(90.0, 28.0), egui::Button::new("Cancel"))
+                                .clicked()
+                            {
+                                cancel_clicked = true;
+                            }
+                        });
+                    } else if let Some(loaded) = &self.loaded {
                         let resolved = self.resolve_export_path(&loaded.path);
                         ui.label(
                             RichText::new(format!("Output: {}", resolved.display()))
@@ -3552,6 +3677,10 @@ impl eframe::App for RawSuiteDevelopApp {
                 } else if self.export_current_to_path(fmt, &out_path) {
                     self.show_export_modal = false;
                 }
+            } else if let Some((fmt, paths, overwrite_existing)) = trigger_batch_export
+                && self.enqueue_batch_export(fmt, paths, overwrite_existing) > 0
+            {
+                self.show_export_modal = false;
             }
         }
 

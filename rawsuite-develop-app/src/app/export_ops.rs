@@ -83,9 +83,10 @@ impl RawSuiteDevelopApp {
         let job = QueuedExportJob {
             format,
             gpu_ctx,
-            raw,
+            raw: Some(raw),
             source_path,
             out_path_buf,
+            overwrite_existing: true,
             ai_params,
             ai_sharpen_params,
             use_gpu_for_ai_denoise,
@@ -98,7 +99,7 @@ impl RawSuiteDevelopApp {
             tone_mapper,
             working_space,
             tile_size,
-            uniforms,
+            uniforms: Some(uniforms),
         };
         if self.is_exporting {
             let name = job
@@ -123,7 +124,8 @@ impl RawSuiteDevelopApp {
             gpu_ctx,
             raw,
             source_path,
-            out_path_buf,
+            mut out_path_buf,
+            overwrite_existing,
             ai_params,
             ai_sharpen_params,
             use_gpu_for_ai_denoise,
@@ -138,6 +140,9 @@ impl RawSuiteDevelopApp {
             tile_size,
             uniforms,
         } = job;
+        if !overwrite_existing {
+            out_path_buf = unique_export_path(&out_path_buf);
+        }
         let tx = self.export_tx.clone();
         let egui_ctx = self.egui_ctx.clone();
         let name = out_path_buf
@@ -169,6 +174,35 @@ impl RawSuiteDevelopApp {
                 let t0 = Instant::now();
                 let pipe = ProxyPipeline::new(&gpu_ctx);
                 let cancel = cancel_worker;
+                let raw = match raw {
+                    Some(r) => r,
+                    None => match RawlerDecoder.decode(&source_path) {
+                        Ok(decoded) => Arc::new(decoded),
+                        Err(err) => {
+                            let _ = tx.send(ExportResult {
+                                source_path,
+                                out_path: out_path_buf,
+                                width: 0,
+                                height: 0,
+                                elapsed_ms: t0.elapsed().as_secs_f32() * 1000.0,
+                                error: Some(format!("RAW decode failed: {err}")),
+                                exported_at: Utc::now(),
+                            });
+                            egui_ctx.request_repaint();
+                            return;
+                        }
+                    },
+                };
+                let uniforms = uniforms.unwrap_or_else(|| {
+                    DevelopUniforms::from_params(
+                        &global_develop,
+                        &crop,
+                        tone_mapper,
+                        working_space,
+                        raw.width,
+                        raw.height,
+                    )
+                });
                 let xyz = if ai_params.enabled || ai_sharpen_params.enabled {
                     (|| {
                         let mut linear_rgb = raw.data.clone();
@@ -493,6 +527,22 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn resolve_export_path(&self, src_path: &Path) -> PathBuf {
+        let meta = self.loaded.as_ref().map(|l| &l.raw.metadata);
+        self.resolve_export_path_with_meta(
+            src_path,
+            meta.and_then(|m| m.date_taken),
+            meta.map(|m| m.camera_model.as_str()),
+            meta.and_then(|m| m.iso),
+        )
+    }
+
+    pub(super) fn resolve_export_path_with_meta(
+        &self,
+        src_path: &Path,
+        date_taken: Option<chrono::DateTime<Utc>>,
+        camera_model: Option<&str>,
+        iso: Option<u32>,
+    ) -> PathBuf {
         let ed = &self.export_dialog;
         let fmt = match ed.format_kind {
             ExportFormatKind::Jpeg => ExportFormat::Jpeg {
@@ -512,28 +562,17 @@ impl RawSuiteDevelopApp {
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             .unwrap_or("Photos");
-        let dt = self
-            .loaded
-            .as_ref()
-            .and_then(|l| l.raw.metadata.date_taken)
-            .unwrap_or_else(Utc::now);
+        let dt = date_taken.unwrap_or_else(Utc::now);
         let date_str = dt.format("%Y-%m-%d").to_string();
         let year_str = dt.format("%Y").to_string();
         let month_str = dt.format("%m").to_string();
         let day_str = dt.format("%d").to_string();
-        let camera_str = self
-            .loaded
-            .as_ref()
-            .map(|l| l.raw.metadata.camera_model.trim())
+        let camera_str = camera_model
+            .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Camera")
             .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
-        let iso_str = self
-            .loaded
-            .as_ref()
-            .and_then(|l| l.raw.metadata.iso)
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "100".to_string());
+        let iso_str = iso.map(|v| v.to_string()).unwrap_or_else(|| "100".to_string());
 
         let expand = |tpl: &str| -> String {
             tpl.replace("{name}", stem)
@@ -573,5 +612,175 @@ impl RawSuiteDevelopApp {
             base_name = format!("{stem}_develop");
         }
         dir.join(format!("{base_name}.{ext}"))
+    }
+
+    pub(super) fn enqueue_batch_export(
+        &mut self,
+        format: ExportFormat,
+        paths: Vec<PathBuf>,
+        overwrite_existing: bool,
+    ) -> usize {
+        let Some(gpu_ctx) = self.gpu_ctx.clone() else {
+            self.show_toast("GPU renderer not initialized", true);
+            return 0;
+        };
+        let mut count = 0usize;
+        for source_path in paths {
+            let is_loaded = self
+                .loaded
+                .as_ref()
+                .is_some_and(|l| l.path == source_path);
+            let doc = if is_loaded {
+                self.doc.clone()
+            } else {
+                match load_edit_document(&source_path) {
+                    Ok(Some(d)) => d,
+                    _ => {
+                        let mut d = EditDocument::new(
+                            source_path.clone(),
+                            rawsuite_develop_core::SourceId {
+                                filename: source_path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                file_size: 0,
+                                partial_hash: [0; 16],
+                            },
+                        );
+                        d.tone_mapper = default_tone_mapper_for_path(
+                            &source_path,
+                            self.settings.default_tone_mapper,
+                        );
+                        d
+                    }
+                }
+            };
+            let out_path_buf = if is_loaded {
+                self.resolve_export_path(&source_path)
+            } else {
+                let meta = rawsuite_develop_io::read_exif_metadata(&source_path);
+                self.resolve_export_path_with_meta(
+                    &source_path,
+                    meta.date_taken,
+                    Some(meta.camera_model.as_str()),
+                    meta.iso,
+                )
+            };
+            let mut ai_params = doc.develop.ai_denoise.clone();
+            ai_params.model_id = self.settings.ai_denoise_model_id.clone();
+            let mut ai_sharpen_params = doc.develop.ai_sharpen.clone();
+            ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
+            if ai_params.enabled && !is_supported_ai_denoise_model_id(&ai_params.model_id) {
+                ai_params.enabled = false;
+            }
+            if ai_sharpen_params.enabled
+                && !is_supported_ai_sharpen_model_id(&ai_sharpen_params.model_id)
+            {
+                ai_sharpen_params.enabled = false;
+            }
+            let ai_mask_layers = ai_denoise_mask_layers(&ai_params, &doc.masks).unwrap_or_default();
+            let sharpen_mask_ids = ai_sharpen_params.effective_mask_ids();
+            let ai_sharpen_mask_layers =
+                ai_mask_layers_for_ids(&sharpen_mask_ids, &doc.masks, "AI Sharpen")
+                    .unwrap_or_default();
+
+            let raw_opt = if is_loaded {
+                self.loaded.as_ref().map(|l| Arc::clone(&l.raw))
+            } else {
+                None
+            };
+            let uniforms = raw_opt.as_ref().map(|raw| {
+                DevelopUniforms::from_params(
+                    &doc.develop,
+                    &doc.crop,
+                    doc.tone_mapper,
+                    self.settings.working_space,
+                    raw.width,
+                    raw.height,
+                )
+            });
+
+            let job = QueuedExportJob {
+                format,
+                gpu_ctx: gpu_ctx.clone(),
+                raw: raw_opt,
+                source_path,
+                out_path_buf,
+                overwrite_existing,
+                ai_params,
+                ai_sharpen_params,
+                use_gpu_for_ai_denoise: self.settings.use_gpu_for_ai_denoise,
+                use_gpu_for_ai_sharpen: self.settings.use_gpu_for_ai_sharpen,
+                ai_mask_layers,
+                ai_sharpen_mask_layers,
+                masks: doc.masks,
+                crop: doc.crop,
+                global_develop: doc.develop,
+                tone_mapper: doc.tone_mapper,
+                working_space: self.settings.working_space,
+                tile_size: self.settings.export_tile_size,
+                uniforms,
+            };
+            if !self.is_exporting && self.export_queue.is_empty() {
+                self.start_export_job(job);
+            } else {
+                self.export_queue.push_back(job);
+            }
+            count += 1;
+        }
+        if count > 1 {
+            self.show_toast(format!("Queued {count} images for batch export"), false);
+        }
+        count
+    }
+}
+
+pub(super) fn unique_export_path(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("export");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    for idx in 1..1000_u32 {
+        let candidate = if ext.is_empty() {
+            dir.join(format!("{stem}_{idx}"))
+        } else {
+            dir.join(format!("{stem}_{idx}.{ext}"))
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unique_export_path;
+
+    #[test]
+    fn unique_export_path_adds_suffix_only_when_exists() {
+        let dir = std::env::temp_dir().join(format!(
+            "rawsuite_develop_unique_export_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("photo_develop.jpg");
+        assert_eq!(unique_export_path(&base), base);
+        std::fs::write(&base, b"1").unwrap();
+        let first = dir.join("photo_develop_1.jpg");
+        assert_eq!(unique_export_path(&base), first);
+        std::fs::write(&first, b"2").unwrap();
+        assert_eq!(unique_export_path(&base), dir.join("photo_develop_2.jpg"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

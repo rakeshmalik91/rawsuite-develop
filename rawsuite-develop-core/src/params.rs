@@ -793,6 +793,8 @@ pub struct ExportWindowParams {
     pub specific_dir: String,
     #[serde(default = "default_filename_template")]
     pub filename_template: String,
+    #[serde(default)]
+    pub batch_overwrite_existing: bool,
 }
 
 impl Default for ExportWindowParams {
@@ -804,6 +806,7 @@ impl Default for ExportWindowParams {
             subfolder_template: default_subfolder_template(),
             specific_dir: String::new(),
             filename_template: default_filename_template(),
+            batch_overwrite_existing: false,
         }
     }
 }
