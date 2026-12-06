@@ -1,0 +1,11 @@
+SCUNet (GAN & PSNR) ONNX models
+
+Upstream model repository: https://github.com/cszn/SCUNet
+Upstream model license: Apache License 2.0 (see MODEL-LICENSE-APACHE-2.0.txt)
+ONNX export source: https://huggingface.co/deepghs/image_restoration (MIT License)
+
+Bundled files:
+- scunet-gan.onnx
+  SHA-256: 79ae6073c91c2d25d1f199137a67c8d0f0807df27219cdd7d890f3cc6d5b43e7
+- scunet-psnr.onnx
+  SHA-256: b0f8c12f1575bb49e39a85924152f1c6d4b527a4aae0432c9e5c7397123465e3

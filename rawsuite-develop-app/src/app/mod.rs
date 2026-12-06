@@ -571,6 +571,7 @@ pub struct RawSuiteDevelopApp {
     show_help_modal: bool,
     show_about_modal: bool,
     show_settings_modal: bool,
+    explorer_context_menu_enabled: Option<bool>,
     show_export_modal: bool,
     pending_trash_path: Option<PathBuf>,
     export_dialog: ExportWindowParams,
@@ -827,6 +828,7 @@ impl RawSuiteDevelopApp {
             show_help_modal: false,
             show_about_modal: false,
             show_settings_modal: false,
+            explorer_context_menu_enabled: None,
             show_export_modal: false,
             pending_trash_path: None,
             export_dialog,
@@ -3038,6 +3040,41 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         self.ui_state_dirty = true;
                                                     }
                                                 });
+
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.label(RichText::new("Windows Explorer Integration").strong().size(13.0));
+                                                    ui.add_space(4.0);
+                                                    let mut ctx_menu_enabled = *self
+                                                        .explorer_context_menu_enabled
+                                                        .get_or_insert_with(win_shell::is_image_context_menu_registered);
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut ctx_menu_enabled,
+                                                            "Add \"Edit with RawSuite Develop\" to image file context menu",
+                                                        )
+                                                        .on_hover_text(
+                                                            "Registers a Windows Explorer right-click entry on supported RAW and image files (current user, no admin required).",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        match win_shell::set_image_context_menu_registered(ctx_menu_enabled) {
+                                                            Ok(()) => {
+                                                                self.explorer_context_menu_enabled = Some(ctx_menu_enabled);
+                                                                let msg = if ctx_menu_enabled {
+                                                                    "Added \"Edit with RawSuite Develop\" to image context menu."
+                                                                } else {
+                                                                    "Removed \"Edit with RawSuite Develop\" from image context menu."
+                                                                };
+                                                                self.show_toast(msg, false);
+                                                            }
+                                                            Err(err) => {
+                                                                self.show_toast(err, true);
+                                                            }
+                                                        }
+                                                    }
+                                                });
                                             }
                                             SettingsTab::Develop => {
                                                 ui.label(RichText::new("Develop").strong().size(18.0));
@@ -3531,7 +3568,7 @@ impl RawSuiteDevelopApp {
                     self.tabs[i].is_scanning
                 };
 
-                egui::Frame::new()
+                let frame_resp = egui::Frame::new()
                     .fill(if is_active {
                         Color32::from_rgb(42, 62, 92)
                     } else {
@@ -3549,8 +3586,12 @@ impl RawSuiteDevelopApp {
                             } else {
                                 Color32::from_rgb(185, 192, 204)
                             });
-                            if ui.add(egui::Button::new(lbl).frame(false)).clicked() {
+                            let tab_btn = ui.add(egui::Button::new(lbl).frame(false));
+                            if tab_btn.clicked() {
                                 switch_to = Some(i);
+                            }
+                            if tab_count > 1 && tab_btn.middle_clicked() {
+                                close_idx = Some(i);
                             }
                             if tab_count > 1
                                 && ui
@@ -3564,6 +3605,9 @@ impl RawSuiteDevelopApp {
                             }
                         });
                     });
+                if tab_count > 1 && frame_resp.response.middle_clicked() {
+                    close_idx = Some(i);
+                }
             }
 
             if ui

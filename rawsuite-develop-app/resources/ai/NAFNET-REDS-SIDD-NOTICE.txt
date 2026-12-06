@@ -1,0 +1,11 @@
+NAFNet (REDS & SIDD width64) ONNX models
+
+Upstream model repository: https://github.com/megvii-research/NAFNet
+Upstream model license: MIT License (with BasicSR Apache-2.0 components; see NAFNET-DEBLUR-LICENSE.txt)
+ONNX export source: https://huggingface.co/deepghs/image_restoration (MIT License)
+
+Bundled files:
+- nafnet-reds-width64.onnx
+  SHA-256: fb5b264996d26cb1f7399a0af4e25cd26dbd5241910e58f7a4f1275734f76ea1
+- nafnet-sidd-width64.onnx
+  SHA-256: 9b8d0cf8a9563b04213e0253c6d7bf595beb49d77824bfed8facee7c59ba4d40
