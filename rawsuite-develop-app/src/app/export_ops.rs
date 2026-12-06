@@ -196,8 +196,12 @@ impl RawSuiteDevelopApp {
                                 },
                             )?;
                             linear_rgb = if !ai_mask_layers.is_empty() {
-                                let mask = ai_worker::combine_mask_layers_coverage(
-                                    &ai_mask_layers,
+                                let pairs: Vec<(MaskLayer, f32)> = ai_mask_layers
+                                    .iter()
+                                    .map(|m| (m.clone(), ai_params.mask_opacity(m.id)))
+                                    .collect();
+                                let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
+                                    &pairs,
                                     raw.width,
                                     raw.height,
                                 )?;
@@ -234,8 +238,12 @@ impl RawSuiteDevelopApp {
                                 },
                             )?;
                             linear_rgb = if !ai_sharpen_mask_layers.is_empty() {
-                                let mask = ai_worker::combine_mask_layers_coverage(
-                                    &ai_sharpen_mask_layers,
+                                let pairs: Vec<(MaskLayer, f32)> = ai_sharpen_mask_layers
+                                    .iter()
+                                    .map(|m| (m.clone(), ai_sharpen_params.mask_opacity(m.id)))
+                                    .collect();
+                                let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
+                                    &pairs,
                                     raw.width,
                                     raw.height,
                                 )?;

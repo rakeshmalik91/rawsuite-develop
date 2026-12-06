@@ -7,6 +7,10 @@
 
 ---
 
+### 06-12-2026
+
+- [ ] batch export (with checkbox for whether to overwrite existing files or add a suffix to resolve conflict)
+
 ### 04-12-2026
 
 - [x] for both apps (Pick and Develop):
@@ -21,8 +25,8 @@
   - [ ] sharpen models are blurring more than sharpening when tried on very low resolution (i.e. a very zoomed area of an image. tested with resources\sharpen-test\DSC09729.ARW, simple non ai sharpen working better though)
   - [x] ensure all model licenses are attached (add it to agent.md too)
   - [x] denoise export looks way darker than preview (resources\denoise-test\DSC03465_RSD_SCUNetGAN_100.jpg, resources\denoise-test\DSC03465_RSD_LVME_500.jpg)
-  - [ ] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved
-  - [ ] ability to control mask opacity specific to denoise or sharpen (e.g. denoise to applied on subject 100% but on background 50%)
+  - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved
+  - [x] ability to control mask opacity specific to denoise or sharpen (e.g. denoise to applied on subject 100% but on background 50%)
 - [ ] to find exact expencted behaviour of exposure, shadow, highlights, blacks, vibrance, texture, clarity, structure etc and fix them
   - [ ] shadow is changing very well lighted area as well, even sky (resources\edit-test\DSC08993.ARW)
   - [ ] Exposure is working more like brightness. exposure should be more like a mixture of brightness and contrast

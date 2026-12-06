@@ -596,6 +596,7 @@ impl RawSuiteDevelopApp {
                     &self.doc.masks,
                     &mut self.doc.develop.ai_denoise.mask_ids,
                     &mut self.doc.develop.ai_denoise.mask_id,
+                    &mut self.doc.develop.ai_denoise.mask_opacities,
                 );
                 if ai_denoise_mask_changed {
                     self.mark_dirty_and_push_history(None);
@@ -747,6 +748,7 @@ impl RawSuiteDevelopApp {
                     &self.doc.masks,
                     &mut self.doc.develop.ai_sharpen.mask_ids,
                     &mut self.doc.develop.ai_sharpen.mask_id,
+                    &mut self.doc.develop.ai_sharpen.mask_opacities,
                 );
                 if ai_sharpen_mask_changed {
                     self.mark_dirty_and_push_history(None);
@@ -1899,6 +1901,7 @@ fn render_ai_mask_selector(
     masks: &[MaskLayer],
     mask_ids: &mut Vec<u64>,
     legacy_mask_id: &mut Option<u64>,
+    mask_opacities: &mut std::collections::HashMap<u64, f32>,
 ) -> bool {
     let mut changed = false;
     let mut current: Vec<u64> = if !mask_ids.is_empty() {
@@ -1931,6 +1934,31 @@ fn render_ai_mask_selector(
             }
         }
     });
+
+    for mask in masks
+        .iter()
+        .filter(|mask| matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection))
+    {
+        if current.contains(&mask.id) {
+            let mut opacity_pct =
+                mask_opacities.get(&mask.id).copied().unwrap_or(1.0).clamp(0.0, 1.0) * 100.0;
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new(format!("{} opacity:", mask.label)).size(11.0).weak());
+                if ui
+                    .add(
+                        egui::Slider::new(&mut opacity_pct, 0.0..=100.0)
+                            .suffix("%")
+                            .fixed_decimals(0),
+                    )
+                    .changed()
+                {
+                    mask_opacities.insert(mask.id, (opacity_pct / 100.0).clamp(0.0, 1.0));
+                    changed = true;
+                }
+            });
+        }
+    }
 
     if changed {
         *mask_ids = current;

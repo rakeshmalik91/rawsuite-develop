@@ -41,7 +41,7 @@ pub const RESTORMER_MOTION_MODEL_SHA256: &str =
 pub const NAFNET_REDS_MODEL_SHA256: &str =
     "fb5b264996d26cb1f7399a0af4e25cd26dbd5241910e58f7a4f1275734f76ea1";
 
-const SHARPEN_TILE_SIZE: usize = 512;
+const SHARPEN_TILE_SIZE: usize = 768;
 const SHARPEN_GPU_TILE_SIZE: usize = 1024;
 const SHARPEN_TILE_OVERLAP: usize = 32;
 

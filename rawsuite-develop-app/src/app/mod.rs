@@ -292,11 +292,13 @@ struct AiPreviewKey {
     region: Option<ai_worker::PreviewRegion>,
     mask_ids: Vec<u64>,
     mask_revisions: Vec<u64>,
+    mask_opacities: Vec<u32>,
     sharpen_enabled: bool,
     sharpen_strength_bits: u32,
     sharpen_model_id: String,
     sharpen_mask_ids: Vec<u64>,
     sharpen_mask_revisions: Vec<u64>,
+    sharpen_mask_opacities: Vec<u32>,
 }
 
 enum DecodeRequest {
@@ -1968,6 +1970,14 @@ impl RawSuiteDevelopApp {
             } else {
                 Vec::new()
             },
+            mask_opacities: if params.enabled {
+                denoise_mask_ids
+                    .iter()
+                    .map(|id| params.mask_opacity(*id).to_bits())
+                    .collect()
+            } else {
+                Vec::new()
+            },
             sharpen_enabled: sharpen_params.enabled,
             sharpen_strength_bits: if sharpen_params.enabled {
                 sharpen_params.strength.to_bits()
@@ -1986,6 +1996,14 @@ impl RawSuiteDevelopApp {
             },
             sharpen_mask_revisions: if sharpen_params.enabled {
                 sharpen_mask_revisions
+            } else {
+                Vec::new()
+            },
+            sharpen_mask_opacities: if sharpen_params.enabled {
+                sharpen_mask_ids
+                    .iter()
+                    .map(|id| sharpen_params.mask_opacity(*id).to_bits())
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -2065,7 +2083,16 @@ impl RawSuiteDevelopApp {
                 return;
             }
             match ai_denoise_mask_layers(&params, &self.doc.masks) {
-                Ok(mask_layers) => Some((denoise_model_id, params.strength, mask_layers)),
+                Ok(mask_layers) => {
+                    let pairs = mask_layers
+                        .into_iter()
+                        .map(|m| {
+                            let op = params.mask_opacity(m.id);
+                            (m, op)
+                        })
+                        .collect();
+                    Some((denoise_model_id, params.strength, pairs))
+                }
                 Err(error) => {
                     self.ai_preview_error = Some(error);
                     return;
@@ -2090,7 +2117,14 @@ impl RawSuiteDevelopApp {
             }
             match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
                 Ok(mask_layers) => {
-                    Some((sharpen_model_id, sharpen_params.strength, mask_layers))
+                    let pairs = mask_layers
+                        .into_iter()
+                        .map(|m| {
+                            let op = sharpen_params.mask_opacity(m.id);
+                            (m, op)
+                        })
+                        .collect();
+                    Some((sharpen_model_id, sharpen_params.strength, pairs))
                 }
                 Err(error) => {
                     self.ai_preview_error = Some(error);

@@ -68,7 +68,7 @@ pub(crate) fn create_ort_session_with_ep(
             if allow_directml {
                 count.min(4)
             } else {
-                count.saturating_sub(2).clamp(4, 12)
+                count.saturating_sub(1).clamp(4, 16)
             }
         })
         .unwrap_or(4);

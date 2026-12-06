@@ -18,9 +18,11 @@ struct AiResultCacheKey {
     denoise_model_id: Option<String>,
     denoise_strength_bits: Option<u32>,
     denoise_mask_revs: Vec<u64>,
+    denoise_mask_opacities: Vec<u32>,
     sharpen_model_id: Option<String>,
     sharpen_strength_bits: Option<u32>,
     sharpen_mask_revs: Vec<u64>,
+    sharpen_mask_opacities: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -43,6 +45,7 @@ struct SharpenFullCacheKey {
     denoise_model_id: Option<String>,
     denoise_strength_bits: Option<u32>,
     denoise_mask_revs: Vec<u64>,
+    denoise_mask_opacities: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +56,8 @@ pub(super) struct PreviewRegion {
     pub height: u32,
 }
 
+pub(super) type AiStageSpec = (String, f32, Vec<(MaskLayer, f32)>);
+
 pub(super) enum Request {
     Process {
         generation: u64,
@@ -61,8 +66,8 @@ pub(super) enum Request {
         proxy_max_edge: u32,
         region: PreviewRegion,
         use_gpu: bool,
-        denoise: Option<(String, f32, Vec<MaskLayer>)>,
-        sharpen: Option<(String, f32, Vec<MaskLayer>)>,
+        denoise: Option<AiStageSpec>,
+        sharpen: Option<AiStageSpec>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -137,9 +142,13 @@ pub(super) fn spawn_worker(
                         .map(|(_, _, masks)| {
                             masks
                                 .iter()
-                                .map(|m| super::mask_layer_revision(Some(m)))
+                                .map(|(m, _)| super::mask_layer_revision(Some(m)))
                                 .collect()
                         })
+                        .unwrap_or_default(),
+                    denoise_mask_opacities: denoise
+                        .as_ref()
+                        .map(|(_, _, masks)| masks.iter().map(|(_, op)| op.to_bits()).collect())
                         .unwrap_or_default(),
                     sharpen_model_id: sharpen.as_ref().map(|(id, _, _)| id.clone()),
                     sharpen_strength_bits: sharpen.as_ref().map(|(_, s, _)| s.to_bits()),
@@ -148,9 +157,13 @@ pub(super) fn spawn_worker(
                         .map(|(_, _, masks)| {
                             masks
                                 .iter()
-                                .map(|m| super::mask_layer_revision(Some(m)))
+                                .map(|(m, _)| super::mask_layer_revision(Some(m)))
                                 .collect()
                         })
+                        .unwrap_or_default(),
+                    sharpen_mask_opacities: sharpen
+                        .as_ref()
+                        .map(|(_, _, masks)| masks.iter().map(|(_, op)| op.to_bits()).collect())
                         .unwrap_or_default(),
                 };
                 if let Some((width, height, xyz_f16_bytes)) = result_cache.get(&cache_key) {
@@ -242,7 +255,11 @@ pub(super) fn spawn_worker(
                             }
                         };
                         working_crop = if !mask_layers.is_empty() {
-                            let mask = combine_mask_layers_coverage(&mask_layers, width, height)?;
+                            let mask = combine_mask_layers_coverage_with_opacities(
+                                &mask_layers,
+                                width,
+                                height,
+                            )?;
                             let mask_crop = crop_mask(&mask, width, height, region)?;
                             apply_masked_rgb(&working_crop, &denoised_crop, &mask_crop)
                                 .map_err(|error| error.to_string())?
@@ -260,6 +277,7 @@ pub(super) fn spawn_worker(
                             denoise_model_id: cache_key.denoise_model_id.clone(),
                             denoise_strength_bits: cache_key.denoise_strength_bits,
                             denoise_mask_revs: cache_key.denoise_mask_revs.clone(),
+                            denoise_mask_opacities: cache_key.denoise_mask_opacities.clone(),
                         };
                         let sharpened_crop = if strength == 0.0 {
                             working_crop.clone()
@@ -307,7 +325,11 @@ pub(super) fn spawn_worker(
                             }
                         };
                         working_crop = if !mask_layers.is_empty() {
-                            let mask = combine_mask_layers_coverage(&mask_layers, width, height)?;
+                            let mask = combine_mask_layers_coverage_with_opacities(
+                                &mask_layers,
+                                width,
+                                height,
+                            )?;
                             let mask_crop = crop_mask(&mask, width, height, region)?;
                             apply_masked_rgb(&working_crop, &sharpened_crop, &mask_crop)
                                 .map_err(|error| error.to_string())?
@@ -357,14 +379,20 @@ pub(super) fn spawn_worker(
     (request_tx, response_rx)
 }
 
-pub(super) fn combine_mask_layers_coverage(
-    mask_layers: &[MaskLayer],
+pub(super) fn combine_mask_layers_coverage_with_opacities(
+    mask_layers: &[(MaskLayer, f32)],
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
     let mut combined: Option<Vec<u8>> = None;
-    for layer in mask_layers {
-        let cov = rasterize_mask_layer(layer, width, height).map_err(|e| e.to_string())?;
+    for (layer, opacity) in mask_layers {
+        let mut cov = rasterize_mask_layer(layer, width, height).map_err(|e| e.to_string())?;
+        let op = opacity.clamp(0.0, 1.0);
+        if (op - 1.0).abs() > 1e-4 {
+            for v in &mut cov {
+                *v = ((*v as f32) * op).round().clamp(0.0, 255.0) as u8;
+            }
+        }
         if let Some(acc) = &mut combined {
             for (dst, &src) in acc.iter_mut().zip(cov.iter()) {
                 if src > *dst {
@@ -709,5 +737,33 @@ mod tests {
         paste_rgb(&mut image, 4, corner, &[99.0, 100.0, 101.0]);
         assert_eq!(&image[33..36], &[99.0, 100.0, 101.0]);
         assert_eq!(&image[0..3], &[0.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn combine_mask_layers_coverage_with_opacities_scales_per_mask() {
+        use rawsuite_develop_core::{DevelopParams, MaskKind, compress_mask_raster};
+        let mk = |id: u64, cov: Vec<u8>| MaskLayer {
+            id,
+            label: format!("M{id}"),
+            kind: MaskKind::AiSelection,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            segmentation: Some(compress_mask_raster(2, 1, &cov).expect("mask raster")),
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+        };
+        let subj = mk(1, vec![255, 0]);
+        let bg = mk(2, vec![0, 255]);
+        let cov = combine_mask_layers_coverage_with_opacities(
+            &[(subj, 1.0), (bg, 0.5)],
+            2,
+            1,
+        )
+        .expect("combined coverage");
+        assert_eq!(cov[0], 255);
+        assert!((cov[1] as i32 - 128).abs() <= 1);
     }
 }

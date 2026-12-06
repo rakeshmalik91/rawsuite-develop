@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// White-balance parameters: correlated color temperature + green/magenta tint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +56,9 @@ pub struct AiDenoiseParams {
     /// Multiple source-aligned masks restricting where AI Denoise is applied.
     #[serde(default)]
     pub mask_ids: Vec<u64>,
+    /// Per-mask opacity (`0.0..=1.0`, defaults to `1.0` when absent) specific to AI Denoise.
+    #[serde(default)]
+    pub mask_opacities: HashMap<u64, f32>,
 }
 
 impl Default for AiDenoiseParams {
@@ -65,6 +69,7 @@ impl Default for AiDenoiseParams {
             model_id: AI_DENOISE_SCUNET_GAN_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
+            mask_opacities: HashMap::new(),
         }
     }
 }
@@ -74,8 +79,17 @@ impl AiDenoiseParams {
         effective_ai_mask_ids(&self.mask_ids, self.mask_id)
     }
 
+    pub fn mask_opacity(&self, id: u64) -> f32 {
+        self.mask_opacities
+            .get(&id)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0)
+    }
+
     pub fn remove_mask_id(&mut self, id: u64) {
         remove_ai_mask_id(&mut self.mask_ids, &mut self.mask_id, id);
+        self.mask_opacities.remove(&id);
     }
 }
 
@@ -113,6 +127,9 @@ pub struct AiSharpenParams {
     /// Multiple source-aligned masks restricting where AI Sharpen is applied.
     #[serde(default)]
     pub mask_ids: Vec<u64>,
+    /// Per-mask opacity (`0.0..=1.0`, defaults to `1.0` when absent) specific to AI Sharpen.
+    #[serde(default)]
+    pub mask_opacities: HashMap<u64, f32>,
 }
 
 impl Default for AiSharpenParams {
@@ -123,6 +140,7 @@ impl Default for AiSharpenParams {
             model_id: AI_SHARPEN_FAST_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
+            mask_opacities: HashMap::new(),
         }
     }
 }
@@ -132,8 +150,17 @@ impl AiSharpenParams {
         effective_ai_mask_ids(&self.mask_ids, self.mask_id)
     }
 
+    pub fn mask_opacity(&self, id: u64) -> f32 {
+        self.mask_opacities
+            .get(&id)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0)
+    }
+
     pub fn remove_mask_id(&mut self, id: u64) {
         remove_ai_mask_id(&mut self.mask_ids, &mut self.mask_id, id);
+        self.mask_opacities.remove(&id);
     }
 }
 
