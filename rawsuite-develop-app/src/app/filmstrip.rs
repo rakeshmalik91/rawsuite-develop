@@ -231,6 +231,10 @@ impl RawSuiteDevelopApp {
                                 ui.close();
                             }
                             ui.separator();
+                            if ui.button("Open in RawSuite: Pick").clicked() {
+                                ctx_action = Some((idx, item_path.clone(), "open_pick"));
+                                ui.close();
+                            }
                             if ui.button("📂 Open Containing Folder").clicked() {
                                 ctx_action = Some((idx, item_path.clone(), "reveal"));
                                 ui.close();
@@ -312,6 +316,9 @@ impl RawSuiteDevelopApp {
                 }
                 "trash_file" => {
                     self.request_trash_file(path);
+                }
+                "open_pick" => {
+                    self.open_in_rawsuite_pick(&path);
                 }
                 "reveal" => {
                     reveal_file_in_explorer(&path);
@@ -426,4 +433,83 @@ impl RawSuiteDevelopApp {
                 );
             });
     }
+
+    fn open_in_rawsuite_pick(&mut self, path: &Path) {
+        let Some(exe) = find_rawsuite_pick_exe() else {
+            self.show_toast("RawSuite: Pick executable not found", true);
+            return;
+        };
+        match std::process::Command::new(&exe).arg(path).spawn() {
+            Ok(_) => {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("image");
+                self.show_toast(format!("Opened {name} in RawSuite: Pick"), false);
+            }
+            Err(err) => {
+                self.show_toast(format!("Failed to launch RawSuite: Pick: {err}"), true);
+            }
+        }
+    }
+}
+
+fn find_rawsuite_pick_exe() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) {
+        "rawsuite-pick.exe"
+    } else {
+        "rawsuite-pick"
+    };
+
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cur_exe) = std::env::current_exe() {
+        let mut p = cur_exe.parent().map(Path::to_path_buf);
+        for _ in 0..4 {
+            if let Some(dir) = p {
+                roots.push(dir.clone());
+                p = dir.parent().map(Path::to_path_buf);
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.clone());
+        if let Some(parent) = cwd.parent() {
+            roots.push(parent.to_path_buf());
+        }
+    }
+
+    for root in &roots {
+        for candidate in [
+            root.join(exe_name),
+            root.join("rawsuite-pick/target/release").join(exe_name),
+            root.join("rawsuite-pick/target/debug").join(exe_name),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        for env_key in ["LOCALAPPDATA", "ProgramFiles"] {
+            if let Some(base) = std::env::var_os(env_key) {
+                let candidate = PathBuf::from(base).join("RawSuitePick").join(exe_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    None
 }

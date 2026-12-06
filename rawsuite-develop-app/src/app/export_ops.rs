@@ -569,12 +569,6 @@ impl RawSuiteDevelopApp {
         if base_name.is_empty() {
             base_name = format!("{stem}_develop");
         }
-        let mut candidate = dir.join(format!("{base_name}.{ext}"));
-        let mut idx = 1_u32;
-        while candidate.exists() && idx < 1000 {
-            candidate = dir.join(format!("{base_name}_{idx}.{ext}"));
-            idx += 1;
-        }
-        candidate
+        dir.join(format!("{base_name}.{ext}"))
     }
 }
