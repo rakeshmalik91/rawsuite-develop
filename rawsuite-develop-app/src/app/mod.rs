@@ -466,6 +466,7 @@ type ThumbDecodeResult = (u64, PathBuf, Result<(u32, u32, Vec<u8>), String>);
 
 pub struct RawSuiteDevelopApp {
     gpu_ctx: Option<GpuContext>,
+    has_hardware_gpu: bool,
     proxy_pipeline: Option<ProxyPipeline>,
     mask_composite: Option<MaskCompositePipeline>,
     hist_compute: Option<HistogramCompute>,
@@ -644,6 +645,7 @@ impl RawSuiteDevelopApp {
         } else {
             (None, None, "Software / Default GPU".to_string())
         };
+        let has_hardware_gpu = gpu_ctx.as_ref().is_some_and(GpuContext::has_hardware_gpu);
 
         let (decode_tx, worker_rx) = unbounded::<DecodeRequest>();
         let (worker_tx, decode_rx) = unbounded::<DecodeResponse>();
@@ -747,6 +749,7 @@ impl RawSuiteDevelopApp {
 
         Self {
             gpu_ctx,
+            has_hardware_gpu,
             proxy_pipeline: None,
             mask_composite: None,
             hist_compute: None,
@@ -1783,6 +1786,7 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge: 1024,
             point_uv,
+            allow_directml: self.has_hardware_gpu,
             cancel,
         };
         if let Err(error) = self.mask_tx.send(request) {
@@ -1813,6 +1817,7 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge: 1024,
             target,
+            allow_directml: self.has_hardware_gpu,
             cancel,
         }) {
             self.active_mask_cancel = None;
@@ -1977,8 +1982,8 @@ impl RawSuiteDevelopApp {
         let sharpen_model_id = self.settings.ai_sharpen_model_id.clone();
         let key = AiPreviewKey {
             path: path.clone(),
-            use_gpu_denoise: self.settings.use_gpu_for_ai_denoise,
-            use_gpu_sharpen: self.settings.use_gpu_for_ai_sharpen,
+            use_gpu_denoise: self.has_hardware_gpu && self.settings.use_gpu_for_ai_denoise,
+            use_gpu_sharpen: self.has_hardware_gpu && self.settings.use_gpu_for_ai_sharpen,
             enabled: params.enabled,
             strength_bits: if params.enabled {
                 params.strength.to_bits()
@@ -2184,8 +2189,8 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge,
             region,
-            use_gpu_denoise: self.settings.use_gpu_for_ai_denoise,
-            use_gpu_sharpen: self.settings.use_gpu_for_ai_sharpen,
+            use_gpu_denoise: self.has_hardware_gpu && self.settings.use_gpu_for_ai_denoise,
+            use_gpu_sharpen: self.has_hardware_gpu && self.settings.use_gpu_for_ai_sharpen,
             denoise,
             sharpen,
             cancel,
@@ -3237,11 +3242,22 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     ui.horizontal(|ui| {
                                                         ui.vertical(|ui| {
                                                             ui.label(RichText::new("Use GPU (DirectML) for AI Denoise").strong().size(13.0));
-                                                            ui.label(RichText::new("Accelerate AI Denoise (SCUNet GAN/PSNR, NAFNet SIDD, Ivme Denoise v1) on GPU via DirectML. Disable to run on CPU.").size(11.5).weak());
+                                                            let desc = if self.has_hardware_gpu {
+                                                                "Accelerate AI Denoise (SCUNet GAN/PSNR, NAFNet SIDD, Ivme Denoise v1) on GPU via DirectML. Disable to run on CPU."
+                                                            } else {
+                                                                "No hardware GPU detected — AI Denoise runs on CPU."
+                                                            };
+                                                            ui.label(RichText::new(desc).size(11.5).weak());
                                                         });
                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            if ui.checkbox(&mut self.settings.use_gpu_for_ai_denoise, "").changed() {
-                                                                changed = true;
+                                                            if self.has_hardware_gpu {
+                                                                if ui.checkbox(&mut self.settings.use_gpu_for_ai_denoise, "").changed() {
+                                                                    changed = true;
+                                                                }
+                                                            } else {
+                                                                let mut disabled_val = false;
+                                                                ui.add_enabled(false, egui::Checkbox::new(&mut disabled_val, ""))
+                                                                    .on_disabled_hover_text("No hardware GPU detected; running on CPU.");
                                                             }
                                                         });
                                                     });
@@ -3252,11 +3268,22 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     ui.horizontal(|ui| {
                                                         ui.vertical(|ui| {
                                                             ui.label(RichText::new("Use GPU (DirectML) for AI Sharpen").strong().size(13.0));
-                                                            ui.label(RichText::new("Accelerate AI Sharpen (NAFNet Deblur, NAFNet REDS, Restormer) on GPU via DirectML. Disable to run on CPU.").size(11.5).weak());
+                                                            let desc = if self.has_hardware_gpu {
+                                                                "Accelerate AI Sharpen (NAFNet Deblur, NAFNet REDS, Restormer) on GPU via DirectML. Disable to run on CPU."
+                                                            } else {
+                                                                "No hardware GPU detected — AI Sharpen runs on CPU."
+                                                            };
+                                                            ui.label(RichText::new(desc).size(11.5).weak());
                                                         });
                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            if ui.checkbox(&mut self.settings.use_gpu_for_ai_sharpen, "").changed() {
-                                                                changed = true;
+                                                            if self.has_hardware_gpu {
+                                                                if ui.checkbox(&mut self.settings.use_gpu_for_ai_sharpen, "").changed() {
+                                                                    changed = true;
+                                                                }
+                                                            } else {
+                                                                let mut disabled_val = false;
+                                                                ui.add_enabled(false, egui::Checkbox::new(&mut disabled_val, ""))
+                                                                    .on_disabled_hover_text("No hardware GPU detected; running on CPU.");
                                                             }
                                                         });
                                                     });

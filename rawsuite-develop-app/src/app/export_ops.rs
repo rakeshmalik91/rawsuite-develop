@@ -24,8 +24,10 @@ impl RawSuiteDevelopApp {
         ai_params.model_id = self.settings.ai_denoise_model_id.clone();
         let mut ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
         ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
-        let use_gpu_for_ai_denoise = self.settings.use_gpu_for_ai_denoise;
-        let use_gpu_for_ai_sharpen = self.settings.use_gpu_for_ai_sharpen;
+        let use_gpu_for_ai_denoise =
+            self.has_hardware_gpu && self.settings.use_gpu_for_ai_denoise;
+        let use_gpu_for_ai_sharpen =
+            self.has_hardware_gpu && self.settings.use_gpu_for_ai_sharpen;
         let masks = self.doc.masks.clone();
         let crop = self.doc.crop.clone();
         let global_develop = self.doc.develop.clone();
@@ -710,8 +712,10 @@ impl RawSuiteDevelopApp {
                 overwrite_existing,
                 ai_params,
                 ai_sharpen_params,
-                use_gpu_for_ai_denoise: self.settings.use_gpu_for_ai_denoise,
-                use_gpu_for_ai_sharpen: self.settings.use_gpu_for_ai_sharpen,
+                use_gpu_for_ai_denoise: self.has_hardware_gpu
+                    && self.settings.use_gpu_for_ai_denoise,
+                use_gpu_for_ai_sharpen: self.has_hardware_gpu
+                    && self.settings.use_gpu_for_ai_sharpen,
                 ai_mask_layers,
                 ai_sharpen_mask_layers,
                 masks: doc.masks,

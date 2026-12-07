@@ -79,6 +79,15 @@ impl GpuContext {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
+    /// Returns `true` when the adapter is a discrete or integrated hardware GPU
+    /// (rather than a CPU/software fallback such as Microsoft Basic Render Driver).
+    pub fn has_hardware_gpu(&self) -> bool {
+        matches!(
+            self.adapter_info.device_type,
+            wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+        )
+    }
+
     /// Human-readable adapter summary.
     pub fn summary(&self) -> String {
         format!(

@@ -48,14 +48,6 @@ pub(crate) fn ort_environment(
     result.as_ref().map_err(Clone::clone)
 }
 
-pub(crate) fn create_ort_session(
-    environment: &ort::environment::Environment,
-    model_path: &Path,
-    label: &str,
-) -> Result<Session, String> {
-    create_ort_session_with_ep(environment, model_path, label, true)
-}
-
 pub(crate) fn create_ort_session_with_ep(
     environment: &ort::environment::Environment,
     model_path: &Path,
@@ -108,7 +100,8 @@ pub(crate) fn create_ort_session_with_ep(
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
     SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
-    segment_semantic_linear_rgb,
+    segment_point_linear_rgb_with_ep, segment_semantic_linear_rgb,
+    segment_semantic_linear_rgb_with_ep,
 };
 pub use sharpen::{
     NAFNET_REDS_MODEL_FILE, NAFNET_REDS_MODEL_SHA256, NAFNET_SIDD_MODEL_FILE,

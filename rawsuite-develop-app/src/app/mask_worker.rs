@@ -13,6 +13,7 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         point_uv: [f32; 2],
+        allow_directml: bool,
         cancel: Arc<AtomicBool>,
     },
     SegmentSemantic {
@@ -21,6 +22,7 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         target: rawsuite_develop_ai::SemanticMaskTarget,
+        allow_directml: bool,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -53,13 +55,14 @@ pub(super) fn spawn_worker(
         .name("rawsuite-develop-mask-segmentation".into())
         .spawn(move || {
             while let Ok(request) = request_rx.recv() {
-                let (generation, path, raw, proxy_max_edge, target, cancel) = match request {
+                let (generation, path, raw, proxy_max_edge, target, allow_directml, cancel) = match request {
                     Request::SegmentPoint {
                         generation,
                         path,
                         raw,
                         proxy_max_edge,
                         point_uv,
+                        allow_directml,
                         cancel,
                     } => (
                         generation,
@@ -67,6 +70,7 @@ pub(super) fn spawn_worker(
                         raw,
                         proxy_max_edge,
                         SegmentationTarget::Point(point_uv),
+                        allow_directml,
                         cancel,
                     ),
                     Request::SegmentSemantic {
@@ -75,6 +79,7 @@ pub(super) fn spawn_worker(
                         raw,
                         proxy_max_edge,
                         target,
+                        allow_directml,
                         cancel,
                     } => (
                         generation,
@@ -82,6 +87,7 @@ pub(super) fn spawn_worker(
                         raw,
                         proxy_max_edge,
                         SegmentationTarget::Semantic(target),
+                        allow_directml,
                         cancel,
                     ),
                     Request::Shutdown => break,
@@ -98,8 +104,15 @@ pub(super) fn spawn_worker(
                                 model_path(rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE)?;
                             let decoder =
                                 model_path(rawsuite_develop_ai::SEGMENTATION_DECODER_FILE)?;
-                            let coverage = rawsuite_develop_ai::segment_point_linear_rgb(
-                                &encoder, &decoder, &rgb, width, height, point_uv, &cancel,
+                            let coverage = rawsuite_develop_ai::segment_point_linear_rgb_with_ep(
+                                &encoder,
+                                &decoder,
+                                &rgb,
+                                width,
+                                height,
+                                point_uv,
+                                allow_directml,
+                                &cancel,
                             )?;
                             Ok::<_, String>((
                                 width,
@@ -111,12 +124,13 @@ pub(super) fn spawn_worker(
                         }
                         SegmentationTarget::Semantic(semantic_target) => {
                             let model = model_path(rawsuite_develop_ai::SEMANTIC_MODEL_FILE)?;
-                            let coverage = rawsuite_develop_ai::segment_semantic_linear_rgb(
+                            let coverage = rawsuite_develop_ai::segment_semantic_linear_rgb_with_ep(
                                 &model,
                                 &rgb,
                                 width,
                                 height,
                                 semantic_target,
+                                allow_directml,
                                 &cancel,
                             )?;
                             Ok::<_, String>((

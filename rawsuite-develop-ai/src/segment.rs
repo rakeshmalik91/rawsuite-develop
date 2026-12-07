@@ -7,7 +7,7 @@ use ort::session::Session;
 use ort::value::Tensor;
 use sha2::{Digest, Sha256};
 
-use crate::{create_ort_session, ort_environment};
+use crate::{create_ort_session_with_ep, ort_environment};
 
 pub const SEGMENTATION_MODEL_ID: &str =
     "MobileSAM-TinyViT@f706ad9c4eb7f219c00d9050e46328518ffb65d2";
@@ -49,10 +49,36 @@ impl SemanticMaskTarget {
     }
 }
 
+struct CachedImageEmbeddings {
+    fingerprint: u64,
+    width: u32,
+    height: u32,
+    resized_width: usize,
+    resized_height: usize,
+    shape: Vec<usize>,
+    data: Vec<f32>,
+}
+
+fn rgb_fingerprint(width: u32, height: u32, rgb: &[f32]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x100000001b3);
+    };
+    mix(&mut hash, width as u64);
+    mix(&mut hash, height as u64);
+    mix(&mut hash, rgb.len() as u64);
+    for &sample in rgb {
+        mix(&mut hash, sample.to_bits() as u64);
+    }
+    hash
+}
+
 struct Segmenter {
     encoder: Session,
     decoder: Session,
     mask_output_index: usize,
+    cached_embeddings: Option<CachedImageEmbeddings>,
 }
 
 struct SemanticSegmenter {
@@ -60,11 +86,16 @@ struct SemanticSegmenter {
 }
 
 impl SemanticSegmenter {
-    fn load(model_path: &Path) -> Result<Self, String> {
+    fn load(model_path: &Path, allow_directml: bool) -> Result<Self, String> {
         verify_model(model_path, SEMANTIC_MODEL_SHA256)?;
         let runtime_path = model_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
-        let session = create_ort_session(environment, model_path, "semantic segmentation")?;
+        let session = create_ort_session_with_ep(
+            environment,
+            model_path,
+            "semantic segmentation",
+            allow_directml,
+        )?;
         require_input(&session, "pixel_values")?;
         if !session
             .outputs()
@@ -194,14 +225,28 @@ fn semantic_probability_to_coverage_u8(probability: f32) -> u8 {
 }
 
 impl Segmenter {
-    fn load(encoder_path: &Path, decoder_path: &Path) -> Result<Self, String> {
+    fn load(
+        encoder_path: &Path,
+        decoder_path: &Path,
+        allow_directml: bool,
+    ) -> Result<Self, String> {
         verify_model(encoder_path, SEGMENTATION_ENCODER_SHA256)?;
         verify_model(decoder_path, SEGMENTATION_DECODER_SHA256)?;
         let runtime_path = encoder_path.with_file_name("onnxruntime.dll");
         let environment = ort_environment(&runtime_path)?;
 
-        let encoder = create_ort_session(environment, encoder_path, "segmentation encoder")?;
-        let decoder = create_ort_session(environment, decoder_path, "segmentation decoder")?;
+        let encoder = create_ort_session_with_ep(
+            environment,
+            encoder_path,
+            "segmentation encoder",
+            allow_directml,
+        )?;
+        let decoder = create_ort_session_with_ep(
+            environment,
+            decoder_path,
+            "segmentation decoder",
+            allow_directml,
+        )?;
 
         require_input(&encoder, "input_image")?;
         require_input(&decoder, "point_coords")?;
@@ -226,6 +271,7 @@ impl Segmenter {
             encoder,
             decoder,
             mask_output_index,
+            cached_embeddings: None,
         })
     }
 
@@ -256,34 +302,77 @@ impl Segmenter {
             return Err("Segmentation cancelled".into());
         }
 
-        let scale = MODEL_INPUT_SIZE as f32 / width.max(height) as f32;
-        let resized_width = ((width as f32 * scale).round() as usize).clamp(1, MODEL_INPUT_SIZE);
-        let resized_height = ((height as f32 * scale).round() as usize).clamp(1, MODEL_INPUT_SIZE);
-        let exposure_scale = rgb.iter().copied().fold(1.0_f32, f32::max);
-        let image = resize_linear_rgb_to_srgb(
-            rgb,
-            width as usize,
-            height as usize,
-            resized_width,
-            resized_height,
-            exposure_scale,
-        );
-        let image_tensor =
-            Tensor::from_array(([resized_height, resized_width, 3], image.into_boxed_slice()))
-                .map_err(|error| format!("Unable to prepare segmentation input: {error}"))?;
-        let embedding_index = self
-            .encoder
-            .outputs()
-            .iter()
-            .position(|output| output.name() == "image_embeddings")
-            .ok_or_else(|| "Segmentation encoder is missing image embeddings".to_string())?;
-        let encoder_outputs = self
-            .encoder
-            .run(ort::inputs!["input_image" => image_tensor])
-            .map_err(|error| format!("Segmentation image encoding failed: {error}"))?;
-        if cancel.load(Ordering::Relaxed) {
-            return Err("Segmentation cancelled".into());
+        let fingerprint = rgb_fingerprint(width, height, rgb);
+        let cache_hit = self
+            .cached_embeddings
+            .as_ref()
+            .is_some_and(|cached| {
+                cached.fingerprint == fingerprint
+                    && cached.width == width
+                    && cached.height == height
+            });
+        if !cache_hit {
+            let scale = MODEL_INPUT_SIZE as f32 / width.max(height) as f32;
+            let resized_width =
+                ((width as f32 * scale).round() as usize).clamp(1, MODEL_INPUT_SIZE);
+            let resized_height =
+                ((height as f32 * scale).round() as usize).clamp(1, MODEL_INPUT_SIZE);
+            let exposure_scale = rgb.iter().copied().fold(1.0_f32, f32::max);
+            let image = resize_linear_rgb_to_srgb(
+                rgb,
+                width as usize,
+                height as usize,
+                resized_width,
+                resized_height,
+                exposure_scale,
+            );
+            let image_tensor = Tensor::from_array((
+                [resized_height, resized_width, 3],
+                image.into_boxed_slice(),
+            ))
+            .map_err(|error| format!("Unable to prepare segmentation input: {error}"))?;
+            let embedding_index = self
+                .encoder
+                .outputs()
+                .iter()
+                .position(|output| output.name() == "image_embeddings")
+                .ok_or_else(|| "Segmentation encoder is missing image embeddings".to_string())?;
+            let encoder_outputs = self
+                .encoder
+                .run(ort::inputs!["input_image" => image_tensor])
+                .map_err(|error| format!("Segmentation image encoding failed: {error}"))?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Segmentation cancelled".into());
+            }
+            let (emb_shape, emb_data) = encoder_outputs[embedding_index]
+                .try_extract_tensor::<f32>()
+                .map_err(|error| {
+                    format!("Unable to read segmentation image embeddings: {error}")
+                })?;
+            let shape: Vec<usize> = emb_shape.iter().map(|&d| d.max(0) as usize).collect();
+            self.cached_embeddings = Some(CachedImageEmbeddings {
+                fingerprint,
+                width,
+                height,
+                resized_width,
+                resized_height,
+                shape,
+                data: emb_data.to_vec(),
+            });
         }
+
+        let cached = self
+            .cached_embeddings
+            .as_ref()
+            .expect("cached embeddings populated");
+        let resized_width = cached.resized_width;
+        let resized_height = cached.resized_height;
+        let embeddings_tensor = Tensor::from_array((
+            cached.shape.clone(),
+            cached.data.clone().into_boxed_slice(),
+        ))
+        .map_err(|error| format!("Unable to prepare cached segmentation embeddings: {error}"))?;
+
         let coords = [
             point_uv[0] * width as f32 * (resized_width as f32 / width as f32),
             point_uv[1] * height as f32 * (resized_height as f32 / height as f32),
@@ -309,7 +398,7 @@ impl Segmenter {
         let decoder_outputs = self
             .decoder
             .run(ort::inputs![
-                "image_embeddings" => &encoder_outputs[embedding_index],
+                "image_embeddings" => embeddings_tensor,
                 "point_coords" => points,
                 "point_labels" => labels,
                 "mask_input" => mask_input,
@@ -352,8 +441,8 @@ impl Segmenter {
     }
 }
 
-static SEGMENTER: OnceLock<Mutex<Option<Segmenter>>> = OnceLock::new();
-static SEMANTIC_SEGMENTER: OnceLock<Mutex<Option<SemanticSegmenter>>> = OnceLock::new();
+static SEGMENTER: OnceLock<Mutex<Option<(bool, Segmenter)>>> = OnceLock::new();
+static SEMANTIC_SEGMENTER: OnceLock<Mutex<Option<(bool, SemanticSegmenter)>>> = OnceLock::new();
 
 pub fn segment_point_linear_rgb(
     encoder_path: &Path,
@@ -364,16 +453,46 @@ pub fn segment_point_linear_rgb(
     point_uv: [f32; 2],
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
+    segment_point_linear_rgb_with_ep(
+        encoder_path,
+        decoder_path,
+        rgb,
+        width,
+        height,
+        point_uv,
+        true,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn segment_point_linear_rgb_with_ep(
+    encoder_path: &Path,
+    decoder_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    point_uv: [f32; 2],
+    allow_directml: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     let segmenter = SEGMENTER.get_or_init(|| Mutex::new(None));
     let mut segmenter = segmenter
         .lock()
         .map_err(|_| "Segmentation runtime lock was poisoned".to_string())?;
-    if segmenter.is_none() {
-        *segmenter = Some(Segmenter::load(encoder_path, decoder_path)?);
+    if segmenter
+        .as_ref()
+        .is_none_or(|(cached_dml, _)| *cached_dml != allow_directml)
+    {
+        *segmenter = Some((
+            allow_directml,
+            Segmenter::load(encoder_path, decoder_path, allow_directml)?,
+        ));
     }
     segmenter
         .as_mut()
         .expect("segmenter initialized")
+        .1
         .segment(rgb, width, height, point_uv, cancel)
 }
 
@@ -385,16 +504,35 @@ pub fn segment_semantic_linear_rgb(
     target: SemanticMaskTarget,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
+    segment_semantic_linear_rgb_with_ep(model_path, rgb, width, height, target, true, cancel)
+}
+
+pub fn segment_semantic_linear_rgb_with_ep(
+    model_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    target: SemanticMaskTarget,
+    allow_directml: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     let segmenter = SEMANTIC_SEGMENTER.get_or_init(|| Mutex::new(None));
     let mut segmenter = segmenter
         .lock()
         .map_err(|_| "Semantic segmentation runtime lock was poisoned".to_string())?;
-    if segmenter.is_none() {
-        *segmenter = Some(SemanticSegmenter::load(model_path)?);
+    if segmenter
+        .as_ref()
+        .is_none_or(|(cached_dml, _)| *cached_dml != allow_directml)
+    {
+        *segmenter = Some((
+            allow_directml,
+            SemanticSegmenter::load(model_path, allow_directml)?,
+        ));
     }
     segmenter
         .as_mut()
         .expect("semantic segmenter initialized")
+        .1
         .segment(rgb, width, height, target, cancel)
 }
 
@@ -582,5 +720,63 @@ mod tests {
         assert_eq!(semantic_probability_to_coverage_u8(0.45), 0);
         assert_eq!(semantic_probability_to_coverage_u8(0.55), 255);
         assert_eq!(semantic_probability_to_coverage_u8(0.50), 128);
+    }
+
+    #[test]
+    fn segmentation_models_support_cpu_fallback_and_embedding_cache() {
+        let resources = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai");
+        let encoder = resources.join(SEGMENTATION_ENCODER_FILE);
+        let decoder = resources.join(SEGMENTATION_DECODER_FILE);
+        let semantic_model = resources.join(SEMANTIC_MODEL_FILE);
+
+        let mut image = vec![0.0_f32; 128 * 96 * 3];
+        for y in 24..72 {
+            for x in 40..88 {
+                let pixel = (y * 128 + x) * 3;
+                image[pixel..pixel + 3].copy_from_slice(&[0.8, 0.2, 0.1]);
+            }
+        }
+
+        // First call on CPU (allow_directml = false) populates encoder cache,
+        // second call on the same image hits the cached embeddings.
+        let mask_a = segment_point_linear_rgb_with_ep(
+            &encoder,
+            &decoder,
+            &image,
+            128,
+            96,
+            [0.5, 0.5],
+            false,
+            &AtomicBool::new(false),
+        )
+        .expect("CPU point segmentation first call");
+        let mask_b = segment_point_linear_rgb_with_ep(
+            &encoder,
+            &decoder,
+            &image,
+            128,
+            96,
+            [0.5, 0.5],
+            false,
+            &AtomicBool::new(false),
+        )
+        .expect("CPU point segmentation cached call");
+        assert_eq!(mask_a, mask_b);
+
+        let semantic_cov = segment_semantic_linear_rgb_with_ep(
+            &semantic_model,
+            &image,
+            128,
+            96,
+            SemanticMaskTarget::Subject,
+            false,
+            &AtomicBool::new(false),
+        )
+        .expect("CPU semantic segmentation");
+        assert_eq!(semantic_cov.len(), 128 * 96);
     }
 }
