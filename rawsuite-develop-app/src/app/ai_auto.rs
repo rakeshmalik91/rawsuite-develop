@@ -1,8 +1,7 @@
 use rawsuite_develop_core::{
-    AI_DENOISE_NAFNET_SIDD_MODEL_ID, AI_DENOISE_SCUNET_GAN_MODEL_ID,
-    AI_DENOISE_SCUNET_PSNR_MODEL_ID, AI_SHARPEN_FAST_MODEL_ID,
-    AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID, AI_SHARPEN_RESTORMER_MOTION_MODEL_ID, CropParams,
-    DevelopParams,
+    AI_DENOISE_SCUNET_GAN_MODEL_ID, AI_DENOISE_SCUNET_PSNR_MODEL_ID, AI_SHARPEN_FAST_MODEL_ID,
+    AI_SHARPEN_MODEL_ID, AI_SHARPEN_REDS_MODEL_ID, AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID,
+    AI_SHARPEN_RESTORMER_MOTION_MODEL_ID, CropParams, DevelopParams,
 };
 use rawsuite_develop_io::RawImage;
 
@@ -86,7 +85,8 @@ pub(super) fn recommend_auto_denoise(raw: &RawImage, develop: &DevelopParams) ->
     } else if effective_iso <= 2500.0 && sigma_est < 0.025 {
         let t = ((effective_iso.log2() - 400.0_f32.log2()) / (2500.0_f32.log2() - 400.0_f32.log2()))
             .clamp(0.0, 1.0);
-        let strength = (0.55 + t * 0.35).clamp(0.55, 0.95);
+        // Sweet spot for moderate ISO (e.g. ISO 1600-2000): 50-75% preserves micro-texture.
+        let strength = (0.50 + t * 0.25).clamp(0.50, 0.75);
         AutoAiRecommendation {
             model_id: AI_DENOISE_SCUNET_GAN_MODEL_ID,
             strength,
@@ -96,14 +96,15 @@ pub(super) fn recommend_auto_denoise(raw: &RawImage, develop: &DevelopParams) ->
             ),
         }
     } else {
-        let t = ((effective_iso.log2() - 2500.0_f32.log2()) / (12800.0_f32.log2() - 2500.0_f32.log2()))
+        let t = ((effective_iso.log2() - 2500.0_f32.log2()) / (64000.0_f32.log2() - 2500.0_f32.log2()))
             .clamp(0.0, 1.0);
-        let strength = (0.70 + t * 0.30).clamp(0.70, 1.00);
+        // Sweet spot for high ISO (16000-64000): SCUNet GAN @ 75-95% retains crisp detail on GPU.
+        let strength = (0.75 + t * 0.20).clamp(0.75, 0.95);
         AutoAiRecommendation {
-            model_id: AI_DENOISE_NAFNET_SIDD_MODEL_ID,
+            model_id: AI_DENOISE_SCUNET_GAN_MODEL_ID,
             strength,
             reason: format!(
-                "Auto: NAFNet SIDD @ {:.0}% (ISO {iso}, high-ISO/low-light)",
+                "Auto: SCUNet GAN @ {:.0}% (ISO {iso}, high-ISO/low-light)",
                 strength * 100.0
             ),
         }
@@ -204,23 +205,43 @@ pub(super) fn recommend_auto_sharpen(
         1.0
     };
 
-    if aniso >= 1.65 || (shake_risk >= 1.5 && edge_sharpness < 0.16) {
-        let strength = (0.90 * noise_guard).clamp(0.60, 1.15);
+    if aniso >= 2.2 || (shake_risk >= 1.5 && edge_sharpness < 0.12) {
+        let strength = (0.90 * noise_guard).clamp(0.60, 1.10);
         AutoAiRecommendation {
             model_id: AI_SHARPEN_RESTORMER_MOTION_MODEL_ID,
             strength,
             reason: format!(
-                "Auto: Restormer Motion @ {:.0}% (directional blur / shake)",
+                "Auto: Restormer Motion @ {:.0}% (severe directional blur / shake)",
                 strength * 100.0
             ),
         }
-    } else if edge_sharpness < 0.12 {
+    } else if aniso >= 1.65 {
+        let strength = (0.85 * noise_guard).clamp(0.55, 1.05);
+        AutoAiRecommendation {
+            model_id: AI_SHARPEN_REDS_MODEL_ID,
+            strength,
+            reason: format!(
+                "Auto: NAFNet REDS @ {:.0}% (moderate motion blur)",
+                strength * 100.0
+            ),
+        }
+    } else if edge_sharpness < 0.06 {
         let strength = (0.85 * noise_guard).clamp(0.55, 1.10);
         AutoAiRecommendation {
             model_id: AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID,
             strength,
             reason: format!(
-                "Auto: Restormer Defocus @ {:.0}% (soft edges / defocus)",
+                "Auto: Restormer Defocus @ {:.0}% (heavy defocus)",
+                strength * 100.0
+            ),
+        }
+    } else if edge_sharpness < 0.12 {
+        let strength = (0.80 * noise_guard).clamp(0.55, 1.00);
+        AutoAiRecommendation {
+            model_id: AI_SHARPEN_MODEL_ID,
+            strength,
+            reason: format!(
+                "Auto: NAFNet Deblur @ {:.0}% (soft edges)",
                 strength * 100.0
             ),
         }
@@ -250,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_denoise_picks_nafnet_sidd_for_high_iso() {
+    fn auto_denoise_picks_scunet_gan_for_high_iso() {
         let raw = RawImage {
             width: 32,
             height: 32,
@@ -264,8 +285,8 @@ mod tests {
             },
         };
         let rec = recommend_auto_denoise(&raw, &DevelopParams::default());
-        assert_eq!(rec.model_id, AI_DENOISE_NAFNET_SIDD_MODEL_ID);
-        assert!(rec.strength >= 0.70 && rec.strength <= 1.0);
+        assert_eq!(rec.model_id, AI_DENOISE_SCUNET_GAN_MODEL_ID);
+        assert!(rec.strength >= 0.75 && rec.strength <= 0.95);
     }
 
     #[test]

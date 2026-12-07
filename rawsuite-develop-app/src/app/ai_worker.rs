@@ -897,8 +897,9 @@ mod real_raw_benchmarks {
         let cancel = AtomicBool::new(false);
 
         run_dsc03465_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
-
-        // 2. Foggy / atmospheric noise: DSC00773.ARW (whole image)
+        run_denoise_benchmark_for(&root, &out_dir, &ctx, &pipe, &cancel, "DSC00773.ARW", "DSC00773");
+        run_denoise_benchmark_for(&root, &out_dir, &ctx, &pipe, &cancel, "DSC09426.ARW", "DSC09426");
+        run_denoise_benchmark_for(&root, &out_dir, &ctx, &pipe, &cancel, "DSC03475.ARW", "DSC03475");
         {
             let arw = root.join("resources").join("denoise-test").join("DSC00773.ARW");
             let raw = RawlerDecoder.decode(&arw).expect("decode DSC00773");
@@ -997,6 +998,62 @@ mod real_raw_benchmarks {
         }
 
         run_dsc09729_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
+    }
+
+    #[test]
+    #[ignore = "Real-RAW GPU benchmark & sample outputs for general denoise images DSC09426.ARW and DSC03475.ARW"]
+    fn bench_real_raw_general_denoise() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+        run_denoise_benchmark_for(&root, &out_dir, &ctx, &pipe, &cancel, "DSC09426.ARW", "DSC09426");
+        run_denoise_benchmark_for(&root, &out_dir, &ctx, &pipe, &cancel, "DSC03475.ARW", "DSC03475");
+    }
+
+    fn run_denoise_benchmark_for(
+        root: &Path,
+        out_dir: &Path,
+        ctx: &GpuContext,
+        pipe: &ProxyPipeline,
+        cancel: &AtomicBool,
+        filename: &str,
+        prefix: &str,
+    ) {
+        let arw = root.join("resources").join("denoise-test").join(filename);
+        let raw = RawlerDecoder.decode(&arw).expect(filename);
+        let doc = load_edit_document(&arw).ok().flatten();
+        let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+        let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+        let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+        let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+        render_and_save_full(
+            ctx, pipe, &raw, &raw.data, &develop, tm,
+            &out_dir.join(format!("{prefix}_before.jpg")),
+        );
+        eprintln!(
+            "{filename} ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}",
+            raw.width, raw.height, raw.metadata.iso
+        );
+
+        for (slug, id) in [
+            ("ivme", rawsuite_develop_core::AI_DENOISE_MODEL_ID),
+            ("nafnet_sidd", rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID),
+            ("scunet_psnr", rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID),
+            ("scunet_gan", rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID),
+        ] {
+            let t0 = Instant::now();
+            let out = run_ai_denoise(id, true, &raw.data, raw.width, raw.height, 1.0, cancel, &mut |_, _| {}).expect(slug);
+            let dt = t0.elapsed().as_secs_f64();
+            let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+            render_and_save_full(
+                ctx, pipe, &raw, &out, &develop, tm,
+                &out_dir.join(format!("{prefix}_{slug}.jpg")),
+            );
+            eprintln!("  [{prefix}] {slug:<14} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+        }
     }
 
     #[test]
@@ -1103,6 +1160,108 @@ mod real_raw_benchmarks {
                 &out_dir.join(format!("DSC09729_{slug}.jpg")),
             );
             eprintln!("  [DSC09729] {slug:<17} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+        }
+    }
+
+    #[test]
+    #[ignore = "Real-RAW GPU strength-sweep benchmark (50..1000%) for denoise on DSC00773.ARW"]
+    fn bench_real_raw_denoise_strength_sweep() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+
+        let arw = root.join("resources").join("denoise-test").join("DSC00773.ARW");
+        let raw = RawlerDecoder.decode(&arw).expect("decode DSC00773");
+        let doc = load_edit_document(&arw).ok().flatten();
+        let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+        let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+        let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+        let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+        eprintln!(
+            "Denoise strength sweep: DSC00773.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}",
+            raw.width, raw.height, raw.metadata.iso
+        );
+
+        let strengths_pct = [50_u32, 100, 250, 500, 1000];
+        for (slug, id) in [
+            ("ivme", rawsuite_develop_core::AI_DENOISE_MODEL_ID),
+            ("nafnet_sidd", rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID),
+            ("scunet_psnr", rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID),
+            ("scunet_gan", rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID),
+        ] {
+            for pct in strengths_pct {
+                let strength = pct as f32 / 100.0;
+                let t0 = Instant::now();
+                let out = run_ai_denoise(id, true, &raw.data, raw.width, raw.height, strength, &cancel, &mut |_, _| {})
+                    .unwrap_or_else(|e| panic!("{slug} @ {pct}% failed: {e}"));
+                let dt = t0.elapsed().as_secs_f64();
+                let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                render_and_save_full(
+                    &ctx, &pipe, &raw, &out, &develop, tm,
+                    &out_dir.join(format!("DSC00773_{slug}_s{pct}.jpg")),
+                );
+                eprintln!(
+                    "  [DSC00773] {slug:<14} @ {pct:>4}% | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}",
+                    dt / mp
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "Real-RAW GPU strength-sweep benchmark (50..1000%) for sharpen on DSC01686.ARW"]
+    fn bench_real_raw_sharpen_strength_sweep() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+
+        let arw = root.join("resources").join("sharpen-test").join("DSC01686.ARW");
+        let raw = RawlerDecoder.decode(&arw).expect("decode DSC01686");
+        let doc = load_edit_document(&arw).ok().flatten();
+        let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+        let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+        let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+        let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+        eprintln!(
+            "Sharpen strength sweep: DSC01686.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}",
+            raw.width, raw.height, raw.metadata.iso
+        );
+
+        let strengths_pct = [50_u32, 100, 250, 500, 1000];
+        for (slug, id) in [
+            ("fast_deconv", rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID),
+            ("nafnet_deblur", rawsuite_develop_core::AI_SHARPEN_MODEL_ID),
+            ("nafnet_reds", rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID),
+            ("restormer_defocus", rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID),
+            ("restormer_motion", rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID),
+        ] {
+            for pct in strengths_pct {
+                let strength = pct as f32 / 100.0;
+                let t0 = Instant::now();
+                match run_ai_sharpen(id, true, &raw.data, raw.width, raw.height, strength, &cancel, &mut |_, _| {}) {
+                    Ok(out) => {
+                        let dt = t0.elapsed().as_secs_f64();
+                        let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                        render_and_save_full(
+                            &ctx, &pipe, &raw, &out, &develop, tm,
+                            &out_dir.join(format!("DSC01686_{slug}_s{pct}.jpg")),
+                        );
+                        eprintln!(
+                            "  [DSC01686] {slug:<17} @ {pct:>4}% | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}",
+                            dt / mp
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!("  [DSC01686] {slug:<17} @ {pct:>4}% | UNSUPPORTED: {err}");
+                    }
+                }
+            }
         }
     }
 }

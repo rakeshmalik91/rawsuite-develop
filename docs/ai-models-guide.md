@@ -51,7 +51,27 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **SCUNet PSNR** | `59.075s` | `0.98 s/MP` | ![DSC00773 SCUNet PSNR](benchmarks/DSC00773_scunet_psnr.jpg) |
 | **SCUNet GAN** | `60.784s` | `1.01 s/MP` | ![DSC00773 SCUNet GAN](benchmarks/DSC00773_scunet_gan.jpg) |
 
-### 3.3 Motion Blur — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
+### 3.3 General High-ISO Denoise — `resources/denoise-test/DSC09426.ARW` (`6240x4160`, `25.96 MP`, ISO 16000)
+
+| Variant | GPU Time (`25.96 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC09426 Before](benchmarks/DSC09426_before.jpg) |
+| **Ivme Denoise v1** | `19.620s` | `0.76 s/MP` | ![DSC09426 Ivme](benchmarks/DSC09426_ivme.jpg) |
+| **NAFNet SIDD** | `23.320s` | `0.90 s/MP` | ![DSC09426 NAFNet SIDD](benchmarks/DSC09426_nafnet_sidd.jpg) |
+| **SCUNet PSNR** | `25.893s` | `1.00 s/MP` | ![DSC09426 SCUNet PSNR](benchmarks/DSC09426_scunet_psnr.jpg) |
+| **SCUNet GAN** | `26.060s` | `1.00 s/MP` | ![DSC09426 SCUNet GAN](benchmarks/DSC09426_scunet_gan.jpg) |
+
+### 3.4 General Moderate-ISO Denoise — `resources/denoise-test/DSC03475.ARW` (`9504x6336`, `60.22 MP`, ISO 2000)
+
+| Variant | GPU Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC03475 Before](benchmarks/DSC03475_before.jpg) |
+| **Ivme Denoise v1** | `39.812s` | `0.66 s/MP` | ![DSC03475 Ivme](benchmarks/DSC03475_ivme.jpg) |
+| **NAFNet SIDD** | `51.523s` | `0.86 s/MP` | ![DSC03475 NAFNet SIDD](benchmarks/DSC03475_nafnet_sidd.jpg) |
+| **SCUNet PSNR** | `58.932s` | `0.98 s/MP` | ![DSC03475 SCUNet PSNR](benchmarks/DSC03475_scunet_psnr.jpg) |
+| **SCUNet GAN** | `59.088s` | `0.98 s/MP` | ![DSC03475 SCUNet GAN](benchmarks/DSC03475_scunet_gan.jpg) |
+
+### 3.5 Motion Blur — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
 
 | Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |
@@ -61,7 +81,7 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **NAFNet REDS** | `49.352s` (GPU) | `0.82 s/MP` | ![DSC01686 NAFNet REDS](benchmarks/DSC01686_nafnet_reds.jpg) |
 | **Restormer Motion** | `378.628s` (GPU) | `6.29 s/MP` | ![DSC01686 Restormer Motion](benchmarks/DSC01686_restormer_motion.jpg) |
 
-### 3.4 Out of Focus — `resources/sharpen-test/DSC06495.ARW` (`9504x6336`, `60.22 MP`, ISO 400)
+### 3.6 Out of Focus — `resources/sharpen-test/DSC06495.ARW` (`9504x6336`, `60.22 MP`, ISO 400)
 
 | Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |
@@ -70,7 +90,7 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **NAFNet Deblur** | `721.186s` (GPU) | `11.98 s/MP` | ![DSC06495 NAFNet Deblur](benchmarks/DSC06495_nafnet_deblur.jpg) |
 | **Restormer Defocus** | `1989.160s` (GPU) | `33.03 s/MP` | ![DSC06495 Restormer Defocus](benchmarks/DSC06495_restormer_defocus.jpg) |
 
-### 3.5 Too Soft / General Sharpening — `resources/sharpen-test/DSC09729.ARW` (`9504x6336`, `60.22 MP`, ISO 500)
+### 3.7 Too Soft / General Sharpening — `resources/sharpen-test/DSC09729.ARW` (`9504x6336`, `60.22 MP`, ISO 500)
 
 | Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |
@@ -81,7 +101,47 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **Restormer Defocus** | `213.361s` (GPU) | `3.54 s/MP` | ![DSC09729 Restormer Defocus](benchmarks/DSC09729_restormer_defocus.jpg) |
 | **Restormer Motion** | `216.425s` (GPU) | `3.59 s/MP` | ![DSC09729 Restormer Motion](benchmarks/DSC09729_restormer_motion.jpg) |
 
-## 4. Running Tests & Benchmarks
+## 4. Strength Sweep Benchmarks (`50%` – `1000%`)
+
+### 4.1 Denoise Strength Sweep — `resources/denoise-test/DSC00773.ARW` (`9504x6336`, `60.22 MP`, ISO 1600, `base_grad=0.01480`)
+
+| Model | `50%` | `100%` | `250%` | `500%` | `1000%` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Built-in IVME** | `38.310s` (`0.64 s/MP`)<br>`grad=0.01281` ([img](benchmarks/DSC00773_ivme_s50.jpg)) | `37.834s` (`0.63 s/MP`)<br>`grad=0.01112` ([img](benchmarks/DSC00773_ivme_s100.jpg)) | `38.151s` (`0.63 s/MP`)<br>`grad=0.00493` ([img](benchmarks/DSC00773_ivme_s250.jpg)) | `38.313s` (`0.64 s/MP`)<br>`grad=0.00640` ([img](benchmarks/DSC00773_ivme_s500.jpg)) | `38.758s` (`0.64 s/MP`)<br>`grad=0.00664` ([img](benchmarks/DSC00773_ivme_s1000.jpg)) |
+| **NAFNet SIDD** | `52.276s` (`0.87 s/MP`)<br>`grad=0.00772` ([img](benchmarks/DSC00773_nafnet_sidd_s50.jpg)) | `50.658s` (`0.84 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s100.jpg)) | `50.847s` (`0.84 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s250.jpg)) | `51.012s` (`0.85 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s500.jpg)) | `51.357s` (`0.85 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s1000.jpg)) |
+| **SCUNet PSNR** | `60.176s` (`1.00 s/MP`)<br>`grad=0.00761` ([img](benchmarks/DSC00773_scunet_psnr_s50.jpg)) | `59.133s` (`0.98 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s100.jpg)) | `59.384s` (`0.99 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s250.jpg)) | `59.534s` (`0.99 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s500.jpg)) | `59.578s` (`0.99 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s1000.jpg)) |
+| **SCUNet GAN** | `60.726s` (`1.01 s/MP`)<br>`grad=0.00766` ([img](benchmarks/DSC00773_scunet_gan_s50.jpg)) | `59.491s` (`0.99 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s100.jpg)) | `59.939s` (`1.00 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s250.jpg)) | `59.901s` (`0.99 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s500.jpg)) | `59.764s` (`0.99 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s1000.jpg)) |
+
+- **Observation**: `NAFNet SIDD`, `SCUNet PSNR`, and `SCUNet GAN` use `max_blend_strength = 1.0`, so `100%`–`1000%` produce identical denoised output (`grad` plateaus at `100%`), whereas `50%` blends 50/50 with the input (`grad ≈ 0.0076–0.0077`). Built-in `IVME` scales its noise sigma estimate with strength up to `2000%` (`blend_strength` capped at `1.5×`).
+
+### 4.2 Sharpen Strength Sweep — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800, `base_grad=0.00906`)
+
+All AI sharpen models are capped at `500%` (`strength = 5.0`); `1000%` returns an explicit range validation error.
+
+| Model | `50%` | `100%` | `250%` | `500%` | `1000%` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Fast Deconvolution** | `4.302s` (`0.07 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_fast_deconv_s50.jpg)) | `4.137s` (`0.07 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_fast_deconv_s100.jpg)) | `4.076s` (`0.07 s/MP`)<br>`grad=0.01544` ([img](benchmarks/DSC01686_fast_deconv_s250.jpg)) | `4.041s` (`0.07 s/MP`)<br>`grad=0.02307` ([img](benchmarks/DSC01686_fast_deconv_s500.jpg)) | Unsupported (`max 500%`) |
+| **NAFNet Deblur** | `64.157s` (`1.07 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_nafnet_deblur_s50.jpg)) | `60.294s` (`1.00 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_nafnet_deblur_s100.jpg)) | `55.640s` (`0.92 s/MP`)<br>`grad=0.01282` ([img](benchmarks/DSC01686_nafnet_deblur_s250.jpg)) | `56.191s` (`0.93 s/MP`)<br>`grad=0.03030` ([img](benchmarks/DSC01686_nafnet_deblur_s500.jpg)) | Unsupported (`max 500%`) |
+| **NAFNet REDS** | `49.949s` (`0.83 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_nafnet_reds_s50.jpg)) | `47.584s` (`0.79 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_nafnet_reds_s100.jpg)) | `42.858s` (`0.71 s/MP`)<br>`grad=0.01299` ([img](benchmarks/DSC01686_nafnet_reds_s250.jpg)) | `43.031s` (`0.71 s/MP`)<br>`grad=0.03042` ([img](benchmarks/DSC01686_nafnet_reds_s500.jpg)) | Unsupported (`max 500%`) |
+| **Restormer Defocus** | `216.265s` (`3.59 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_restormer_defocus_s50.jpg)) | `210.515s` (`3.50 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_restormer_defocus_s100.jpg)) | `206.462s` (`3.43 s/MP`)<br>`grad=0.01174` ([img](benchmarks/DSC01686_restormer_defocus_s250.jpg)) | `207.143s` (`3.44 s/MP`)<br>`grad=0.02074` ([img](benchmarks/DSC01686_restormer_defocus_s500.jpg)) | Unsupported (`max 500%`) |
+| **Restormer Motion** | `218.385s` (`3.63 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_restormer_motion_s50.jpg)) | `211.535s` (`3.51 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_restormer_motion_s100.jpg)) | `212.443s` (`3.53 s/MP`)<br>`grad=0.01544` ([img](benchmarks/DSC01686_restormer_motion_s250.jpg)) | `206.116s` (`3.42 s/MP`)<br>`grad=0.01332` ([img](benchmarks/DSC01686_restormer_motion_s500.jpg)) | Unsupported (`max 500%`) |
+
+- **Observation**: At `50%` and `100%` on `DSC01686.ARW`, all four neural sharpen models triggered the post-inference `mean_luma_gradient` fallback to `Fast Deconvolution` (`grad=0.01011` at `50%`, `grad=0.01132` at `100%`), whereas at `250%`–`500%` the neural outputs exceeded the gradient threshold directly (`NAFNet Deblur` `0.03030` and `NAFNet REDS` `0.03042` at `500%`).
+
+## 5. Strength Sweet Spots & Auto Mode Calibration
+
+Based on the full-resolution RAW benchmarks above:
+
+- **Low-noise / Base ISO (`effective_iso <= 400`, low MAD)**: `SCUNet PSNR` @ **`25–40%`** removes subtle shadow luminance noise without altering organic texture.
+- **Moderate ISO (`400 < effective_iso <= 2500`, e.g. `DSC00773` ISO 1600, `DSC03475` ISO 2000)**: `SCUNet GAN` @ **`50–75%`** balances clean backgrounds with natural micro-grain so feathers/foliage avoid looking plastic.
+- **High-ISO / Low-light (`effective_iso > 2500`, e.g. `DSC09426` ISO 16000, `DSC03465` ISO 64000)**: `SCUNet GAN` @ **`75–95%`** runs at ~`1.0 s/MP` on DirectML GPU and retains sharper subject detail than `NAFNet SIDD` (`0.00125` vs `0.00113` gradient on `DSC09426`).
+- **Sharpening Tiers**:
+  - Mild/crisp optical detail: `Fast Deconvolution` @ **`45–85%`** (`0.06–0.09 s/MP`).
+  - Soft edges (`0.06 <= edge_sharpness < 0.12`): `NAFNet Deblur` @ **`55–100%`** (~`1.04 s/MP`, 3.4× faster than `Restormer Defocus`).
+  - Heavy defocus (`edge_sharpness < 0.06`): `Restormer Defocus` @ **`55–110%`**.
+  - Moderate vs. severe motion blur: `NAFNet REDS` (`0.82 s/MP`) for `1.65 <= aniso < 2.2`, `Restormer Motion` (`3.6–6.3 s/MP`) for severe directional shake (`aniso >= 2.2` or high shutter×focal risk).
+
+## 6. Running Tests & Benchmarks
 
 - Standard checks (Clippy + workspace unit & integration tests):
   ```bat
@@ -91,7 +151,9 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
   ```bat
   run-all-tests.bat --perf
   ```
-- Real-RAW GPU benchmark + sample output regeneration:
+- Real-RAW GPU benchmark + sample output regeneration (run sequentially to avoid GPU contention):
   ```bat
-  cargo test --release -p rawsuite-develop-app real_raw_benchmarks -- --ignored --nocapture
+  cargo test --release -p rawsuite-develop-app bench_real_raw_denoise_and_sharpen_samples -- --ignored --nocapture
+  cargo test --release -p rawsuite-develop-app bench_real_raw_denoise_strength_sweep -- --ignored --nocapture
+  cargo test --release -p rawsuite-develop-app bench_real_raw_sharpen_strength_sweep -- --ignored --nocapture
   ```
