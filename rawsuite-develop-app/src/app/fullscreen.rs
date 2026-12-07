@@ -86,6 +86,15 @@ impl RawSuiteDevelopApp {
                                 }
                             }
 
+                            let filmstrip_toggled = toggle_panel_button(
+                                ui,
+                                "Filmstrip",
+                                &mut self.ui_state.fullscreen_panels.filmstrip.open,
+                            );
+                            if filmstrip_toggled && self.ui_state.fullscreen_panels.filmstrip.open
+                            {
+                                self.scroll_filmstrip_to_selected = true;
+                            }
                             if toggle_panel_button(
                                 ui,
                                 "Folders",
@@ -94,15 +103,13 @@ impl RawSuiteDevelopApp {
                                 ui,
                                 "Develop",
                                 &mut self.ui_state.fullscreen_panels.inspector.open,
-                            ) || toggle_panel_button(
-                                ui,
-                                "Filmstrip",
-                                &mut self.ui_state.fullscreen_panels.filmstrip.open,
-                            ) || toggle_panel_button(
-                                ui,
-                                "Workspaces",
-                                &mut self.ui_state.fullscreen_panels.tabs.open,
-                            ) {
+                            ) || filmstrip_toggled
+                                || toggle_panel_button(
+                                    ui,
+                                    "Workspaces",
+                                    &mut self.ui_state.fullscreen_panels.tabs.open,
+                                )
+                            {
                                 self.ui_state_dirty = true;
                             }
 

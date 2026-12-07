@@ -241,6 +241,9 @@ impl RawSuiteDevelopApp {
                 .clicked()
             {
                 self.ui_state.show_filmstrip = !self.ui_state.show_filmstrip;
+                if self.ui_state.show_filmstrip {
+                    self.scroll_filmstrip_to_selected = true;
+                }
                 self.ui_state_dirty = true;
             }
 

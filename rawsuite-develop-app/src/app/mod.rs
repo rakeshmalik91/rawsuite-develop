@@ -4029,6 +4029,7 @@ impl RawSuiteDevelopApp {
         }
         self.is_fullscreen = fullscreen;
         self.fullscreen_changed_this_frame = true;
+        self.scroll_filmstrip_to_selected = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
     }
 }
