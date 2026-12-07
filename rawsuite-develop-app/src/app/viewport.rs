@@ -473,10 +473,7 @@ impl RawSuiteDevelopApp {
         else {
             return;
         };
-        if !matches!(
-            &self.doc.masks[mask_index].kind,
-            MaskKind::Brush | MaskKind::AiSelection
-        ) {
+        if self.doc.masks[mask_index].kind != MaskKind::Brush {
             return;
         }
         let to_source_uv = |position: Pos2| {

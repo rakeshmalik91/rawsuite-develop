@@ -1848,6 +1848,14 @@ impl RawSuiteDevelopApp {
                     {
                         continue;
                     }
+                    if !has_detected_coverage(&coverage) {
+                        let msg = format!("No {label} detected in this image.");
+                        self.active_mask_cancel = None;
+                        self.mask_detection_processing = false;
+                        self.mask_detection_error = Some(msg.clone());
+                        self.show_toast(msg, true);
+                        continue;
+                    }
                     let raster = match compress_mask_raster(width, height, &coverage) {
                         Ok(raster) => raster,
                         Err(error) => {
@@ -1891,7 +1899,9 @@ impl RawSuiteDevelopApp {
                         opacity: 1.0,
                     });
                     self.mask_editor_selected = Some(id);
+                    self.mask_paint_mode = false;
                     self.mask_segment_mode = false;
+                    self.mask_stroke_active = false;
                     self.mask_overlay_key = None;
                     self.active_mask_cancel = None;
                     self.mask_detection_processing = false;
@@ -4051,6 +4061,10 @@ impl Drop for RawSuiteDevelopApp {
 #[allow(dead_code)]
 fn _keep_unused_imports_clean(_: ColorLabel, _: HashSet<u8>) {}
 
+fn has_detected_coverage(coverage: &[u8]) -> bool {
+    coverage.iter().any(|&v| v >= 128)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4352,5 +4366,13 @@ mod tests {
             default_tone_mapper_for_path(Path::new("photo.ARW"), ToneMapperChoice::AgX),
             ToneMapperChoice::AgX
         );
+    }
+
+    #[test]
+    fn has_detected_coverage_rejects_empty_or_subthreshold_masks() {
+        assert!(!has_detected_coverage(&[]));
+        assert!(!has_detected_coverage(&[0, 32, 127]));
+        assert!(has_detected_coverage(&[0, 128, 0]));
+        assert!(has_detected_coverage(&[0, 255]));
     }
 }

@@ -183,9 +183,14 @@ impl SemanticSegmenter {
         );
         Ok(coverage
             .into_iter()
-            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .map(semantic_probability_to_coverage_u8)
             .collect())
     }
+}
+
+fn semantic_probability_to_coverage_u8(probability: f32) -> u8 {
+    let crisp = ((probability - 0.5) * 64.0 + 0.5).clamp(0.0, 1.0);
+    (crisp * 255.0).round() as u8
 }
 
 impl Segmenter {
@@ -570,5 +575,12 @@ mod tests {
         )
         .expect("bundled semantic segmentation model");
         assert_eq!(coverage.len(), 64 * 48);
+    }
+
+    #[test]
+    fn semantic_probability_to_coverage_removes_soft_halo() {
+        assert_eq!(semantic_probability_to_coverage_u8(0.45), 0);
+        assert_eq!(semantic_probability_to_coverage_u8(0.55), 255);
+        assert_eq!(semantic_probability_to_coverage_u8(0.50), 128);
     }
 }

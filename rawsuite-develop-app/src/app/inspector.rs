@@ -1139,63 +1139,80 @@ impl RawSuiteDevelopApp {
         });
 
         // Row 3: Shared Brush Mask Sliders & buttons in a collapsible section
-        ui.collapsing("Brush Mask Controls", |ui| {
+        let brush_state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            ui.make_persistent_id("brush_mask_controls"),
+            false,
+        );
+        let brush_collapsed = !brush_state.is_open();
+        let brush_header = brush_state.show_header(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut self.mask_brush_radius, 0.002..=0.15)
-                        .text("Brush size")
-                        .logarithmic(true),
-                );
-                if ui
-                    .add_enabled(
-                        (self.mask_brush_radius - 0.03).abs() > 1e-4,
-                        egui::Button::new("↺").small(),
-                    )
-                    .on_hover_text("Reset Brush size")
-                    .clicked()
-                {
-                    self.mask_brush_radius = 0.03;
+                ui.label("Brush Mask Controls");
+                if brush_collapsed && self.mask_paint_mode {
+                    let indicator = if self.mask_brush_subtract {
+                        "● Eraser ON"
+                    } else {
+                        "● Brush ON"
+                    };
+                    ui.label(
+                        RichText::new(indicator)
+                            .color(Color32::from_rgb(74, 222, 128))
+                            .strong()
+                            .size(11.0),
+                    );
                 }
             });
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Slider::new(&mut self.mask_brush_feather, 0.0..=3.0)
-                        .text("Brush feather")
-                        .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
-                );
-                if ui
-                    .add_enabled(
-                        (self.mask_brush_feather - 0.5).abs() > 1e-4,
-                        egui::Button::new("↺").small(),
-                    )
-                    .on_hover_text("Reset Brush feather")
-                    .clicked()
-                {
-                    self.mask_brush_feather = 0.5;
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.mask_brush_subtract, false, "Brush");
-                ui.selectable_value(&mut self.mask_brush_subtract, true, "Eraser");
-                let can_paint = has_image
-                    && self.mask_editor_selected.is_some_and(|sel| {
-                        self.doc.masks.iter().any(|m| {
-                            m.id == sel && matches!(&m.kind, MaskKind::Brush | MaskKind::AiSelection)
-                        })
-                    });
-                let paint_label = if self.mask_paint_mode {
-                    "Stop painting"
-                } else {
-                    "Paint mask"
-                };
-                if ui
-                    .add_enabled(can_paint, egui::Button::new(paint_label))
-                    .clicked()
-                {
-                    self.mask_paint_mode = !self.mask_paint_mode;
-                    self.mask_segment_mode = false;
-                    self.mask_stroke_active = false;
-                }
+        });
+        brush_header.body(|ui| {
+            ui.add_enabled_ui(has_image, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut self.mask_brush_radius, 0.002..=0.15)
+                            .text("Brush size")
+                            .logarithmic(true),
+                    );
+                    if ui
+                        .add_enabled(
+                            (self.mask_brush_radius - 0.03).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text("Reset Brush size")
+                        .clicked()
+                    {
+                        self.mask_brush_radius = 0.03;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut self.mask_brush_feather, 0.0..=3.0)
+                            .text("Brush feather")
+                            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                    );
+                    if ui
+                        .add_enabled(
+                            (self.mask_brush_feather - 0.5).abs() > 1e-4,
+                            egui::Button::new("↺").small(),
+                        )
+                        .on_hover_text("Reset Brush feather")
+                        .clicked()
+                    {
+                        self.mask_brush_feather = 0.5;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.mask_brush_subtract, false, "Brush");
+                    ui.selectable_value(&mut self.mask_brush_subtract, true, "Eraser");
+                    let paint_label = if self.mask_paint_mode {
+                        "Stop painting"
+                    } else {
+                        "Paint mask"
+                    };
+                    if ui.button(paint_label).clicked() {
+                        self.mask_paint_mode = !self.mask_paint_mode;
+                        self.mask_segment_mode = false;
+                        self.mask_stroke_active = false;
+                    }
+                });
             });
             if self.mask_paint_mode {
                 ui.label(
@@ -1233,6 +1250,62 @@ impl RawSuiteDevelopApp {
                 self.mask_stroke_active = false;
                 if changed {
                     self.mark_dirty_and_push_history_labeled(None, Some("Unselect All Masks"));
+                }
+            }
+            let checked_count = self.doc.masks.iter().filter(|m| m.enabled).count();
+            if ui
+                .add_enabled(checked_count >= 2, egui::Button::new("Merge Checked"))
+                .on_hover_text("Merge all checked masks into a single combined mask")
+                .clicked()
+            {
+                let checked_masks: Vec<MaskLayer> = self
+                    .doc
+                    .masks
+                    .iter()
+                    .filter(|m| m.enabled)
+                    .cloned()
+                    .collect();
+                let (mut rw, mut rh) = checked_masks
+                    .iter()
+                    .filter_map(|m| m.segmentation.as_ref().map(|r| (r.width, r.height)))
+                    .max_by_key(|(w, h)| (*w as u64) * (*h as u64))
+                    .unwrap_or_else(|| {
+                        self.loaded
+                            .as_ref()
+                            .map(|l| (l.proxy_w.max(1), l.proxy_h.max(1)))
+                            .unwrap_or((1024, 1024))
+                    });
+                let max_dim = rw.max(rh);
+                if max_dim > 2048 {
+                    let s = 2048.0 / max_dim as f32;
+                    rw = ((rw as f32 * s).round() as u32).max(1);
+                    rh = ((rh as f32 * s).round() as u32).max(1);
+                }
+                let insert_at = self
+                    .doc
+                    .masks
+                    .iter()
+                    .position(|m| m.enabled)
+                    .unwrap_or(0);
+                let new_id = self
+                    .doc
+                    .masks
+                    .iter()
+                    .map(|mask| mask.id)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                if let Ok(merged) =
+                    rawsuite_develop_core::mask::merge_mask_layers(&checked_masks, new_id, rw, rh)
+                {
+                    self.doc.masks.retain(|m| !m.enabled);
+                    let pos = insert_at.min(self.doc.masks.len());
+                    self.doc.masks.insert(pos, merged);
+                    self.mask_editor_selected = Some(new_id);
+                    self.mask_paint_mode = false;
+                    self.mask_segment_mode = false;
+                    self.mask_stroke_active = false;
+                    self.mark_dirty_and_push_history_labeled(None, Some("Merge Masks"));
                 }
             }
         });
@@ -1381,31 +1454,33 @@ impl RawSuiteDevelopApp {
             }
         });
 
-        let has_mask_data = self.doc.masks[mask_index].segmentation.is_some()
-            || !self.doc.masks[mask_index].brush_strokes.is_empty();
-        if ui
-            .add_enabled(has_mask_data, egui::Button::new("Clear mask strokes/AI"))
-            .clicked()
+        let is_brush_mask = self.doc.masks[mask_index].kind == MaskKind::Brush;
+        if let Some(long_edge) = self.doc.masks[mask_index]
+            .segmentation
+            .as_ref()
+            .map(|r| r.width.max(r.height).max(1) as f32)
+            .or_else(|| {
+                is_brush_mask.then(|| {
+                    self.loaded
+                        .as_ref()
+                        .map(|l| l.proxy_w.max(l.proxy_h).max(1) as f32)
+                        .unwrap_or(2048.0)
+                })
+            })
         {
-            let mask = &mut self.doc.masks[mask_index];
-            mask.brush_strokes.clear();
-            mask.segmentation = None;
-            mask.segmentation_model_id = None;
-            self.mask_stroke_active = false;
-            self.mark_dirty_and_push_history_labeled(None, Some("Clear Mask"));
-        }
-
-        if let Some(raster) = &self.doc.masks[mask_index].segmentation {
-            let long_edge = raster.width.max(raster.height).max(1) as f32;
-            let default_feather = 4.0 / 1024.0;
+            let default_feather = if is_brush_mask { 0.0 } else { 4.0 / 1024.0 };
             let mut feather_px = self.doc.masks[mask_index].segmentation_feather * long_edge;
+            let slider_label = if is_brush_mask {
+                "Brush edge feather (px)"
+            } else {
+                "AI edge feather (px at mask size)"
+            };
             ui.horizontal(|ui| {
-                let response = ui.add(
-                    egui::Slider::new(&mut feather_px, 0.0..=128.0)
-                        .text("AI edge feather (px at mask size)"),
-                );
+                let response =
+                    ui.add(egui::Slider::new(&mut feather_px, 0.0..=128.0).text(slider_label));
                 if response.changed() {
-                    self.doc.masks[mask_index].segmentation_feather = feather_px / long_edge;
+                    self.doc.masks[mask_index].segmentation_feather =
+                        (feather_px / long_edge).clamp(0.0, 0.125);
                     self.mark_dirty_and_push_history(Some("mask_segmentation_feather"));
                 }
                 if response.drag_stopped() {
@@ -1417,16 +1492,28 @@ impl RawSuiteDevelopApp {
                             > 1e-5,
                         egui::Button::new("↺").small(),
                     )
-                    .on_hover_text("Reset AI edge feather")
+                    .on_hover_text("Reset edge feather")
                     .clicked()
                 {
                     self.doc.masks[mask_index].segmentation_feather = default_feather;
                     self.mark_dirty_and_push_history_labeled(
                         None,
-                        Some("Reset AI Edge Feather"),
+                        Some("Reset Edge Feather"),
                     );
                 }
             });
+        }
+
+        if is_brush_mask {
+            let has_strokes = !self.doc.masks[mask_index].brush_strokes.is_empty();
+            if ui
+                .add_enabled(has_strokes, egui::Button::new("Clear brush strokes"))
+                .clicked()
+            {
+                self.doc.masks[mask_index].brush_strokes.clear();
+                self.mask_stroke_active = false;
+                self.mark_dirty_and_push_history_labeled(None, Some("Clear Brush Strokes"));
+            }
         }
     }
 

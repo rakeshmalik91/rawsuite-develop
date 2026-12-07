@@ -177,6 +177,24 @@ pub fn rasterize_mask_layer(
         height as usize,
         &mask.brush_strokes,
     )?;
+    if mask.segmentation.is_none() && !mask.brush_strokes.is_empty() && mask.segmentation_feather > 0.0 {
+        if !mask.segmentation_feather.is_finite()
+            || !(0.0..=MAX_SEGMENTATION_FEATHER).contains(&mask.segmentation_feather)
+        {
+            return Err(MaskError::InvalidRaster);
+        }
+        let radius = (mask.segmentation_feather * width.max(height) as f32)
+            .round()
+            .max(1.0) as usize;
+        let mut tmp: Vec<u8> = coverage
+            .iter()
+            .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+            .collect();
+        feather_mask(&mut tmp, width as usize, height as usize, radius);
+        for (dst, &src) in coverage.iter_mut().zip(tmp.iter()) {
+            *dst = src as f32 / 255.0;
+        }
+    }
     if mask.invert {
         coverage.iter_mut().for_each(|value| *value = 1.0 - *value);
     }
@@ -185,6 +203,49 @@ pub fn rasterize_mask_layer(
         .into_iter()
         .map(|value| (value.clamp(0.0, 1.0) * opacity * 255.0).round() as u8)
         .collect())
+}
+
+/// Merges multiple masks into a single rasterized union (`max` coverage) `MaskLayer`.
+pub fn merge_mask_layers(
+    masks: &[MaskLayer],
+    new_id: u64,
+    width: u32,
+    height: u32,
+) -> Result<MaskLayer, MaskError> {
+    if masks.is_empty() || width == 0 || height == 0 {
+        return Err(MaskError::InvalidDimensions);
+    }
+    let output_len = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or(MaskError::InvalidDimensions)?;
+    if output_len > MAX_MASK_RASTER_PIXELS {
+        return Err(MaskError::InvalidDimensions);
+    }
+    let mut merged = vec![0u8; output_len];
+    for mask in masks {
+        let layer = rasterize_mask_layer(mask, width, height)?;
+        for (dst, &src) in merged.iter_mut().zip(layer.iter()) {
+            if src > *dst {
+                *dst = src;
+            }
+        }
+    }
+    let raster = compress_mask_raster(width, height, &merged)?;
+    let first = &masks[0];
+    Ok(MaskLayer {
+        id: new_id,
+        label: format!("Merged ({})", masks.len()),
+        kind: crate::MaskKind::AiSelection,
+        enabled: true,
+        brush_strokes: Vec::new(),
+        segmentation: Some(raster),
+        segmentation_model_id: None,
+        segmentation_feather: 0.0,
+        invert: false,
+        develop_override: first.develop_override.clone(),
+        local_adjustments_enabled: first.local_adjustments_enabled,
+        opacity: 1.0,
+    })
 }
 
 pub fn rasterize_mask_layer_for_output(
@@ -810,5 +871,50 @@ mod tests {
         assert!(parsed.masks[0].brush_strokes.is_empty());
         assert!(!parsed.masks[0].local_adjustments_enabled);
         assert!((parsed.masks[0].segmentation_feather - 4.0 / 1024.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn merge_mask_layers_unions_checked_masks() {
+        let mut m1 = MaskLayer {
+            id: 1,
+            label: "Left".into(),
+            kind: crate::MaskKind::AiSelection,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            segmentation: Some(compress_mask_raster(4, 2, &[255, 255, 0, 0, 255, 255, 0, 0]).unwrap()),
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            opacity: 1.0,
+        };
+        m1.develop_override.exposure = 0.5;
+        let m2 = MaskLayer {
+            id: 2,
+            label: "Right".into(),
+            kind: crate::MaskKind::Brush,
+            enabled: true,
+            brush_strokes: vec![BrushStroke {
+                points: vec![[0.875, 0.25]],
+                radius: 0.25,
+                hardness: 1.0,
+                subtract: false,
+            }],
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            opacity: 1.0,
+        };
+        let merged = merge_mask_layers(&[m1, m2], 99, 4, 2).unwrap();
+        assert_eq!(merged.id, 99);
+        assert_eq!(merged.kind, crate::MaskKind::AiSelection);
+        assert!((merged.develop_override.exposure - 0.5).abs() < 1e-5);
+        let cov = rasterize_mask_layer(&merged, 4, 2).unwrap();
+        assert_eq!(cov[0], 255);
+        assert!(cov[3] > 200);
     }
 }
