@@ -1,5 +1,20 @@
 # AGENTS.md — RawSuite: Develop
 
+## Build & Verification Policy
+
+Always run workspace tests, target checks, and a release build **before**:
+- Every commit
+- Completing any large change or feature
+- Completing any set of bugfixes
+
+```powershell
+cargo test --workspace
+cargo check --workspace --all-targets
+cargo build --release --workspace
+```
+
+Do not commit or consider a code change complete if any test, check, or release build fails.
+
 ## Bundled AI Models & License Compliance
 
 All bundled AI models live under `rawsuite-develop-app/resources/ai/` and are tracked by Git LFS (`*.onnx` in `.gitattributes`).
@@ -29,3 +44,22 @@ All bundled AI models live under `rawsuite-develop-app/resources/ai/` and are tr
 
 - Run `.\run-all-tests.bat` for Clippy (`-D warnings`) and all unit/integration tests, or `.\run-all-tests.bat --perf` to include synthetic CPU vs. DirectML GPU model benchmarks (`perf_models`).
 - Run `#[ignore]` real-RAW GPU benchmarks (`real_raw_benchmarks` in `rawsuite-develop-app/src/app/ai_worker.rs`) **sequentially** (never in parallel) to avoid DirectML GPU contention, and document results in [docs/ai-models-guide.md](docs/ai-models-guide.md).
+
+## Periodic Chores (Lint, Code Review & Test Hardening)
+
+Run these checks regularly before releases or after multi-feature batches:
+
+1. **Workspace Lint & Formatting Check**:
+   ```powershell
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo fmt --check
+   ```
+2. **Full Workspace Test & Release Build**:
+   ```powershell
+   .\run-all-tests.bat
+   cargo build --release --workspace
+   ```
+3. **Code Review & Test Hardening**:
+   - Audit recent changes for edge cases (TDR-safe tile bounds, GPU/CPU parity, mask conflict guards, zero-sized viewports, and AI strength bounds).
+   - Ensure pure geometry, color-math, and auto-mode helpers have deterministic unit tests.
+   - Verify `README.md`, `docs/`, and `AGENTS.md` stay aligned with the codebase.

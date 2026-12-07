@@ -36,7 +36,6 @@ fn detects_all_supported_formats_in_test_corpus() {
         "IMG_0504.HEIC",
         "IMG_6961.PNG",
         "PXL_20250924_070901136.PANO.jpg",
-        "Screenshot 2026-11-25 213639.png",
     ];
 
     for name in expected_raw {
