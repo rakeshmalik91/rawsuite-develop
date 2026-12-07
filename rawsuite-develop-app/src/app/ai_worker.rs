@@ -822,3 +822,176 @@ mod tests {
         assert!((cov[1] as i32 - 128).abs() <= 1);
     }
 }
+
+#[cfg(test)]
+mod real_raw_benchmarks {
+    use std::path::Path;
+
+    use super::*;
+    use rawsuite_develop_core::{
+        CropParams, DevelopParams, ToneMapperChoice, WorkingColorSpace,
+    };
+    use rawsuite_develop_gpu::{
+        DevelopUniforms, GpuContext, ProxyPipeline, TiledPipeline,
+    };
+    use rawsuite_develop_io::{ExportFormat, RawDecoder, RawlerDecoder, export_image, load_edit_document};
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_and_save_full(
+        ctx: &GpuContext,
+        pipe: &ProxyPipeline,
+        raw: &RawImage,
+        rgb: &[f32],
+        develop: &DevelopParams,
+        tone_mapper: ToneMapperChoice,
+        out_path: &Path,
+    ) {
+        let xyz = raw
+            .linear_rgb_to_xyz_rgba_f32(rgb)
+            .expect("xyz");
+        let uniforms = DevelopUniforms::from_params(
+            develop,
+            &CropParams::default(),
+            tone_mapper,
+            WorkingColorSpace::LinearRec2020,
+            raw.width,
+            raw.height,
+        );
+        let tiled = TiledPipeline::new(pipe);
+        let rendered = tiled
+            .render_full_res_export_rgba8(ctx, xyz, raw.width, raw.height, 1024, &uniforms)
+            .expect("tiled render");
+        export_image(
+            &rendered.rgba8,
+            rendered.width,
+            rendered.height,
+            ExportFormat::Jpeg { quality: 92 },
+            out_path,
+        )
+        .expect("export jpeg");
+    }
+
+    fn mean_luma_grad(rgb: &[f32], w: usize, h: usize) -> f64 {
+        let luma = |i: usize| 0.2126 * rgb[i] + 0.7152 * rgb[i + 1] + 0.0722 * rgb[i + 2];
+        let mut s = 0.0_f64;
+        for y in 0..h - 1 {
+            for x in 0..w - 1 {
+                let c = luma((y * w + x) * 3);
+                let r = luma((y * w + x + 1) * 3);
+                let d = luma(((y + 1) * w + x) * 3);
+                s += ((c - r).abs() + (c - d).abs()) as f64;
+            }
+        }
+        s / ((w - 1) * (h - 1)) as f64
+    }
+
+    #[test]
+    #[ignore = "Real-RAW GPU benchmark & sample output generator (DSC00773, DSC01686, DSC06495)"]
+    fn bench_real_raw_denoise_and_sharpen_samples() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+
+        // 1. Low-light noise: DSC00773.ARW (whole image)
+        {
+            let arw = root.join("resources").join("denoise-test").join("DSC00773.ARW");
+            let raw = RawlerDecoder.decode(&arw).expect("decode DSC00773");
+            let doc = load_edit_document(&arw).ok().flatten();
+            let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+            let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+            let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+            let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+            render_and_save_full(
+                &ctx, &pipe, &raw, &raw.data, &develop, tm,
+                &out_dir.join("DSC00773_before.jpg"),
+            );
+            eprintln!("DSC00773.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}", raw.width, raw.height, raw.metadata.iso);
+
+            for (slug, id) in [
+                ("ivme", rawsuite_develop_core::AI_DENOISE_MODEL_ID),
+                ("nafnet_sidd", rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID),
+                ("scunet_psnr", rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID),
+                ("scunet_gan", rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID),
+            ] {
+                let t0 = Instant::now();
+                let out = run_ai_denoise(id, true, &raw.data, raw.width, raw.height, 1.0, &cancel, &mut |_, _| {}).expect(slug);
+                let dt = t0.elapsed().as_secs_f64();
+                let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                render_and_save_full(
+                    &ctx, &pipe, &raw, &out, &develop, tm,
+                    &out_dir.join(format!("DSC00773_{slug}.jpg")),
+                );
+                eprintln!("  [DSC00773] {slug:<14} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+            }
+        }
+
+        // 2. Motion blur: DSC01686.ARW (whole image)
+        {
+            let arw = root.join("resources").join("sharpen-test").join("DSC01686.ARW");
+            let raw = RawlerDecoder.decode(&arw).expect("decode DSC01686");
+            let doc = load_edit_document(&arw).ok().flatten();
+            let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+            let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+            let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+            let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+            render_and_save_full(
+                &ctx, &pipe, &raw, &raw.data, &develop, tm,
+                &out_dir.join("DSC01686_before.jpg"),
+            );
+            eprintln!("DSC01686.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}", raw.width, raw.height, raw.metadata.iso);
+
+            for (slug, id) in [
+                ("fast_deconv", rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID),
+                ("nafnet_deblur", rawsuite_develop_core::AI_SHARPEN_MODEL_ID),
+                ("nafnet_reds", rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID),
+                ("restormer_motion", rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID),
+            ] {
+                let t0 = Instant::now();
+                let out = run_ai_sharpen(id, true, &raw.data, raw.width, raw.height, 1.0, &cancel, &mut |_, _| {}).expect(slug);
+                let dt = t0.elapsed().as_secs_f64();
+                let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                render_and_save_full(
+                    &ctx, &pipe, &raw, &out, &develop, tm,
+                    &out_dir.join(format!("DSC01686_{slug}.jpg")),
+                );
+                eprintln!("  [DSC01686] {slug:<16} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+            }
+        }
+
+        // 3. Out of focus: DSC06495.ARW (whole image)
+        {
+            let arw = root.join("resources").join("sharpen-test").join("DSC06495.ARW");
+            let raw = RawlerDecoder.decode(&arw).expect("decode DSC06495");
+            let doc = load_edit_document(&arw).ok().flatten();
+            let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+            let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+            let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+            let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+            render_and_save_full(
+                &ctx, &pipe, &raw, &raw.data, &develop, tm,
+                &out_dir.join("DSC06495_before.jpg"),
+            );
+            eprintln!("DSC06495.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}", raw.width, raw.height, raw.metadata.iso);
+
+            for (slug, id) in [
+                ("fast_deconv", rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID),
+                ("nafnet_deblur", rawsuite_develop_core::AI_SHARPEN_MODEL_ID),
+                ("restormer_defocus", rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID),
+            ] {
+                let t0 = Instant::now();
+                let out = run_ai_sharpen(id, true, &raw.data, raw.width, raw.height, 1.0, &cancel, &mut |_, _| {}).expect(slug);
+                let dt = t0.elapsed().as_secs_f64();
+                let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                render_and_save_full(
+                    &ctx, &pipe, &raw, &out, &develop, tm,
+                    &out_dir.join(format!("DSC06495_{slug}.jpg")),
+                );
+                eprintln!("  [DSC06495] {slug:<17} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+            }
+        }
+    }
+}

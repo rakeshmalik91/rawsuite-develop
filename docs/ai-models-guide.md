@@ -27,10 +27,38 @@ All AI Sharpen models include a low-resolution guard (`width.min(height) < 256`)
 | **Restormer Defocus** | `restormer-defocus.onnx` | Out-of-focus / missed-focus optical deblurring (`512x512` GPU tiles to stay under WDDM TDR). | `29.052s` (`110.83 s/MP`) | `0.765s` (`2.92 s/MP`, **38.0× faster**) | `0.01445` |
 | **Restormer Motion** | `restormer-motion.onnx` | Directional camera-shake / motion blur removal. | `28.873s` (`110.14 s/MP`) | `9.534s` (`36.37 s/MP`) | `0.01194` |
 
-## 3. Sample Reference Corpus
+## 3. Real-RAW GPU Benchmarks & Sample Outputs (Full `9504x6336` / `60.22 MP` Images)
 
-- **Denoise Corpus**: `resources/denoise-test/` (`DSC03465.ARW`, `DSC00773.ARW`, `DSC09426.ARW`, plus Lightroom/Topaz/RawSuite reference exports such as `DSC03465_RSD_SCUNetGAN_100.jpg`).
-- **Sharpen Corpus**: `resources/sharpen-test/` (`DSC09729.ARW`, `DSC01686.ARW`, `DSC06495.ARW`).
+Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuite-develop-app/src/app/ai_worker.rs`) on `NVIDIA GeForce RTX 3080 Laptop GPU` (DirectML, full-resolution `TiledPipeline` `AgX` + `LinearRec2020`).
+
+### 3.1 Low-Light Noise — `resources/denoise-test/DSC00773.ARW` (`9504x6336`, `60.22 MP`, ISO 1600)
+
+| Variant | GPU Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC00773 Before](benchmarks/DSC00773_before.jpg) |
+| **Ivme Denoise v1** | `38.241s` | `0.64 s/MP` | ![DSC00773 Ivme](benchmarks/DSC00773_ivme.jpg) |
+| **NAFNet SIDD** | `52.099s` | `0.87 s/MP` | ![DSC00773 NAFNet SIDD](benchmarks/DSC00773_nafnet_sidd.jpg) |
+| **SCUNet PSNR** | `59.075s` | `0.98 s/MP` | ![DSC00773 SCUNet PSNR](benchmarks/DSC00773_scunet_psnr.jpg) |
+| **SCUNet GAN** | `60.784s` | `1.01 s/MP` | ![DSC00773 SCUNet GAN](benchmarks/DSC00773_scunet_gan.jpg) |
+
+### 3.2 Motion Blur — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
+
+| Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC01686 Before](benchmarks/DSC01686_before.jpg) |
+| **Fast Deconvolution** | `5.449s` (CPU) | `0.09 s/MP` | ![DSC01686 Fast Deconv](benchmarks/DSC01686_fast_deconv.jpg) |
+| **NAFNet Deblur** | `65.872s` (GPU) | `1.09 s/MP` | ![DSC01686 NAFNet Deblur](benchmarks/DSC01686_nafnet_deblur.jpg) |
+| **NAFNet REDS** | `49.352s` (GPU) | `0.82 s/MP` | ![DSC01686 NAFNet REDS](benchmarks/DSC01686_nafnet_reds.jpg) |
+| **Restormer Motion** | `378.628s` (GPU) | `6.29 s/MP` | ![DSC01686 Restormer Motion](benchmarks/DSC01686_restormer_motion.jpg) |
+
+### 3.3 Out of Focus — `resources/sharpen-test/DSC06495.ARW` (`9504x6336`, `60.22 MP`, ISO 400)
+
+| Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC06495 Before](benchmarks/DSC06495_before.jpg) |
+| **Fast Deconvolution** | `4.938s` (CPU) | `0.08 s/MP` | ![DSC06495 Fast Deconv](benchmarks/DSC06495_fast_deconv.jpg) |
+| **NAFNet Deblur** | `721.186s` (GPU) | `11.98 s/MP` | ![DSC06495 NAFNet Deblur](benchmarks/DSC06495_nafnet_deblur.jpg) |
+| **Restormer Defocus** | `1989.160s` (GPU) | `33.03 s/MP` | ![DSC06495 Restormer Defocus](benchmarks/DSC06495_restormer_defocus.jpg) |
 
 ## 4. Running Tests & Benchmarks
 
@@ -38,7 +66,11 @@ All AI Sharpen models include a low-resolution guard (`width.min(height) < 256`)
   ```bat
   run-all-tests.bat
   ```
-- Full CPU vs. DirectML GPU performance & quality benchmark:
+- Synthetic CPU vs. DirectML GPU benchmark (`perf_models`):
   ```bat
   run-all-tests.bat --perf
+  ```
+- Real-RAW GPU benchmark + sample output regeneration:
+  ```bat
+  cargo test --release -p rawsuite-develop-app real_raw_benchmarks -- --ignored --nocapture
   ```
