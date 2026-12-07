@@ -6,14 +6,14 @@ RawSuite: Develop splits **CPU RAW decoding/demosaicing** (executed once per ima
 
 ```mermaid
 flowchart LR
-    subgraph CPU["CPU Stage (RawSuite: Develop-io)"]
+    subgraph CPU["CPU Stage (rawsuite-develop-io)"]
         C1["RAW / Raster Decode<br/>(rawler / image)"]
         C2["EXIF Orientation<br/>Normalization"]
         C3["Linear RGB -> CIE XYZ<br/>(Proxy or Full-Res)"]
         C1 --> C2 --> C3
     end
 
-    subgraph GPU["GPU Compute Stage (RawSuite: Develop-gpu / develop.wgsl)"]
+    subgraph GPU["GPU Compute Stage (rawsuite-develop-gpu / develop.wgsl)"]
         G1["Sample XYZ + Crop/Rotate<br/>(Rgba16Float Bilinear)"]
         G2["Fused 3x3 WB + Working Space<br/>(CAT16 -> Rec.2020 / ACEScg)"]
         G3["Exposure (2^EV) +<br/>Range-Weighted Tone Controls"]
@@ -37,7 +37,7 @@ flowchart LR
 
 ## 2. Color Space & Chromatic Adaptation Math
 
-Implemented in [RawSuite: Develop-core/src/color.rs](../RawSuite: Develop-core/src/color.rs):
+Implemented in [rawsuite-develop-core/src/color.rs](../rawsuite-develop-core/src/color.rs):
 
 - **Correlated Color Temperature (`cct_to_xy`):** Uses the CIE Daylight illuminant locus for `T >= 4000 K` (matching D50/D55/D65/D75) and Kang et al. (2002) Planckian locus for `T < 4000 K`.
 - **Green/Magenta Tint (`cct_tint_to_xy`):** Converts `(x, y)` to CIE 1960 `(u, v)` and shifts along `v` proportional to `tint` (`-150..+150`).
@@ -48,7 +48,7 @@ Implemented in [RawSuite: Develop-core/src/color.rs](../RawSuite: Develop-core/s
 
 ## 3. WGSL Compute Shader (`develop.wgsl`)
 
-Implemented in [RawSuite: Develop-gpu/src/shaders/develop.wgsl](../RawSuite: Develop-gpu/src/shaders/develop.wgsl) (`@workgroup_size(16, 16, 1)`):
+Implemented in [rawsuite-develop-gpu/src/shaders/develop.wgsl](../rawsuite-develop-gpu/src/shaders/develop.wgsl) (`@workgroup_size(16, 16, 1)`):
 
 1. **Crop & Straighten:** Maps normalized crop coordinates (`crop_rect`) and optional aspect-corrected `rotation_rad` via bilinear `textureSampleLevel`.
 2. **Fused White Balance + Working Space:** Transforms CIE XYZ to linear `Rec.2020` or `ACEScg`.
@@ -82,7 +82,7 @@ optional mask remains an independent preprocessing selection.
 
 ## 5. Tiled Full-Resolution Execution & TDR Safety
 
-Implemented in `TiledPipeline::render_full_res_rgba8` ([RawSuite: Develop-gpu/src/pipeline.rs](../RawSuite: Develop-gpu/src/pipeline.rs)) using `TileLayout` ([RawSuite: Develop-core/src/tile.rs](../RawSuite: Develop-core/src/tile.rs)):
+Implemented in `TiledPipeline::render_full_res_rgba8` ([rawsuite-develop-gpu/src/pipeline.rs](../rawsuite-develop-gpu/src/pipeline.rs)) using `TileLayout` ([rawsuite-develop-core/src/tile.rs](../rawsuite-develop-core/src/tile.rs)):
 
 - Partitions full-resolution images into fixed `tile_size × tile_size` regions (default `1024 × 1024`, clamped to device `max_texture_dimension_2d`).
 - Expands each tile by an overlap halo (`apron_px = max(sharpen, local_contrast, lens_warp, denoise) + safety_margin`, currently `16 px`).
@@ -90,6 +90,6 @@ Implemented in `TiledPipeline::render_full_res_rgba8` ([RawSuite: Develop-gpu/sr
 
 ## 6. GPU Histogram (`histogram.wgsl`)
 
-Implemented in [RawSuite: Develop-gpu/src/shaders/histogram.wgsl](../RawSuite: Develop-gpu/src/shaders/histogram.wgsl) (`HistogramCompute`):
+Implemented in [rawsuite-develop-gpu/src/shaders/histogram.wgsl](../rawsuite-develop-gpu/src/shaders/histogram.wgsl) (`HistogramCompute`):
 
 - Reads the developed `Rgba8Unorm` texture and atomically accumulates 256-bin counts for Red, Green, Blue, and Rec.709 Luminance into a 4 KB (`1024 × u32`) storage buffer.

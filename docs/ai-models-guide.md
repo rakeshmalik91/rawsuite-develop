@@ -27,104 +27,51 @@ All AI Sharpen models include a low-resolution guard (`width.min(height) < 256`)
 | **Restormer Defocus** | `restormer-defocus.onnx` | Out-of-focus / missed-focus optical deblurring (`512x512` GPU tiles to stay under WDDM TDR). | `29.052s` (`110.83 s/MP`) | `0.765s` (`2.92 s/MP`, **38.0× faster**) | `0.01445` |
 | **Restormer Motion** | `restormer-motion.onnx` | Directional camera-shake / motion blur removal. | `28.873s` (`110.14 s/MP`) | `9.534s` (`36.37 s/MP`) | `0.01194` |
 
-## 3. Real-RAW GPU Benchmarks & Sample Outputs (Full `9504x6336` / `60.22 MP` Images)
+## 3. Full-Resolution Real-RAW Model Benchmarks (`100%` Strength)
 
-Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuite-develop-app/src/app/ai_worker.rs`) on `NVIDIA GeForce RTX 3080 Laptop GPU` (DirectML, full-resolution `TiledPipeline` `AgX` + `LinearRec2020`).
+Generated sequentially by `real_raw_benchmarks` (`rawsuite-develop-app/src/app/ai_worker.rs`) on `NVIDIA GeForce RTX 3080 Laptop GPU` (DirectML, full-resolution `TiledPipeline` `AgX` + `LinearRec2020`).
 
-### 3.1 Low-Light Noise — `resources/denoise-test/DSC03465.ARW` (`6000x4000`, `24.00 MP`, ISO 64000)
+### 3.1 Model Benchmark — Denoise
 
-| Variant | GPU Time (`24.00 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC03465 Before](benchmarks/DSC03465_before.jpg) |
-| **Ivme Denoise v1** | `15.921s` | `0.66 s/MP` | ![DSC03465 Ivme](benchmarks/DSC03465_ivme.jpg) |
-| **NAFNet SIDD** | `22.491s` | `0.94 s/MP` | ![DSC03465 NAFNet SIDD](benchmarks/DSC03465_nafnet_sidd.jpg) |
-| **SCUNet PSNR** | `24.739s` | `1.03 s/MP` | ![DSC03465 SCUNet PSNR](benchmarks/DSC03465_scunet_psnr.jpg) |
-| **SCUNet GAN** | `24.756s` | `1.03 s/MP` | ![DSC03465 SCUNet GAN](benchmarks/DSC03465_scunet_gan.jpg) |
+| Image / Scenario | Before | Built-in IVME | NAFNet SIDD | SCUNet PSNR | SCUNet GAN |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`DSC03465.ARW`**<br>Low-Light (`6000x4000`, `24.00 MP`, ISO 64000) | [<img src="benchmarks/DSC03465_before.jpg" width="120" />](benchmarks/DSC03465_before.jpg) | `15.921s` (`0.66 s/MP`)<br>[<img src="benchmarks/DSC03465_ivme.jpg" width="120" />](benchmarks/DSC03465_ivme.jpg) | `22.491s` (`0.94 s/MP`)<br>[<img src="benchmarks/DSC03465_nafnet_sidd.jpg" width="120" />](benchmarks/DSC03465_nafnet_sidd.jpg) | `24.739s` (`1.03 s/MP`)<br>[<img src="benchmarks/DSC03465_scunet_psnr.jpg" width="120" />](benchmarks/DSC03465_scunet_psnr.jpg) | `24.756s` (`1.03 s/MP`)<br>[<img src="benchmarks/DSC03465_scunet_gan.jpg" width="120" />](benchmarks/DSC03465_scunet_gan.jpg) |
+| **`DSC00773.ARW`**<br>Foggy (`9504x6336`, `60.22 MP`, ISO 1600) | [<img src="benchmarks/DSC00773_before.jpg" width="120" />](benchmarks/DSC00773_before.jpg) | `38.241s` (`0.64 s/MP`)<br>[<img src="benchmarks/DSC00773_ivme.jpg" width="120" />](benchmarks/DSC00773_ivme.jpg) | `52.099s` (`0.87 s/MP`)<br>[<img src="benchmarks/DSC00773_nafnet_sidd.jpg" width="120" />](benchmarks/DSC00773_nafnet_sidd.jpg) | `59.075s` (`0.98 s/MP`)<br>[<img src="benchmarks/DSC00773_scunet_psnr.jpg" width="120" />](benchmarks/DSC00773_scunet_psnr.jpg) | `60.784s` (`1.01 s/MP`)<br>[<img src="benchmarks/DSC00773_scunet_gan.jpg" width="120" />](benchmarks/DSC00773_scunet_gan.jpg) |
+| **`DSC09426.ARW`**<br>General High-ISO (`6240x4160`, `25.96 MP`, ISO 16000) | [<img src="benchmarks/DSC09426_before.jpg" width="120" />](benchmarks/DSC09426_before.jpg) | `19.620s` (`0.76 s/MP`)<br>[<img src="benchmarks/DSC09426_ivme.jpg" width="120" />](benchmarks/DSC09426_ivme.jpg) | `23.320s` (`0.90 s/MP`)<br>[<img src="benchmarks/DSC09426_nafnet_sidd.jpg" width="120" />](benchmarks/DSC09426_nafnet_sidd.jpg) | `25.893s` (`1.00 s/MP`)<br>[<img src="benchmarks/DSC09426_scunet_psnr.jpg" width="120" />](benchmarks/DSC09426_scunet_psnr.jpg) | `26.060s` (`1.00 s/MP`)<br>[<img src="benchmarks/DSC09426_scunet_gan.jpg" width="120" />](benchmarks/DSC09426_scunet_gan.jpg) |
+| **`DSC03475.ARW`**<br>General Moderate-ISO (`9504x6336`, `60.22 MP`, ISO 2000) | [<img src="benchmarks/DSC03475_before.jpg" width="120" />](benchmarks/DSC03475_before.jpg) | `39.812s` (`0.66 s/MP`)<br>[<img src="benchmarks/DSC03475_ivme.jpg" width="120" />](benchmarks/DSC03475_ivme.jpg) | `51.523s` (`0.86 s/MP`)<br>[<img src="benchmarks/DSC03475_nafnet_sidd.jpg" width="120" />](benchmarks/DSC03475_nafnet_sidd.jpg) | `58.932s` (`0.98 s/MP`)<br>[<img src="benchmarks/DSC03475_scunet_psnr.jpg" width="120" />](benchmarks/DSC03475_scunet_psnr.jpg) | `59.088s` (`0.98 s/MP`)<br>[<img src="benchmarks/DSC03475_scunet_gan.jpg" width="120" />](benchmarks/DSC03475_scunet_gan.jpg) |
 
-### 3.2 Foggy / Atmospheric Noise — `resources/denoise-test/DSC00773.ARW` (`9504x6336`, `60.22 MP`, ISO 1600)
+### 3.2 Model Benchmark — Sharpen
 
-| Variant | GPU Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC00773 Before](benchmarks/DSC00773_before.jpg) |
-| **Ivme Denoise v1** | `38.241s` | `0.64 s/MP` | ![DSC00773 Ivme](benchmarks/DSC00773_ivme.jpg) |
-| **NAFNet SIDD** | `52.099s` | `0.87 s/MP` | ![DSC00773 NAFNet SIDD](benchmarks/DSC00773_nafnet_sidd.jpg) |
-| **SCUNet PSNR** | `59.075s` | `0.98 s/MP` | ![DSC00773 SCUNet PSNR](benchmarks/DSC00773_scunet_psnr.jpg) |
-| **SCUNet GAN** | `60.784s` | `1.01 s/MP` | ![DSC00773 SCUNet GAN](benchmarks/DSC00773_scunet_gan.jpg) |
+| Image / Scenario | Before | Fast Deconvolution (CPU) | NAFNet Deblur | NAFNet REDS | Restormer Defocus | Restormer Motion |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`DSC01686.ARW`**<br>Motion Blur (`9504x6336`, `60.22 MP`, ISO 800) | [<img src="benchmarks/DSC01686_before.jpg" width="120" />](benchmarks/DSC01686_before.jpg) | `5.449s` (`0.09 s/MP`)<br>[<img src="benchmarks/DSC01686_fast_deconv.jpg" width="120" />](benchmarks/DSC01686_fast_deconv.jpg) | `65.872s` (`1.09 s/MP`)<br>[<img src="benchmarks/DSC01686_nafnet_deblur.jpg" width="120" />](benchmarks/DSC01686_nafnet_deblur.jpg) | `49.352s` (`0.82 s/MP`)<br>[<img src="benchmarks/DSC01686_nafnet_reds.jpg" width="120" />](benchmarks/DSC01686_nafnet_reds.jpg) | — | `378.628s` (`6.29 s/MP`)<br>[<img src="benchmarks/DSC01686_restormer_motion.jpg" width="120" />](benchmarks/DSC01686_restormer_motion.jpg) |
+| **`DSC06495.ARW`**<br>Out of Focus (`9504x6336`, `60.22 MP`, ISO 400) | [<img src="benchmarks/DSC06495_before.jpg" width="120" />](benchmarks/DSC06495_before.jpg) | `4.938s` (`0.08 s/MP`)<br>[<img src="benchmarks/DSC06495_fast_deconv.jpg" width="120" />](benchmarks/DSC06495_fast_deconv.jpg) | `721.186s` (`11.98 s/MP`)<br>[<img src="benchmarks/DSC06495_nafnet_deblur.jpg" width="120" />](benchmarks/DSC06495_nafnet_deblur.jpg) | — | `1989.160s` (`33.03 s/MP`)<br>[<img src="benchmarks/DSC06495_restormer_defocus.jpg" width="120" />](benchmarks/DSC06495_restormer_defocus.jpg) | — |
+| **`DSC09729.ARW`**<br>Too Soft / General (`9504x6336`, `60.22 MP`, ISO 500) | [<img src="benchmarks/DSC09729_before.jpg" width="120" />](benchmarks/DSC09729_before.jpg) | `3.859s` (`0.06 s/MP`)<br>[<img src="benchmarks/DSC09729_fast_deconv.jpg" width="120" />](benchmarks/DSC09729_fast_deconv.jpg) | `62.895s` (`1.04 s/MP`)<br>[<img src="benchmarks/DSC09729_nafnet_deblur.jpg" width="120" />](benchmarks/DSC09729_nafnet_deblur.jpg) | `49.806s` (`0.83 s/MP`)<br>[<img src="benchmarks/DSC09729_nafnet_reds.jpg" width="120" />](benchmarks/DSC09729_nafnet_reds.jpg) | `213.361s` (`3.54 s/MP`)<br>[<img src="benchmarks/DSC09729_restormer_defocus.jpg" width="120" />](benchmarks/DSC09729_restormer_defocus.jpg) | `216.425s` (`3.59 s/MP`)<br>[<img src="benchmarks/DSC09729_restormer_motion.jpg" width="120" />](benchmarks/DSC09729_restormer_motion.jpg) |
 
-### 3.3 General High-ISO Denoise — `resources/denoise-test/DSC09426.ARW` (`6240x4160`, `25.96 MP`, ISO 16000)
-
-| Variant | GPU Time (`25.96 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC09426 Before](benchmarks/DSC09426_before.jpg) |
-| **Ivme Denoise v1** | `19.620s` | `0.76 s/MP` | ![DSC09426 Ivme](benchmarks/DSC09426_ivme.jpg) |
-| **NAFNet SIDD** | `23.320s` | `0.90 s/MP` | ![DSC09426 NAFNet SIDD](benchmarks/DSC09426_nafnet_sidd.jpg) |
-| **SCUNet PSNR** | `25.893s` | `1.00 s/MP` | ![DSC09426 SCUNet PSNR](benchmarks/DSC09426_scunet_psnr.jpg) |
-| **SCUNet GAN** | `26.060s` | `1.00 s/MP` | ![DSC09426 SCUNet GAN](benchmarks/DSC09426_scunet_gan.jpg) |
-
-### 3.4 General Moderate-ISO Denoise — `resources/denoise-test/DSC03475.ARW` (`9504x6336`, `60.22 MP`, ISO 2000)
-
-| Variant | GPU Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC03475 Before](benchmarks/DSC03475_before.jpg) |
-| **Ivme Denoise v1** | `39.812s` | `0.66 s/MP` | ![DSC03475 Ivme](benchmarks/DSC03475_ivme.jpg) |
-| **NAFNet SIDD** | `51.523s` | `0.86 s/MP` | ![DSC03475 NAFNet SIDD](benchmarks/DSC03475_nafnet_sidd.jpg) |
-| **SCUNet PSNR** | `58.932s` | `0.98 s/MP` | ![DSC03475 SCUNet PSNR](benchmarks/DSC03475_scunet_psnr.jpg) |
-| **SCUNet GAN** | `59.088s` | `0.98 s/MP` | ![DSC03475 SCUNet GAN](benchmarks/DSC03475_scunet_gan.jpg) |
-
-### 3.5 Motion Blur — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
-
-| Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC01686 Before](benchmarks/DSC01686_before.jpg) |
-| **Fast Deconvolution** | `5.449s` (CPU) | `0.09 s/MP` | ![DSC01686 Fast Deconv](benchmarks/DSC01686_fast_deconv.jpg) |
-| **NAFNet Deblur** | `65.872s` (GPU) | `1.09 s/MP` | ![DSC01686 NAFNet Deblur](benchmarks/DSC01686_nafnet_deblur.jpg) |
-| **NAFNet REDS** | `49.352s` (GPU) | `0.82 s/MP` | ![DSC01686 NAFNet REDS](benchmarks/DSC01686_nafnet_reds.jpg) |
-| **Restormer Motion** | `378.628s` (GPU) | `6.29 s/MP` | ![DSC01686 Restormer Motion](benchmarks/DSC01686_restormer_motion.jpg) |
-
-### 3.6 Out of Focus — `resources/sharpen-test/DSC06495.ARW` (`9504x6336`, `60.22 MP`, ISO 400)
-
-| Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC06495 Before](benchmarks/DSC06495_before.jpg) |
-| **Fast Deconvolution** | `4.938s` (CPU) | `0.08 s/MP` | ![DSC06495 Fast Deconv](benchmarks/DSC06495_fast_deconv.jpg) |
-| **NAFNet Deblur** | `721.186s` (GPU) | `11.98 s/MP` | ![DSC06495 NAFNet Deblur](benchmarks/DSC06495_nafnet_deblur.jpg) |
-| **Restormer Defocus** | `1989.160s` (GPU) | `33.03 s/MP` | ![DSC06495 Restormer Defocus](benchmarks/DSC06495_restormer_defocus.jpg) |
-
-### 3.7 Too Soft / General Sharpening — `resources/sharpen-test/DSC09729.ARW` (`9504x6336`, `60.22 MP`, ISO 500)
-
-| Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
-| :--- | :--- | :--- | :--- |
-| **Before (No AI)** | — | — | ![DSC09729 Before](benchmarks/DSC09729_before.jpg) |
-| **Fast Deconvolution** | `3.859s` (CPU) | `0.06 s/MP` | ![DSC09729 Fast Deconv](benchmarks/DSC09729_fast_deconv.jpg) |
-| **NAFNet Deblur** | `62.895s` (GPU) | `1.04 s/MP` | ![DSC09729 NAFNet Deblur](benchmarks/DSC09729_nafnet_deblur.jpg) |
-| **NAFNet REDS** | `49.806s` (GPU) | `0.83 s/MP` | ![DSC09729 NAFNet REDS](benchmarks/DSC09729_nafnet_reds.jpg) |
-| **Restormer Defocus** | `213.361s` (GPU) | `3.54 s/MP` | ![DSC09729 Restormer Defocus](benchmarks/DSC09729_restormer_defocus.jpg) |
-| **Restormer Motion** | `216.425s` (GPU) | `3.59 s/MP` | ![DSC09729 Restormer Motion](benchmarks/DSC09729_restormer_motion.jpg) |
-
-## 4. Strength Sweep Benchmarks (`50%` – `1000%`)
+## 4. Full-Resolution Strength Benchmarks (`50%` – `1000%`)
 
 ### 4.1 Denoise Strength Sweep — `resources/denoise-test/DSC00773.ARW` (`9504x6336`, `60.22 MP`, ISO 1600, `base_grad=0.01480`)
 
 | Model | `50%` | `100%` | `250%` | `500%` | `1000%` |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Built-in IVME** | `38.310s` (`0.64 s/MP`)<br>`grad=0.01281` ([img](benchmarks/DSC00773_ivme_s50.jpg)) | `37.834s` (`0.63 s/MP`)<br>`grad=0.01112` ([img](benchmarks/DSC00773_ivme_s100.jpg)) | `38.151s` (`0.63 s/MP`)<br>`grad=0.00493` ([img](benchmarks/DSC00773_ivme_s250.jpg)) | `38.313s` (`0.64 s/MP`)<br>`grad=0.00640` ([img](benchmarks/DSC00773_ivme_s500.jpg)) | `38.758s` (`0.64 s/MP`)<br>`grad=0.00664` ([img](benchmarks/DSC00773_ivme_s1000.jpg)) |
-| **NAFNet SIDD** | `52.276s` (`0.87 s/MP`)<br>`grad=0.00772` ([img](benchmarks/DSC00773_nafnet_sidd_s50.jpg)) | `50.658s` (`0.84 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s100.jpg)) | `50.847s` (`0.84 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s250.jpg)) | `51.012s` (`0.85 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s500.jpg)) | `51.357s` (`0.85 s/MP`)<br>`grad=0.00132` ([img](benchmarks/DSC00773_nafnet_sidd_s1000.jpg)) |
-| **SCUNet PSNR** | `60.176s` (`1.00 s/MP`)<br>`grad=0.00761` ([img](benchmarks/DSC00773_scunet_psnr_s50.jpg)) | `59.133s` (`0.98 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s100.jpg)) | `59.384s` (`0.99 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s250.jpg)) | `59.534s` (`0.99 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s500.jpg)) | `59.578s` (`0.99 s/MP`)<br>`grad=0.00114` ([img](benchmarks/DSC00773_scunet_psnr_s1000.jpg)) |
-| **SCUNet GAN** | `60.726s` (`1.01 s/MP`)<br>`grad=0.00766` ([img](benchmarks/DSC00773_scunet_gan_s50.jpg)) | `59.491s` (`0.99 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s100.jpg)) | `59.939s` (`1.00 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s250.jpg)) | `59.901s` (`0.99 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s500.jpg)) | `59.764s` (`0.99 s/MP`)<br>`grad=0.00124` ([img](benchmarks/DSC00773_scunet_gan_s1000.jpg)) |
+| **Built-in IVME** | `38.310s` (`0.64 s/MP`)<br>`grad=0.01281`<br>[<img src="benchmarks/DSC00773_ivme_s50.jpg" width="120" />](benchmarks/DSC00773_ivme_s50.jpg) | `37.834s` (`0.63 s/MP`)<br>`grad=0.01112`<br>[<img src="benchmarks/DSC00773_ivme_s100.jpg" width="120" />](benchmarks/DSC00773_ivme_s100.jpg) | `38.151s` (`0.63 s/MP`)<br>`grad=0.00493`<br>[<img src="benchmarks/DSC00773_ivme_s250.jpg" width="120" />](benchmarks/DSC00773_ivme_s250.jpg) | `38.313s` (`0.64 s/MP`)<br>`grad=0.00640`<br>[<img src="benchmarks/DSC00773_ivme_s500.jpg" width="120" />](benchmarks/DSC00773_ivme_s500.jpg) | `38.758s` (`0.64 s/MP`)<br>`grad=0.00664`<br>[<img src="benchmarks/DSC00773_ivme_s1000.jpg" width="120" />](benchmarks/DSC00773_ivme_s1000.jpg) |
+| **NAFNet SIDD** | `52.276s` (`0.87 s/MP`)<br>`grad=0.00772`<br>[<img src="benchmarks/DSC00773_nafnet_sidd_s50.jpg" width="120" />](benchmarks/DSC00773_nafnet_sidd_s50.jpg) | `50.658s` (`0.84 s/MP`)<br>`grad=0.00132`<br>[<img src="benchmarks/DSC00773_nafnet_sidd_s100.jpg" width="120" />](benchmarks/DSC00773_nafnet_sidd_s100.jpg) | `50.847s` (`0.84 s/MP`)<br>`grad=0.00132`<br>[<img src="benchmarks/DSC00773_nafnet_sidd_s250.jpg" width="120" />](benchmarks/DSC00773_nafnet_sidd_s250.jpg) | `51.012s` (`0.85 s/MP`)<br>`grad=0.00132`<br>[<img src="benchmarks/DSC00773_nafnet_sidd_s500.jpg" width="120" />](benchmarks/DSC00773_nafnet_sidd_s500.jpg) | `51.357s` (`0.85 s/MP`)<br>`grad=0.00132`<br>[<img src="benchmarks/DSC00773_nafnet_sidd_s1000.jpg" width="120" />](benchmarks/DSC00773_nafnet_sidd_s1000.jpg) |
+| **SCUNet PSNR** | `60.176s` (`1.00 s/MP`)<br>`grad=0.00761`<br>[<img src="benchmarks/DSC00773_scunet_psnr_s50.jpg" width="120" />](benchmarks/DSC00773_scunet_psnr_s50.jpg) | `59.133s` (`0.98 s/MP`)<br>`grad=0.00114`<br>[<img src="benchmarks/DSC00773_scunet_psnr_s100.jpg" width="120" />](benchmarks/DSC00773_scunet_psnr_s100.jpg) | `59.384s` (`0.99 s/MP`)<br>`grad=0.00114`<br>[<img src="benchmarks/DSC00773_scunet_psnr_s250.jpg" width="120" />](benchmarks/DSC00773_scunet_psnr_s250.jpg) | `59.534s` (`0.99 s/MP`)<br>`grad=0.00114`<br>[<img src="benchmarks/DSC00773_scunet_psnr_s500.jpg" width="120" />](benchmarks/DSC00773_scunet_psnr_s500.jpg) | `59.578s` (`0.99 s/MP`)<br>`grad=0.00114`<br>[<img src="benchmarks/DSC00773_scunet_psnr_s1000.jpg" width="120" />](benchmarks/DSC00773_scunet_psnr_s1000.jpg) |
+| **SCUNet GAN** | `60.726s` (`1.01 s/MP`)<br>`grad=0.00766`<br>[<img src="benchmarks/DSC00773_scunet_gan_s50.jpg" width="120" />](benchmarks/DSC00773_scunet_gan_s50.jpg) | `59.491s` (`0.99 s/MP`)<br>`grad=0.00124`<br>[<img src="benchmarks/DSC00773_scunet_gan_s100.jpg" width="120" />](benchmarks/DSC00773_scunet_gan_s100.jpg) | `59.939s` (`1.00 s/MP`)<br>`grad=0.00124`<br>[<img src="benchmarks/DSC00773_scunet_gan_s250.jpg" width="120" />](benchmarks/DSC00773_scunet_gan_s250.jpg) | `59.901s` (`0.99 s/MP`)<br>`grad=0.00124`<br>[<img src="benchmarks/DSC00773_scunet_gan_s500.jpg" width="120" />](benchmarks/DSC00773_scunet_gan_s500.jpg) | `59.764s` (`0.99 s/MP`)<br>`grad=0.00124`<br>[<img src="benchmarks/DSC00773_scunet_gan_s1000.jpg" width="120" />](benchmarks/DSC00773_scunet_gan_s1000.jpg) |
 
 - **Observation**: `NAFNet SIDD`, `SCUNet PSNR`, and `SCUNet GAN` use `max_blend_strength = 1.0`, so `100%`–`1000%` produce identical denoised output (`grad` plateaus at `100%`), whereas `50%` blends 50/50 with the input (`grad ≈ 0.0076–0.0077`). Built-in `IVME` scales its noise sigma estimate with strength up to `2000%` (`blend_strength` capped at `1.5×`).
 
 ### 4.2 Sharpen Strength Sweep — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800, `base_grad=0.00906`)
 
-All AI sharpen models are capped at `500%` (`strength = 5.0`); `1000%` returns an explicit range validation error.
+All AI sharpen models are capped at `500%` (`strength = 5.0`).
 
-| Model | `50%` | `100%` | `250%` | `500%` | `1000%` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Fast Deconvolution** | `4.302s` (`0.07 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_fast_deconv_s50.jpg)) | `4.137s` (`0.07 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_fast_deconv_s100.jpg)) | `4.076s` (`0.07 s/MP`)<br>`grad=0.01544` ([img](benchmarks/DSC01686_fast_deconv_s250.jpg)) | `4.041s` (`0.07 s/MP`)<br>`grad=0.02307` ([img](benchmarks/DSC01686_fast_deconv_s500.jpg)) | Unsupported (`max 500%`) |
-| **NAFNet Deblur** | `64.157s` (`1.07 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_nafnet_deblur_s50.jpg)) | `60.294s` (`1.00 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_nafnet_deblur_s100.jpg)) | `55.640s` (`0.92 s/MP`)<br>`grad=0.01282` ([img](benchmarks/DSC01686_nafnet_deblur_s250.jpg)) | `56.191s` (`0.93 s/MP`)<br>`grad=0.03030` ([img](benchmarks/DSC01686_nafnet_deblur_s500.jpg)) | Unsupported (`max 500%`) |
-| **NAFNet REDS** | `49.949s` (`0.83 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_nafnet_reds_s50.jpg)) | `47.584s` (`0.79 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_nafnet_reds_s100.jpg)) | `42.858s` (`0.71 s/MP`)<br>`grad=0.01299` ([img](benchmarks/DSC01686_nafnet_reds_s250.jpg)) | `43.031s` (`0.71 s/MP`)<br>`grad=0.03042` ([img](benchmarks/DSC01686_nafnet_reds_s500.jpg)) | Unsupported (`max 500%`) |
-| **Restormer Defocus** | `216.265s` (`3.59 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_restormer_defocus_s50.jpg)) | `210.515s` (`3.50 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_restormer_defocus_s100.jpg)) | `206.462s` (`3.43 s/MP`)<br>`grad=0.01174` ([img](benchmarks/DSC01686_restormer_defocus_s250.jpg)) | `207.143s` (`3.44 s/MP`)<br>`grad=0.02074` ([img](benchmarks/DSC01686_restormer_defocus_s500.jpg)) | Unsupported (`max 500%`) |
-| **Restormer Motion** | `218.385s` (`3.63 s/MP`)<br>`grad=0.01011` ([img](benchmarks/DSC01686_restormer_motion_s50.jpg)) | `211.535s` (`3.51 s/MP`)<br>`grad=0.01132` ([img](benchmarks/DSC01686_restormer_motion_s100.jpg)) | `212.443s` (`3.53 s/MP`)<br>`grad=0.01544` ([img](benchmarks/DSC01686_restormer_motion_s250.jpg)) | `206.116s` (`3.42 s/MP`)<br>`grad=0.01332` ([img](benchmarks/DSC01686_restormer_motion_s500.jpg)) | Unsupported (`max 500%`) |
+| Model | `50%` | `100%` | `250%` | `500%` |
+| :--- | :--- | :--- | :--- | :--- |
+| **Fast Deconvolution** | `4.302s` (`0.07 s/MP`)<br>`grad=0.01011`<br>[<img src="benchmarks/DSC01686_fast_deconv_s50.jpg" width="120" />](benchmarks/DSC01686_fast_deconv_s50.jpg) | `4.137s` (`0.07 s/MP`)<br>`grad=0.01132`<br>[<img src="benchmarks/DSC01686_fast_deconv_s100.jpg" width="120" />](benchmarks/DSC01686_fast_deconv_s100.jpg) | `4.076s` (`0.07 s/MP`)<br>`grad=0.01544`<br>[<img src="benchmarks/DSC01686_fast_deconv_s250.jpg" width="120" />](benchmarks/DSC01686_fast_deconv_s250.jpg) | `4.041s` (`0.07 s/MP`)<br>`grad=0.02307`<br>[<img src="benchmarks/DSC01686_fast_deconv_s500.jpg" width="120" />](benchmarks/DSC01686_fast_deconv_s500.jpg) |
+| **NAFNet Deblur** | `64.157s` (`1.07 s/MP`)<br>`grad=0.01011`<br>[<img src="benchmarks/DSC01686_nafnet_deblur_s50.jpg" width="120" />](benchmarks/DSC01686_nafnet_deblur_s50.jpg) | `60.294s` (`1.00 s/MP`)<br>`grad=0.01132`<br>[<img src="benchmarks/DSC01686_nafnet_deblur_s100.jpg" width="120" />](benchmarks/DSC01686_nafnet_deblur_s100.jpg) | `55.640s` (`0.92 s/MP`)<br>`grad=0.01282`<br>[<img src="benchmarks/DSC01686_nafnet_deblur_s250.jpg" width="120" />](benchmarks/DSC01686_nafnet_deblur_s250.jpg) | `56.191s` (`0.93 s/MP`)<br>`grad=0.03030`<br>[<img src="benchmarks/DSC01686_nafnet_deblur_s500.jpg" width="120" />](benchmarks/DSC01686_nafnet_deblur_s500.jpg) |
+| **NAFNet REDS** | `49.949s` (`0.83 s/MP`)<br>`grad=0.01011`<br>[<img src="benchmarks/DSC01686_nafnet_reds_s50.jpg" width="120" />](benchmarks/DSC01686_nafnet_reds_s50.jpg) | `47.584s` (`0.79 s/MP`)<br>`grad=0.01132`<br>[<img src="benchmarks/DSC01686_nafnet_reds_s100.jpg" width="120" />](benchmarks/DSC01686_nafnet_reds_s100.jpg) | `42.858s` (`0.71 s/MP`)<br>`grad=0.01299`<br>[<img src="benchmarks/DSC01686_nafnet_reds_s250.jpg" width="120" />](benchmarks/DSC01686_nafnet_reds_s250.jpg) | `43.031s` (`0.71 s/MP`)<br>`grad=0.03042`<br>[<img src="benchmarks/DSC01686_nafnet_reds_s500.jpg" width="120" />](benchmarks/DSC01686_nafnet_reds_s500.jpg) |
+| **Restormer Defocus** | `216.265s` (`3.59 s/MP`)<br>`grad=0.01011`<br>[<img src="benchmarks/DSC01686_restormer_defocus_s50.jpg" width="120" />](benchmarks/DSC01686_restormer_defocus_s50.jpg) | `210.515s` (`3.50 s/MP`)<br>`grad=0.01132`<br>[<img src="benchmarks/DSC01686_restormer_defocus_s100.jpg" width="120" />](benchmarks/DSC01686_restormer_defocus_s100.jpg) | `206.462s` (`3.43 s/MP`)<br>`grad=0.01174`<br>[<img src="benchmarks/DSC01686_restormer_defocus_s250.jpg" width="120" />](benchmarks/DSC01686_restormer_defocus_s250.jpg) | `207.143s` (`3.44 s/MP`)<br>`grad=0.02074`<br>[<img src="benchmarks/DSC01686_restormer_defocus_s500.jpg" width="120" />](benchmarks/DSC01686_restormer_defocus_s500.jpg) |
+| **Restormer Motion** | `218.385s` (`3.63 s/MP`)<br>`grad=0.01011`<br>[<img src="benchmarks/DSC01686_restormer_motion_s50.jpg" width="120" />](benchmarks/DSC01686_restormer_motion_s50.jpg) | `211.535s` (`3.51 s/MP`)<br>`grad=0.01132`<br>[<img src="benchmarks/DSC01686_restormer_motion_s100.jpg" width="120" />](benchmarks/DSC01686_restormer_motion_s100.jpg) | `212.443s` (`3.53 s/MP`)<br>`grad=0.01544`<br>[<img src="benchmarks/DSC01686_restormer_motion_s250.jpg" width="120" />](benchmarks/DSC01686_restormer_motion_s250.jpg) | `206.116s` (`3.42 s/MP`)<br>`grad=0.01332`<br>[<img src="benchmarks/DSC01686_restormer_motion_s500.jpg" width="120" />](benchmarks/DSC01686_restormer_motion_s500.jpg) |
 
 - **Observation**: At `50%` and `100%` on `DSC01686.ARW`, all four neural sharpen models triggered the post-inference `mean_luma_gradient` fallback to `Fast Deconvolution` (`grad=0.01011` at `50%`, `grad=0.01132` at `100%`), whereas at `250%`–`500%` the neural outputs exceeded the gradient threshold directly (`NAFNet Deblur` `0.03030` and `NAFNet REDS` `0.03042` at `500%`).
 

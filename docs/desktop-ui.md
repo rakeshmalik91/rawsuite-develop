@@ -1,15 +1,15 @@
-# Desktop UI & Shortcuts (`RawSuite: Develop-app`)
+# Desktop UI & Shortcuts (`rawsuite-develop-app`)
 
-`RawSuite: Develop-app` is the `eframe 0.37` / `egui_wgpu` darkroom workspace. It shares the window's `wgpu::Device` and `wgpu::Queue` directly with `RawSuite: Develop-gpu` so proxy texture edits update on screen with zero CPU pixel readback.
+`rawsuite-develop-app` is the `eframe` / `egui_wgpu` darkroom workspace. It shares the window's `wgpu::Device` and `wgpu::Queue` directly with `rawsuite-develop-gpu` so proxy texture edits update on screen with zero CPU pixel readback.
 
-Source: [RawSuite: Develop-app/src/main.rs](../RawSuite: Develop-app/src/main.rs), [RawSuite: Develop-app/src/app.rs](../RawSuite: Develop-app/src/app.rs), [RawSuite: Develop-app/src/single_instance.rs](../RawSuite: Develop-app/src/single_instance.rs), [RawSuite: Develop-app/build.rs](../RawSuite: Develop-app/build.rs).
+Source: [rawsuite-develop-app/src/main.rs](../rawsuite-develop-app/src/main.rs), [rawsuite-develop-app/src/app.rs](../rawsuite-develop-app/src/app.rs), [rawsuite-develop-app/src/single_instance.rs](../rawsuite-develop-app/src/single_instance.rs), [rawsuite-develop-app/build.rs](../rawsuite-develop-app/build.rs).
 
 ## Startup, App Icon & Splash Screen
 
-- **Single-Instance & IPC Forwarding:** `RawSuite: Develop-app` acquires `~/.rawsuite-develop/instance.lock` on launch. Secondary launches forward any file/folder arguments (or a focus request) to the running instance over loopback TCP (`~/.rawsuite-develop/ipc.port`) and exit immediately.
-- **No Console Window on Windows:** `RawSuite: Develop-app` sets `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]`, so launching the GUI executable never spawns a terminal window in either debug or release builds.
+- **Single-Instance & IPC Forwarding:** `rawsuite-develop-app` acquires `~/.rawsuite-develop/instance.lock` on launch. Secondary launches forward any file/folder arguments (or a focus request) to the running instance over loopback TCP (`~/.rawsuite-develop/ipc.port`) and exit immediately.
+- **No Console Window on Windows:** `rawsuite-develop-app` sets `#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]`, so launching the GUI executable never spawns a terminal window in either debug or release builds.
 - **Maximized by Default & Window Persistence:** On first launch, the window starts maximized. Window geometry (`window_size`, `window_pos`, `maximized`), panel visibility & resized widths/heights (`left_drawer_width`, `right_inspector_width`, `filmstrip_height`), collapsible module states, viewport mode/zoom/clipping/filter, and currently open folder/files (`open_folder`, `open_files`, `active_file`) are automatically persisted to `~/.rawsuite-develop/ui-state.json` and restored on relaunch.
-- **Application Icons:** Multi-resolution assets live under [RawSuite: Develop-app/resources/icons](../RawSuite: Develop-app/resources/icons) (`rawsuite-develop.svg`, `rawsuite-develop-{64,128,256,512,1024}.png`, and `rawsuite-develop.ico`). [RawSuite: Develop-app/build.rs](../RawSuite: Develop-app/build.rs) embeds `rawsuite-develop.ico` into the Windows executable via `windres`, and `main.rs` sets the runtime window/taskbar icon from `rawsuite-develop-256.png`.
+- **Application Icons:** Multi-resolution assets live under [rawsuite-develop-app/resources/icons](../rawsuite-develop-app/resources/icons) (`rawsuite-develop.svg`, `rawsuite-develop-{64,128,256,512,1024}.png`, and `rawsuite-develop.ico`). [rawsuite-develop-app/build.rs](../rawsuite-develop-app/build.rs) embeds `rawsuite-develop.ico` into the Windows executable via `windres`, and `main.rs` sets the runtime window/taskbar icon from `rawsuite-develop-256.png`.
 - **Splash Screen:** On launch, `RawSuiteDevelopApp` displays a 1.25-second darkroom splash card (`SPLASH_MIN_DURATION`) featuring `rawsuite-develop-512.png`, the active `wgpu` adapter summary, a progress bar, and startup stage text. Click anywhere or press `Space` / `Enter` / `Esc` to dismiss early, or pass `--no-splash` on the CLI to skip it.
 - **System Tray:** Minimizing the window hides it to the tray. Click the tray icon or choose Open to restore it; choose Exit in the tray menu to close the app.
 

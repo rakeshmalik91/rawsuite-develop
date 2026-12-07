@@ -4,7 +4,7 @@ RawSuite: Develop stores all edits non-destructively and shares rating/pick/labe
 
 ## 1. Edit Document Schema (`EditDocument`)
 
-Defined in [RawSuite: Develop-core/src/document.rs](../RawSuite: Develop-core/src/document.rs) and [RawSuite: Develop-core/src/params.rs](../RawSuite: Develop-core/src/params.rs):
+Defined in [rawsuite-develop-core/src/document.rs](../rawsuite-develop-core/src/document.rs) and [rawsuite-develop-core/src/params.rs](../rawsuite-develop-core/src/params.rs):
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
@@ -47,7 +47,7 @@ Implemented in [rawsuite-develop-io/src/sidecar.rs](../rawsuite-develop-io/src/s
 
 ## 4. User-Home Settings & UI/Session State
 
-Implemented in [RawSuite: Develop-io/src/settings.rs](../RawSuite: Develop-io/src/settings.rs) and `UiState` ([RawSuite: Develop-core/src/params.rs](../RawSuite: Develop-core/src/params.rs)):
+Implemented in [rawsuite-develop-io/src/settings.rs](../rawsuite-develop-io/src/settings.rs) and `UiState` ([rawsuite-develop-core/src/params.rs](../rawsuite-develop-core/src/params.rs)):
 
 - `AppPaths::resolve()` stores user settings and UI session state in the user's home directory (`~/.rawsuite-develop/` via `directories::BaseDirs::home_dir()`, e.g., `C:\Users\<user>\.rawsuite-develop` on Windows):
   - **`~/.rawsuite-develop/settings.json` (`AppSettings`):** `working_space`, `default_tone_mapper`, `demosaic_quality`, `proxy_max_edge`, `export_tile_size`, `backdrop`, `auto_write_xmp`.
