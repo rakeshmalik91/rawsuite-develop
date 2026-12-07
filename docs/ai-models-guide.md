@@ -60,6 +60,17 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **NAFNet Deblur** | `721.186s` (GPU) | `11.98 s/MP` | ![DSC06495 NAFNet Deblur](benchmarks/DSC06495_nafnet_deblur.jpg) |
 | **Restormer Defocus** | `1989.160s` (GPU) | `33.03 s/MP` | ![DSC06495 Restormer Defocus](benchmarks/DSC06495_restormer_defocus.jpg) |
 
+### 3.4 Too Soft / General Sharpening — `resources/sharpen-test/DSC09729.ARW` (`9504x6336`, `60.22 MP`, ISO 500)
+
+| Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC09729 Before](benchmarks/DSC09729_before.jpg) |
+| **Fast Deconvolution** | `3.859s` (CPU) | `0.06 s/MP` | ![DSC09729 Fast Deconv](benchmarks/DSC09729_fast_deconv.jpg) |
+| **NAFNet Deblur** | `62.895s` (GPU) | `1.04 s/MP` | ![DSC09729 NAFNet Deblur](benchmarks/DSC09729_nafnet_deblur.jpg) |
+| **NAFNet REDS** | `49.806s` (GPU) | `0.83 s/MP` | ![DSC09729 NAFNet REDS](benchmarks/DSC09729_nafnet_reds.jpg) |
+| **Restormer Defocus** | `213.361s` (GPU) | `3.54 s/MP` | ![DSC09729 Restormer Defocus](benchmarks/DSC09729_restormer_defocus.jpg) |
+| **Restormer Motion** | `216.425s` (GPU) | `3.59 s/MP` | ![DSC09729 Restormer Motion](benchmarks/DSC09729_restormer_motion.jpg) |
+
 ## 4. Running Tests & Benchmarks
 
 - Standard checks (Clippy + workspace unit & integration tests):

@@ -993,5 +993,61 @@ mod real_raw_benchmarks {
                 eprintln!("  [DSC06495] {slug:<17} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
             }
         }
+
+        run_dsc09729_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
+    }
+
+    #[test]
+    #[ignore = "Real-RAW GPU benchmark & sample outputs for soft image DSC09729.ARW"]
+    fn bench_real_raw_dsc09729() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+        run_dsc09729_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
+    }
+
+    fn run_dsc09729_benchmark(
+        root: &Path,
+        out_dir: &Path,
+        ctx: &GpuContext,
+        pipe: &ProxyPipeline,
+        cancel: &AtomicBool,
+    ) {
+        let arw = root.join("resources").join("sharpen-test").join("DSC09729.ARW");
+        let raw = RawlerDecoder.decode(&arw).expect("decode DSC09729");
+        let doc = load_edit_document(&arw).ok().flatten();
+        let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+        let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+        let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+        let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+        render_and_save_full(
+            ctx, pipe, &raw, &raw.data, &develop, tm,
+            &out_dir.join("DSC09729_before.jpg"),
+        );
+        eprintln!(
+            "DSC09729.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}",
+            raw.width, raw.height, raw.metadata.iso
+        );
+
+        for (slug, id) in [
+            ("fast_deconv", rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID),
+            ("nafnet_deblur", rawsuite_develop_core::AI_SHARPEN_MODEL_ID),
+            ("nafnet_reds", rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID),
+            ("restormer_defocus", rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID),
+            ("restormer_motion", rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID),
+        ] {
+            let t0 = Instant::now();
+            let out = run_ai_sharpen(id, true, &raw.data, raw.width, raw.height, 1.0, cancel, &mut |_, _| {}).expect(slug);
+            let dt = t0.elapsed().as_secs_f64();
+            let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+            render_and_save_full(
+                ctx, pipe, &raw, &out, &develop, tm,
+                &out_dir.join(format!("DSC09729_{slug}.jpg")),
+            );
+            eprintln!("  [DSC09729] {slug:<17} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+        }
     }
 }
