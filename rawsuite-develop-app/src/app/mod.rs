@@ -716,25 +716,28 @@ impl RawSuiteDevelopApp {
         let (thumb_worker_tx, thumb_rx) =
             unbounded::<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>();
         let thumb_generation = Arc::new(AtomicU64::new(1));
-        let thumb_gen_worker = Arc::clone(&thumb_generation);
-        let thumb_egui_ctx = cc.egui_ctx.clone();
-
-        std::thread::Builder::new()
-            .name("rawsuite-develop-thumb".into())
-            .spawn(move || {
-                while let Ok((req_gen, path)) = thumb_worker_rx.recv() {
-                    if req_gen != thumb_gen_worker.load(Ordering::SeqCst) {
-                        continue;
+        for worker_idx in 0..4 {
+            let rx = thumb_worker_rx.clone();
+            let tx = thumb_worker_tx.clone();
+            let thumb_gen = Arc::clone(&thumb_generation);
+            let ctx = cc.egui_ctx.clone();
+            std::thread::Builder::new()
+                .name(format!("rawsuite-develop-thumb-{worker_idx}"))
+                .spawn(move || {
+                    while let Ok((req_gen, path)) = rx.recv() {
+                        if req_gen != thumb_gen.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        let res = decode_thumbnail_rgba(&path, 192).map_err(|e| e.to_string());
+                        if req_gen != thumb_gen.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        let _ = tx.send((req_gen, path, res));
+                        ctx.request_repaint();
                     }
-                    let res = decode_thumbnail_rgba(&path, 192).map_err(|e| e.to_string());
-                    if req_gen != thumb_gen_worker.load(Ordering::SeqCst) {
-                        continue;
-                    }
-                    let _ = thumb_worker_tx.send((req_gen, path, res));
-                    thumb_egui_ctx.request_repaint();
-                }
-            })
-            .expect("spawn thumb worker");
+                })
+                .expect("spawn thumb worker");
+        }
 
         let (folder_tx, folder_rx) = unbounded::<FolderMsg>();
 
