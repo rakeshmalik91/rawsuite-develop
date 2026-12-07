@@ -28,6 +28,7 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 - **Export Metadata Standard:** [docs/export-metadata-standard.md](docs/export-metadata-standard.md)
 - **Desktop UI & Keyboard Shortcuts:** [docs/desktop-ui.md](docs/desktop-ui.md)
 - **Develop Panel (Right Panel) Reference:** [docs/develop-panel.md](docs/develop-panel.md)
+- **Packaging & GitHub Releases:** [docs/releasing.md](docs/releasing.md)
 - **Design Plan (2026-11-27):** [docs/plans/2026-11-27-design.md](docs/plans/2026-11-27-design.md)
 
 ## Workspace Crates
