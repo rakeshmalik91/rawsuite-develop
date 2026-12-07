@@ -31,7 +31,17 @@ All AI Sharpen models include a low-resolution guard (`width.min(height) < 256`)
 
 Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuite-develop-app/src/app/ai_worker.rs`) on `NVIDIA GeForce RTX 3080 Laptop GPU` (DirectML, full-resolution `TiledPipeline` `AgX` + `LinearRec2020`).
 
-### 3.1 Low-Light Noise — `resources/denoise-test/DSC00773.ARW` (`9504x6336`, `60.22 MP`, ISO 1600)
+### 3.1 Low-Light Noise — `resources/denoise-test/DSC03465.ARW` (`6000x4000`, `24.00 MP`, ISO 64000)
+
+| Variant | GPU Time (`24.00 MP`) | Throughput (`s/MP`) | Output |
+| :--- | :--- | :--- | :--- |
+| **Before (No AI)** | — | — | ![DSC03465 Before](benchmarks/DSC03465_before.jpg) |
+| **Ivme Denoise v1** | `15.921s` | `0.66 s/MP` | ![DSC03465 Ivme](benchmarks/DSC03465_ivme.jpg) |
+| **NAFNet SIDD** | `22.491s` | `0.94 s/MP` | ![DSC03465 NAFNet SIDD](benchmarks/DSC03465_nafnet_sidd.jpg) |
+| **SCUNet PSNR** | `24.739s` | `1.03 s/MP` | ![DSC03465 SCUNet PSNR](benchmarks/DSC03465_scunet_psnr.jpg) |
+| **SCUNet GAN** | `24.756s` | `1.03 s/MP` | ![DSC03465 SCUNet GAN](benchmarks/DSC03465_scunet_gan.jpg) |
+
+### 3.2 Foggy / Atmospheric Noise — `resources/denoise-test/DSC00773.ARW` (`9504x6336`, `60.22 MP`, ISO 1600)
 
 | Variant | GPU Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |
@@ -41,7 +51,7 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **SCUNet PSNR** | `59.075s` | `0.98 s/MP` | ![DSC00773 SCUNet PSNR](benchmarks/DSC00773_scunet_psnr.jpg) |
 | **SCUNet GAN** | `60.784s` | `1.01 s/MP` | ![DSC00773 SCUNet GAN](benchmarks/DSC00773_scunet_gan.jpg) |
 
-### 3.2 Motion Blur — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
+### 3.3 Motion Blur — `resources/sharpen-test/DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
 
 | Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |
@@ -51,7 +61,7 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **NAFNet REDS** | `49.352s` (GPU) | `0.82 s/MP` | ![DSC01686 NAFNet REDS](benchmarks/DSC01686_nafnet_reds.jpg) |
 | **Restormer Motion** | `378.628s` (GPU) | `6.29 s/MP` | ![DSC01686 Restormer Motion](benchmarks/DSC01686_restormer_motion.jpg) |
 
-### 3.3 Out of Focus — `resources/sharpen-test/DSC06495.ARW` (`9504x6336`, `60.22 MP`, ISO 400)
+### 3.4 Out of Focus — `resources/sharpen-test/DSC06495.ARW` (`9504x6336`, `60.22 MP`, ISO 400)
 
 | Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |
@@ -60,7 +70,7 @@ Generated sequentially by `bench_real_raw_denoise_and_sharpen_samples` (`rawsuit
 | **NAFNet Deblur** | `721.186s` (GPU) | `11.98 s/MP` | ![DSC06495 NAFNet Deblur](benchmarks/DSC06495_nafnet_deblur.jpg) |
 | **Restormer Defocus** | `1989.160s` (GPU) | `33.03 s/MP` | ![DSC06495 Restormer Defocus](benchmarks/DSC06495_restormer_defocus.jpg) |
 
-### 3.4 Too Soft / General Sharpening — `resources/sharpen-test/DSC09729.ARW` (`9504x6336`, `60.22 MP`, ISO 500)
+### 3.5 Too Soft / General Sharpening — `resources/sharpen-test/DSC09729.ARW` (`9504x6336`, `60.22 MP`, ISO 500)
 
 | Variant | Time (`60.22 MP`) | Throughput (`s/MP`) | Output |
 | :--- | :--- | :--- | :--- |

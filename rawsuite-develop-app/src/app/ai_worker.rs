@@ -896,7 +896,9 @@ mod real_raw_benchmarks {
         let pipe = ProxyPipeline::new(&ctx);
         let cancel = AtomicBool::new(false);
 
-        // 1. Low-light noise: DSC00773.ARW (whole image)
+        run_dsc03465_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
+
+        // 2. Foggy / atmospheric noise: DSC00773.ARW (whole image)
         {
             let arw = root.join("resources").join("denoise-test").join("DSC00773.ARW");
             let raw = RawlerDecoder.decode(&arw).expect("decode DSC00773");
@@ -995,6 +997,59 @@ mod real_raw_benchmarks {
         }
 
         run_dsc09729_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
+    }
+
+    #[test]
+    #[ignore = "Real-RAW GPU benchmark & sample outputs for low-light image DSC03465.ARW"]
+    fn bench_real_raw_dsc03465() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+        run_dsc03465_benchmark(&root, &out_dir, &ctx, &pipe, &cancel);
+    }
+
+    fn run_dsc03465_benchmark(
+        root: &Path,
+        out_dir: &Path,
+        ctx: &GpuContext,
+        pipe: &ProxyPipeline,
+        cancel: &AtomicBool,
+    ) {
+        let arw = root.join("resources").join("denoise-test").join("DSC03465.ARW");
+        let raw = RawlerDecoder.decode(&arw).expect("decode DSC03465");
+        let doc = load_edit_document(&arw).ok().flatten();
+        let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+        let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+        let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+        let base_grad = mean_luma_grad(&raw.data, raw.width as usize, raw.height as usize);
+        render_and_save_full(
+            ctx, pipe, &raw, &raw.data, &develop, tm,
+            &out_dir.join("DSC03465_before.jpg"),
+        );
+        eprintln!(
+            "DSC03465.ARW ({}x{}, {mp:.2} MP, ISO={:?}) base_grad={base_grad:.5}",
+            raw.width, raw.height, raw.metadata.iso
+        );
+
+        for (slug, id) in [
+            ("ivme", rawsuite_develop_core::AI_DENOISE_MODEL_ID),
+            ("nafnet_sidd", rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID),
+            ("scunet_psnr", rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID),
+            ("scunet_gan", rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID),
+        ] {
+            let t0 = Instant::now();
+            let out = run_ai_denoise(id, true, &raw.data, raw.width, raw.height, 1.0, cancel, &mut |_, _| {}).expect(slug);
+            let dt = t0.elapsed().as_secs_f64();
+            let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+            render_and_save_full(
+                ctx, pipe, &raw, &out, &develop, tm,
+                &out_dir.join(format!("DSC03465_{slug}.jpg")),
+            );
+            eprintln!("  [DSC03465] {slug:<14} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+        }
     }
 
     #[test]
