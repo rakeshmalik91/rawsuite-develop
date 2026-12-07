@@ -42,7 +42,7 @@ pub const NAFNET_REDS_MODEL_SHA256: &str =
     "fb5b264996d26cb1f7399a0af4e25cd26dbd5241910e58f7a4f1275734f76ea1";
 
 const SHARPEN_TILE_SIZE: usize = 768;
-const SHARPEN_GPU_TILE_SIZE: usize = 1024;
+const SHARPEN_GPU_TILE_SIZE: usize = 512;
 const SHARPEN_TILE_OVERLAP: usize = 32;
 
 struct Sharpener {
@@ -852,34 +852,36 @@ mod tests {
             if !model.is_file() {
                 continue;
             }
-            let out = restore_linear_rgb_with_progress(
-                &model,
-                sha,
-                label,
-                false,
-                &rgb,
-                64,
-                64,
-                0.75,
-                5.0,
-                5.0,
-                &AtomicBool::new(false),
-                &mut |_, _| {},
-            )
-            .expect(label);
-            assert_eq!(out.len(), rgb.len());
-            assert!(out.iter().all(|&v| v >= 0.0 && v.is_finite()));
-            assert!(
-                out.as_chunks::<3>()
-                    .0
-                    .iter()
-                    .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
-                "{label} introduced unexpected color divergence on neutral input"
-            );
-            assert!(
-                mean_luma_gradient(&out, 64, 64) >= mean_luma_gradient(&rgb, 64, 64),
-                "{label} blurred a low-resolution crop instead of sharpening it"
-            );
+            for allow_gpu in [false, true] {
+                let out = restore_linear_rgb_with_progress(
+                    &model,
+                    sha,
+                    label,
+                    allow_gpu,
+                    &rgb,
+                    64,
+                    64,
+                    0.75,
+                    5.0,
+                    5.0,
+                    &AtomicBool::new(false),
+                    &mut |_, _| {},
+                )
+                .expect(label);
+                assert_eq!(out.len(), rgb.len());
+                assert!(out.iter().all(|&v| v >= 0.0 && v.is_finite()));
+                assert!(
+                    out.as_chunks::<3>()
+                        .0
+                        .iter()
+                        .all(|p| (p[0] - p[1]).abs() < 0.03 && (p[1] - p[2]).abs() < 0.03),
+                    "{label} (gpu={allow_gpu}) introduced unexpected color divergence on neutral input"
+                );
+                assert!(
+                    mean_luma_gradient(&out, 64, 64) >= mean_luma_gradient(&rgb, 64, 64),
+                    "{label} (gpu={allow_gpu}) blurred a low-resolution crop instead of sharpening it"
+                );
+            }
         }
     }
 

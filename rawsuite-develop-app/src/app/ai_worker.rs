@@ -656,7 +656,7 @@ pub(super) fn run_ai_sharpen(
                 &path,
                 rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_SHA256,
                 "Restormer Defocus",
-                false,
+                use_gpu,
                 rgb,
                 width,
                 height,
@@ -676,7 +676,7 @@ pub(super) fn run_ai_sharpen(
                 &path,
                 rawsuite_develop_ai::RESTORMER_MOTION_MODEL_SHA256,
                 "Restormer Motion",
-                false,
+                use_gpu,
                 rgb,
                 width,
                 height,
@@ -709,12 +709,17 @@ pub(super) fn run_ai_sharpen(
         }
         _ => {
             let path = resolve_ai_model_path(rawsuite_develop_ai::SHARPEN_MODEL_FILE, "AI sharpen")?;
-            rawsuite_develop_ai::sharpen_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_progress(
                 &path,
+                rawsuite_develop_ai::SHARPEN_MODEL_SHA256,
+                "AI sharpen",
+                use_gpu,
                 rgb,
                 width,
                 height,
                 strength,
+                5.0,
+                5.0,
                 cancel,
                 on_progress,
             )
