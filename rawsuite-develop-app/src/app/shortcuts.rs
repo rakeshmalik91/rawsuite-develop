@@ -22,6 +22,23 @@ impl RawSuiteDevelopApp {
             }
             return;
         }
+        if self.pending_delete_mask.is_some() {
+            let mut confirm = false;
+            let mut cancel = false;
+            ctx.input(|i| {
+                if i.key_pressed(egui::Key::Enter) {
+                    confirm = true;
+                } else if i.key_pressed(egui::Key::Escape) {
+                    cancel = true;
+                }
+            });
+            if confirm {
+                self.confirm_delete_mask();
+            } else if cancel {
+                self.pending_delete_mask = None;
+            }
+            return;
+        }
         let mut undo_req = false;
         let mut redo_req = false;
         let mut copy_file_req = false;

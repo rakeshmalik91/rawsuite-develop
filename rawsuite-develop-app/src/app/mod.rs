@@ -596,6 +596,7 @@ pub struct RawSuiteDevelopApp {
     show_export_modal: bool,
     pending_export_overwrite: Option<(ExportFormat, PathBuf)>,
     pending_trash_path: Option<PathBuf>,
+    pending_delete_mask: Option<(u64, String)>,
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
@@ -863,6 +864,7 @@ impl RawSuiteDevelopApp {
             show_export_modal: false,
             pending_export_overwrite: None,
             pending_trash_path: None,
+            pending_delete_mask: None,
             export_dialog,
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
@@ -1332,6 +1334,24 @@ impl RawSuiteDevelopApp {
 
     pub(super) fn request_trash_file(&mut self, path: PathBuf) {
         self.pending_trash_path = Some(path);
+    }
+
+    fn confirm_delete_mask(&mut self) {
+        let Some((id, _label)) = self.pending_delete_mask.take() else {
+            return;
+        };
+        let Some(mask_index) = self.doc.masks.iter().position(|mask| mask.id == id) else {
+            return;
+        };
+        self.doc.masks.remove(mask_index);
+        self.doc.develop.ai_denoise.remove_mask_id(id);
+        self.doc.develop.ai_sharpen.remove_mask_id(id);
+        if self.mask_editor_selected == Some(id) {
+            self.mask_editor_selected = None;
+            self.mask_paint_mode = false;
+            self.mask_stroke_active = false;
+        }
+        self.mark_dirty_and_push_history_labeled(None, Some("Delete Mask"));
     }
 
     fn confirm_trash_file(&mut self) {
@@ -3843,6 +3863,48 @@ impl eframe::App for RawSuiteDevelopApp {
                 self.confirm_trash_file();
             } else if cancel || !open {
                 self.pending_trash_path = None;
+            }
+        }
+
+        if let Some((_mask_id, mask_label)) = self.pending_delete_mask.clone() {
+            let mut open = true;
+            let mut confirm = false;
+            let mut cancel = false;
+            egui::Window::new("Delete Mask")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label(format!("Delete mask '{mask_label}'?"));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Delete Mask").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(180, 45, 45)),
+                            )
+                            .on_hover_text("Press Enter to confirm, Esc to cancel")
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                    });
+                });
+            if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                confirm = true;
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+            if confirm {
+                self.confirm_delete_mask();
+            } else if cancel || !open {
+                self.pending_delete_mask = None;
             }
         }
 

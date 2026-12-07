@@ -1139,6 +1139,16 @@ impl RawSuiteDevelopApp {
         });
 
         // Row 3: Shared Brush Mask Sliders & buttons in a collapsible section
+        let is_brush_mask = self.mask_editor_selected.is_some_and(|sel| {
+            self.doc
+                .masks
+                .iter()
+                .any(|m| m.id == sel && matches!(&m.kind, MaskKind::Brush))
+        });
+        if !is_brush_mask && self.mask_paint_mode {
+            self.mask_paint_mode = false;
+            self.mask_stroke_active = false;
+        }
         let brush_state = egui::collapsing_header::CollapsingState::load_with_default_open(
             ui.ctx(),
             ui.make_persistent_id("brush_mask_controls"),
@@ -1207,7 +1217,11 @@ impl RawSuiteDevelopApp {
                     } else {
                         "Paint mask"
                     };
-                    if ui.button(paint_label).clicked() {
+                    if ui
+                        .add_enabled(is_brush_mask, egui::Button::new(paint_label))
+                        .on_disabled_hover_text("Select a Brush Mask to paint")
+                        .clicked()
+                    {
                         self.mask_paint_mode = !self.mask_paint_mode;
                         self.mask_segment_mode = false;
                         self.mask_stroke_active = false;
@@ -1390,19 +1404,20 @@ impl RawSuiteDevelopApp {
                 });
             });
             if delete_mask {
-                self.doc.masks.remove(mask_index);
-                self.doc.develop.ai_denoise.remove_mask_id(id);
-                self.doc.develop.ai_sharpen.remove_mask_id(id);
-                if self.mask_editor_selected == Some(id) {
-                    self.mask_editor_selected = None;
-                    self.mask_paint_mode = false;
-                    self.mask_stroke_active = false;
-                }
-                self.mark_dirty_and_push_history_labeled(None, Some("Delete Mask"));
-                continue;
+                self.pending_delete_mask = Some((id, label));
             }
             if select_mask {
-                self.mask_editor_selected = if selected { None } else { Some(id) };
+                let next_selected = if selected { None } else { Some(id) };
+                self.mask_editor_selected = next_selected;
+                let next_is_brush = next_selected.is_some_and(|sel| {
+                    self.doc
+                        .masks
+                        .iter()
+                        .any(|m| m.id == sel && matches!(&m.kind, MaskKind::Brush))
+                });
+                if !next_is_brush {
+                    self.mask_paint_mode = false;
+                }
                 self.mask_stroke_active = false;
             }
             response.body(|ui| self.render_mask_layer_controls(ui, id));
