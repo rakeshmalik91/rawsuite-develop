@@ -1519,8 +1519,8 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn render_tone_curve_editor(&mut self, ui: &mut egui::Ui) {
-        let w = (ui.available_width() - 24.0).clamp(160.0, 480.0);
-        let size = Vec2::new(w, (w * 0.65).clamp(140.0, 280.0));
+        let w = (ui.available_width() - 24.0).clamp(160.0, 260.0);
+        let size = Vec2::new(w, (w * 0.64).clamp(130.0, 168.0));
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
 
