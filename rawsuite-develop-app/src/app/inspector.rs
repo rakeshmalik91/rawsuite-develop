@@ -2755,12 +2755,14 @@ impl RawSuiteDevelopApp {
     }
 
     fn apply_develop_edit(&mut self, mut edit: impl FnMut(&mut DevelopParams)) {
-        if let Some(idx) = self.active_develop_layer_index()
-            && let EditLayerKind::Develop(params) = &mut self.doc.layers[idx].kind
-        {
-            edit(params);
-            self.sync_legacy_from_layers();
-            return;
+        if let Some(idx) = self.active_develop_layer_index() {
+            let layer_id = self.doc.layers[idx].id;
+            if let EditLayerKind::Develop(params) = &mut self.doc.layers[idx].kind {
+                self.selected_layer_id = Some(layer_id);
+                edit(params);
+                self.sync_legacy_from_layers();
+                return;
+            }
         }
         edit(&mut self.doc.develop);
     }

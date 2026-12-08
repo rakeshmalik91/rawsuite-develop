@@ -9,9 +9,9 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 ## Key Features
 
 - **Scene-Referred GPU Pipeline (`wgpu`)**: Fused CAT16 white balance & working color space (Linear Rec.2020 / ACEScg), exposure, contrast, highlights/shadows/whites/blacks, clarity, dehaze, texture, structure, grain, vignette, tone curve, and AgX / Sigmoid / Neutral tone mapping.
-- **Masking & Local Adjustments**: Source-aligned brush masks, point-prompted `AI Select` (MobileSAM), and semantic `Detect Subject` / `Detect Sky` / `Detect Background` (UPerNet ADE20K) with green/red multi-mask overlays, additive whole-image + checked-mask editing, and automatic conflict disabling across checked masks.
-- **AI Denoise & AI Sharpen (DirectML GPU / CPU)**: Multi-model RAW restoration via bundled ONNX Runtime (DirectML GPU or CPU fallback) with Auto Mode calibration, strength sliders (`0–2000%` denoise, `0–500%` sharpen), background viewport preview, cancellation, and full-resolution tiled export. Includes `SCUNet GAN`, `SCUNet PSNR`, `NAFNet SIDD`, and `Ivme-Denoise-v1` for denoise; `Fast Deconvolution`, `NAFNet Deblur`, `NAFNet REDS`, `Restormer Defocus`, and `Restormer Motion` for sharpen.
-- **Crop, Transform & Fullscreen**: Freehand/locked aspect crop, rotation, scale, shear (with optional image-bounds constraint), middle-mouse panning, pinch-to-zoom, and touch-friendly fullscreen (`F11`) with the Develop panel open by default.
+- **Ordered Edit Pipeline Layers & Masking**: Reorderable, toggleable, renameable `Develop`, `AI Denoise`, and `AI Sharpen` layers (`EditLayer`) with per-layer mask assignments. Includes source-aligned brush masks, point-prompted `AI Select` (MobileSAM with cached encoder embeddings), semantic `Detect Subject` / `Detect Sky` / `Detect Background` (UPerNet ADE20K), mask merging, delete confirmation, and green/red overlays. See [Layers Guide](docs/layers-pipeline.md) and [Masks Guide](docs/masks-guide.md).
+- **AI Denoise & AI Sharpen (DirectML GPU / CPU)**: Multi-layer, multi-model RAW restoration via bundled ONNX Runtime (DirectML GPU with automatic CPU fallback when no hardware GPU is present) with Auto Mode calibration, strength sliders (`0–2000%` denoise, `0–500%` sharpen), global viewport preview progress overlay, cancellation, and full-resolution tiled export. Includes `SCUNet GAN`, `SCUNet PSNR`, `NAFNet SIDD`, and `Ivme-Denoise-v1` for denoise; `Fast Deconvolution`, `NAFNet Deblur`, `NAFNet REDS`, `Restormer Defocus`, and `Restormer Motion` for sharpen.
+- **Crop, Transform, Minimap & Fullscreen**: Freehand/locked aspect crop, rotation, scale, shear (with optional image-bounds constraint), collapsible zoom minimap, middle-mouse panning, pinch-to-zoom, and touch-friendly fullscreen (`F11`) with the Develop panel open by default.
 - **Export & Interop**: Full-resolution RAW export to JPEG, PNG, 16-bit TIFF, or 16-bit linear DNG with EXIF/XMP metadata preservation, persisted export settings, `.xmp` sidecar interop (compatible with RawSuite: Pick and Lightroom), and `.rawsuite-develop.json` project persistence.
 - **Desktop Integration**: Minimizes to the system tray; horizontal swipe navigation is an optional setting disabled by default.
 
@@ -28,6 +28,8 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 - **Export Metadata Standard:** [docs/export-metadata-standard.md](docs/export-metadata-standard.md)
 - **Desktop UI & Keyboard Shortcuts:** [docs/desktop-ui.md](docs/desktop-ui.md)
 - **Develop Panel (Right Panel) Reference:** [docs/develop-panel.md](docs/develop-panel.md)
+- **Ordered Edit Pipeline Layers:** [docs/layers-pipeline.md](docs/layers-pipeline.md)
+- **Masking & AI Segmentation Guide:** [docs/masks-guide.md](docs/masks-guide.md)
 - **Packaging & GitHub Releases:** [docs/releasing.md](docs/releasing.md)
 - **Design Plan (2026-11-27):** [docs/plans/2026-11-27-design.md](docs/plans/2026-11-27-design.md)
 

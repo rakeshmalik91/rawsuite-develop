@@ -28,20 +28,18 @@ Source: [rawsuite-develop-app/src/main.rs](../rawsuite-develop-app/src/main.rs),
    - **History:** Live `Undo` / `Redo` buttons and state counter (`HistoryStack` with slider-drag coalescing).
 3. **Center GPU Viewport:**
    - Hardware-accelerated `wgpu` output texture displayed directly via `egui_wgpu::Renderer::register_native_texture`.
-   - Smooth scroll-wheel and anchored pinch zoom, click-drag pan, double-click Fit ↔ 1:1 toggle, and draggable Before/After split divider.
+   - Smooth scroll-wheel and anchored pinch zoom, click-drag pan, double-click Fit ↔ 1:1 toggle, collapsible bottom-right zoom minimap (`▾` to collapse to a `<zoom>% ▴` pill), and draggable Before/After split divider.
+   - A floating bottom-center progress overlay displays active full-resolution exports, AI preview stages (`<stage>: <pct>% · ~<eta>s left`), or mask segmentation with a **Cancel** button.
 4. **Right Develop Inspector:**
-   - **Masks (top):** Collapsible, enabled-checkbox rows with rename, translucent overlay,
-     inversion, 0–128 px AI edge feather, 0–300% brush feather, Brush/Eraser refinement, and
-     mask-local Develop controls. Reset becomes **Reset Mask Develop** while a local mask is active.
-     Detect Sky, Subject, or Background with local UPerNet semantic segmentation, or use
-     point-prompted AI Select. Local Develop sliders, presets, and tone curves affect only the
-     selected mask; local results are included in preview and full-resolution export.
+   - **Layers (above Masks):** Ordered pipeline of `Develop`, `AI Denoise`, and `AI Sharpen` layers with enable/disable checkboxes, `↑`/`↓` reordering, inline `✎` rename, per-layer mask summaries, and `+ Develop Layer` / `+ AI Denoise` / `+ AI Sharpen` buttons.
+   - **Masks:** Collapsible, per-layer mask checkboxes, `Merge Checked`, delete confirmation modal (`🗑`), translucent/outline overlays, inversion, feathering, Brush/Eraser refinement (with collapsed `● Brush ON` / `● Eraser ON` indicator), `Detect Subject`/`Sky`/`Background`, and point-prompted `AI Select` (with empty-detection error guard and cached encoder embeddings). See [layers-pipeline.md](layers-pipeline.md) and [masks-guide.md](masks-guide.md).
+   - **Section Indicators:** Collapsed and expanded headers display `• Edited`, `• ON` / `• N ON`, `• N active`, and active mask badges (`• <MaskName>`).
    - **Live RGB + Luma Histogram:** 256-bin GPU-computed scope rendered above the EXIF metadata & decode/GPU timing readout.
    - **Rating & Pick Controls:** Accessible shape + text badges (`✓ Pick`, `○`, `✕ Reject`) and `0`–`5★` star buttons.
    - **White Balance:** `Temp (K)` (`2000–12000 K`), `Tint` (`-150..+150`).
    - **Light:** `Exposure (EV)` (`-5.0..+5.0`), `Contrast`, `Highlights`, `Shadows`, `Whites`, `Blacks`. Shadows shape the low-mid tones; Blacks target only the deepest tonal toe.
    - **Presence & Detail:** `Texture` (fine detail), `Structure` (broader local contrast), `Grain`, `Vignette`, plus `Clarity`, `Dehaze`, `Sharpen`, and `Denoise`.
-   - **AI Denoise & AI Sharpen:** Opt-in AI models (CPU or DirectML GPU toggle in **Settings → AI**, where model selection also lives) supporting both RAW and raster images, with an independent `0–1000%` Denoise strength control, multi-mask checkboxes, viewport-region preview generation, and a cancel button. Strength above 100% extrapolates the model's denoised result relative to the original and may increase artifacts. It runs before the GPU color pipeline and does not change the existing `Denoise` control. See the [implementation notes](ai-denoise-implementation.md).
+   - **AI Denoise & AI Sharpen:** Opt-in AI layers (CPU or DirectML GPU toggle in **Settings → AI Models**, automatically disabled and switched to CPU fallback when no hardware GPU is present) supporting both RAW and raster images, multi-layer stacking, per-layer masks, Auto Mode, viewport-region preview generation, and cancellation. See the [implementation notes](ai-denoise-implementation.md) and [layers guide](layers-pipeline.md).
    - **Color & Tone Mapping:** `Saturation`, `Vibrance`, `Tone Mapper` (`AgX`, `Sigmoid`, `Neutral`), and `Working Space` (`Linear Rec.2020`, `ACEScg`).
    - **Crop & Straighten:** Interactive crop (including `Original` aspect preset), `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
 5. **Bottom Filmstrip:**

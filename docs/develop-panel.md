@@ -11,37 +11,47 @@ In fullscreen mode (`F11`), the **Develop** panel opens by default as a movable,
 - **RGB + Luma Histogram:** 256-bin GPU-computed histogram (`histogram.wgsl`) rendered from the clean developed image (viewport overlays such as focus peaking and clipping alerts do not affect the histogram).
 - **Camera & Timing Summary:** Displays camera/lens EXIF summary and decode/GPU render timings.
 
-## 2. Masks
+## 2. Layers (Edit Pipeline)
 
-Source-aligned local adjustment masks that combine **additively** with whole-image Develop edits:
+Located above **Masks**, **Layers** shows the ordered edit pipeline (`EditLayer`):
+
+- **Add Layers:** `+ Develop Layer`, `+ AI Denoise`, `+ AI Sharpen` (`AI Denoise` and `AI Sharpen` always live on their own layers, allowing multiple AI stages in any order).
+- **Manage Layers:** Toggle visibility (`enabled`), click to select, reorder (`↑` / `↓`), rename inline via the pencil (`✎` / `✓`) button, or delete (`🗑`).
+- **Indicators:** Header shows `• N active`; each row displays its assigned mask summary (`Whole Image`, `<Mask>`, or `<Mask> +N`) synchronized with **Masks** and **AI Denoise** / **AI Sharpen**.
+- See [Ordered Edit Pipeline Layers](layers-pipeline.md) for full details.
+
+## 3. Masks
+
+Source-aligned masks bound to the **currently selected layer** in **Layers** (see [Masking & AI Segmentation Guide](masks-guide.md)):
 
 - **AI Semantic Detection:**
   - **Detect Subject** — masks the foreground subject via bundled UPerNet ADE20K.
   - **Detect Sky** — masks sky regions.
   - **Detect Background** — masks background classes.
+  - Reports `"No <Target> detected in this image."` and skips creation if no pixels pass detection.
 - **Manual & Point-Prompted Masks:**
   - **New Brush Mask** — creates a new brush mask and enters paint mode.
-  - **AI Select** — turns blue when active; click any object/region in the viewport to generate a MobileSAM mask (auto-exits AI Select mode upon completion).
+  - **AI Select** — turns blue when active; click any object/region in the viewport to generate a MobileSAM mask (reuses cached encoder embeddings on repeat clicks and auto-exits when complete). Non-brush mask creation does not enable brush mode and turns it off if active.
 - **Brush Mask Controls (Collapsible):**
-  - Shared `Brush size` (with `↺` reset), `Brush feather` `0–300%` (with `↺` reset), `Brush` / `Eraser` mode toggle, and `Paint mask` / `Stop painting` toggle.
+  - Shared `Brush size` (with `↺` reset), `Brush feather` `0–300%` (with `↺` reset), `Brush` / `Eraser` mode toggle, and `Paint mask` / `Stop painting` toggle (disabled for non-brush masks; automatically turns off when switching to a non-brush mask).
+  - Displays a green `● Brush ON` / `● Eraser ON` indicator in the header when collapsed while active.
 - **Overlay & Selection Controls:**
   - **Show Overlays** — toggles mask overlays on the viewport.
   - **Outline only** — renders only mask boundary outlines instead of filled translucent overlays.
-  - **Unselect All Masks** — unchecks all masks and clears selection so Develop edits apply to the whole image.
+  - **Unselect All Masks** — unchecks all masks on the selected layer.
+  - **Merge Checked** — combines 2+ checked masks into a single unified mask.
 - **Mask List:**
-  - **Checkbox (`enabled`):** Checked masks receive all Develop edits and display in **green** on the viewport overlay.
-  - **Mask Name Button:** Clicking selects a mask and highlights it in **red** (both the button and its viewport overlay).
-  - **Delete (`🗑`):** Removes the mask immediately.
-  - **Expanded Mask Controls:** Rename field, `Invert mask`, `Clear mask strokes/AI`, and `AI edge feather (px at mask size)` (`0–128 px` with `↺` reset).
-- **Multi-Mask & Additive Editing Rules:**
-  - When **no masks are checked**, Develop sliders, presets, and the tone curve edit the **whole image** (`EditDocument.develop`).
-  - When **1 or more masks are checked**, Develop edits apply to **all checked masks only** (`MaskLayer.develop_override`), and are **additive** to whole-image edits (e.g., whole image `+1.0 EV` + mask `+0.5 EV` = `+1.5 EV` effective inside the mask).
-  - If **2 or more checked masks have different values** for a setting, that slider (or tone curve) is **disabled** until the conflict is resolved.
+  - **Checkbox (`enabled` on selected layer):** Toggles whether the mask applies to the selected layer (`green` overlay).
+  - **Mask Name Button:** Clicking selects a mask and highlights it in **red**.
+  - **Delete (`🗑`):** Opens a **Delete Mask** confirmation modal (`Enter` to confirm, `Esc` to cancel).
+  - **Expanded Mask Controls:** Rename field, `Invert mask`, `Mask Opacity (%)`, `Clear mask strokes` (brush masks only), and `Feather` slider.
+- **Section Indicators:**
+  - Edit section headers (**Presets**, **White Balance**, **Light**, **Color & Tone Mapping**, **Tone Curve**, **Presence & Detail**) display `• Edited` when modified and `• <Mask>` / `• <Mask> +N` when the active Develop layer targets masks.
 
-## 3. Reset
+## 4. Reset
 
-- **Reset All Develop** (when no masks are checked): resets `develop`, `crop`, and `tone_mapper` to defaults.
-- **Reset Checked Masks** (when 1+ masks are checked): resets `develop_override` on all checked masks to neutral defaults.
+- **Reset All Develop** (when on an unmasked Develop layer): resets `develop`, `crop`, `tone_mapper`, and `layers` to defaults.
+- **Reset Active Layer** (when the active Develop layer is masked): resets that layer's `DevelopParams` to neutral defaults.
 
 ## 4. Presets
 
@@ -76,12 +86,13 @@ Each slider includes double-click reset and a `↺` reset button:
 - **Sharpen** (`0..=100`), **Denoise** (`0..=100`)
 - **Grain** (`0..=100`), **Vignette** (`-100..=+100`)
 
-## 9. AI Denoise
+## 10. AI Denoise & AI Sharpen
 
-- **Enable AI Denoise:** Opt-in local CPU inference (`IvmeLabs/Ivme-Denoise-v1`) for RAW files (disabled by default; raster images unsupported).
-- **Strength (%):** `0–200%` (default `100%`) + `↺` reset.
-- **Apply to:** `Whole image` or a specific brush/AI mask.
-- **Generate Preview / Cancel:** Runs background inference for the visible viewport region.
+- **Layer-Backed AI Stages:** Enabling or clicking `+ New Layer` creates/targets an `AiDenoise` or `AiSharpen` layer in **Layers** (`• ON` / `• N ON` header indicator).
+- **Strength (%):** `0–2000%` for AI Denoise, `0–500%` for AI Sharpen (piecewise slider + `↺` reset).
+- **Model Selection & Auto Mode:** Per-layer model selection with **Auto** calibration.
+- **Apply to:** `Whole image` or specific masks (synchronized bidirectionally with **Masks** and **Layers**).
+- **Preview & Progress:** Runs in the background and shows progress in both the inspector and the global viewport bottom-center progress overlay. DirectML GPU toggles in **Settings → AI Models** are automatically disabled on systems without a hardware GPU, falling back cleanly to CPU.
 
 ## 10. Tone Curve
 
