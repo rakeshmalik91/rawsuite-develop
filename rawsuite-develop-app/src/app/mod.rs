@@ -499,6 +499,7 @@ pub struct RawSuiteDevelopApp {
 
     // Viewport interaction state (non-persisted transient pan)
     pan: Vec2,
+    minimap_collapsed: bool,
     dragging_split: bool,
     swipe_accum_x: f32,
     swipe_triggered: bool,
@@ -776,6 +777,7 @@ impl RawSuiteDevelopApp {
             active_drag_group: None,
             snapshot_name_buf: String::new(),
             pan: Vec2::ZERO,
+            minimap_collapsed: false,
             dragging_split: false,
             swipe_accum_x: 0.0,
             swipe_triggered: false,
