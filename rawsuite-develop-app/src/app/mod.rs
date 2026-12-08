@@ -1448,6 +1448,7 @@ impl RawSuiteDevelopApp {
         for layer in &mut self.doc.layers {
             layer.remove_mask_id(id);
         }
+        self.sync_legacy_from_layers();
         if self.mask_editor_selected == Some(id) {
             self.mask_editor_selected = None;
             self.mask_paint_mode = false;
@@ -3078,8 +3079,91 @@ impl eframe::App for RawSuiteDevelopApp {
                         });
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
                 }
+                if !self.is_exporting
+                    && (self.ai_preview_processing || self.mask_detection_processing)
+                {
+                    egui::Area::new(egui::Id::unique("preview_progress_overlay"))
+                        .order(egui::Order::Foreground)
+                        .pivot(egui::Align2::CENTER_BOTTOM)
+                        .fixed_pos(egui::pos2(vp_rect.center().x, vp_rect.bottom() - 12.0))
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 235))
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 35),
+                                ))
+                                .corner_radius(6.0)
+                                .inner_margin(egui::Margin::symmetric(12, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        if self.ai_preview_processing {
+                                            if let Some((stage, completed, total)) =
+                                                self.ai_preview_progress
+                                                && total > 0
+                                            {
+                                                let frac = (completed as f32 / total as f32)
+                                                    .clamp(0.0, 1.0);
+                                                let eta_text = if completed > 0
+                                                    && completed < total
+                                                    && let Some(started) =
+                                                        self.ai_preview_started_at
+                                                {
+                                                    let elapsed = started.elapsed().as_secs_f32();
+                                                    let remaining = elapsed
+                                                        * ((total - completed) as f32
+                                                            / completed as f32);
+                                                    format!(" · ~{remaining:.0}s left")
+                                                } else {
+                                                    String::new()
+                                                };
+                                                ui.add(
+                                                    egui::ProgressBar::new(frac)
+                                                        .desired_width(240.0)
+                                                        .text(format!(
+                                                            "{stage}: {:.0}%{eta_text}",
+                                                            frac * 100.0
+                                                        )),
+                                                );
+                                            } else {
+                                                let elapsed = self
+                                                    .ai_preview_started_at
+                                                    .map(|t| t.elapsed().as_secs_f32())
+                                                    .unwrap_or(0.0);
+                                                ui.add(
+                                                    egui::ProgressBar::new(0.0)
+                                                        .desired_width(220.0)
+                                                        .animate(true)
+                                                        .text(format!(
+                                                            "Building AI preview… {elapsed:.1}s"
+                                                        )),
+                                                );
+                                            }
+                                            if ui.small_button("Cancel").clicked() {
+                                                self.cancel_ai_preview();
+                                            }
+                                        } else if self.mask_detection_processing {
+                                            ui.add(
+                                                egui::ProgressBar::new(0.0)
+                                                    .desired_width(200.0)
+                                                    .animate(true)
+                                                    .text("Segmenting mask…"),
+                                            );
+                                            if ui.small_button("Cancel").clicked() {
+                                                self.cancel_mask_detection();
+                                            }
+                                        }
+                                    });
+                                });
+                        });
+                    ui.ctx().request_repaint_after(Duration::from_millis(100));
+                }
             });
         self.sync_ai_preview();
+        if self.loaded.as_ref().is_some_and(|l| l.dirty_gpu) {
+            ctx.request_repaint();
+        }
 
         if self.is_fullscreen {
             self.render_fullscreen_overlays(&ctx);
