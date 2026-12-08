@@ -316,12 +316,46 @@ impl RawSuiteDevelopApp {
                 );
             }
 
+            let checked_mask_names: Vec<&str> = self
+                .doc
+                .masks
+                .iter()
+                .filter(|m| m.enabled)
+                .map(|m| m.label.as_str())
+                .collect();
+            let (mask_badge, mask_badge_tip) = if checked_mask_names.is_empty() {
+                (None, None)
+            } else if checked_mask_names.len() == 1 {
+                let name = checked_mask_names[0];
+                (
+                    Some(format!("• {name}")),
+                    Some(format!("Edits apply to mask: {name}")),
+                )
+            } else {
+                let all_names = checked_mask_names.join(", ");
+                (
+                    Some(format!(
+                        "• {} +{}",
+                        checked_mask_names[0],
+                        checked_mask_names.len() - 1
+                    )),
+                    Some(format!("Edits apply to masks: {all_names}")),
+                )
+            };
+
             let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_presets"),
                 self.ui_state.presets_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Presets"));
+            .show_header(ui, |ui| {
+                section_header_label_with_mask(
+                    ui,
+                    "Presets",
+                    mask_badge.as_deref(),
+                    mask_badge_tip.as_deref(),
+                )
+            });
             if hdr_presets.is_open() != self.ui_state.presets_open {
                 self.ui_state.presets_open = hdr_presets.is_open();
                 self.ui_state_dirty = true;
@@ -343,7 +377,14 @@ impl RawSuiteDevelopApp {
                 ui.make_persistent_id("sec_wb"),
                 self.ui_state.wb_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "White Balance"));
+            .show_header(ui, |ui| {
+                section_header_label_with_mask(
+                    ui,
+                    "White Balance",
+                    mask_badge.as_deref(),
+                    mask_badge_tip.as_deref(),
+                )
+            });
             if hdr_wb.is_open() != self.ui_state.wb_open {
                 self.ui_state.wb_open = hdr_wb.is_open();
                 self.ui_state_dirty = true;
@@ -362,7 +403,14 @@ impl RawSuiteDevelopApp {
                 ui.make_persistent_id("sec_light"),
                 self.ui_state.light_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Light"));
+            .show_header(ui, |ui| {
+                section_header_label_with_mask(
+                    ui,
+                    "Light",
+                    mask_badge.as_deref(),
+                    mask_badge_tip.as_deref(),
+                )
+            });
             if hdr_light.is_open() != self.ui_state.light_open {
                 self.ui_state.light_open = hdr_light.is_open();
                 self.ui_state_dirty = true;
@@ -393,7 +441,14 @@ impl RawSuiteDevelopApp {
                 ui.make_persistent_id("sec_color"),
                 self.ui_state.color_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Color & Tone Mapping"));
+            .show_header(ui, |ui| {
+                section_header_label_with_mask(
+                    ui,
+                    "Color & Tone Mapping",
+                    mask_badge.as_deref(),
+                    mask_badge_tip.as_deref(),
+                )
+            });
             if hdr_color.is_open() != self.ui_state.color_open {
                 self.ui_state.color_open = hdr_color.is_open();
                 self.ui_state_dirty = true;
@@ -460,7 +515,14 @@ impl RawSuiteDevelopApp {
                 ui.make_persistent_id("sec_curve"),
                 self.ui_state.curve_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Tone Curve"));
+            .show_header(ui, |ui| {
+                section_header_label_with_mask(
+                    ui,
+                    "Tone Curve",
+                    mask_badge.as_deref(),
+                    mask_badge_tip.as_deref(),
+                )
+            });
             if hdr_curve.is_open() != self.ui_state.curve_open {
                 self.ui_state.curve_open = hdr_curve.is_open();
                 self.ui_state_dirty = true;
@@ -814,7 +876,14 @@ impl RawSuiteDevelopApp {
                 ui.make_persistent_id("sec_detail"),
                 self.ui_state.detail_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Presence & Detail"));
+            .show_header(ui, |ui| {
+                section_header_label_with_mask(
+                    ui,
+                    "Presence & Detail",
+                    mask_badge.as_deref(),
+                    mask_badge_tip.as_deref(),
+                )
+            });
             if hdr_detail.is_open() != self.ui_state.detail_open {
                 self.ui_state.detail_open = hdr_detail.is_open();
                 self.ui_state_dirty = true;
@@ -2144,6 +2213,29 @@ fn render_ai_mask_selector(
 
 fn section_header_label(ui: &mut egui::Ui, title: &str) -> egui::Response {
     ui.label(RichText::new(title).strong().size(14.5))
+}
+
+fn section_header_label_with_mask(
+    ui: &mut egui::Ui,
+    title: &str,
+    mask_badge: Option<&str>,
+    mask_tooltip: Option<&str>,
+) -> egui::Response {
+    ui.horizontal(|ui| {
+        let resp = section_header_label(ui, title);
+        if let Some(badge) = mask_badge {
+            let badge_resp = ui.label(
+                RichText::new(badge)
+                    .size(11.0)
+                    .color(Color32::from_rgb(134, 239, 172)),
+            );
+            if let Some(tip) = mask_tooltip {
+                badge_resp.on_hover_text(tip);
+            }
+        }
+        resp
+    })
+    .inner
 }
 
 /// Maps AI strength `%` (`0..=max_val`) to normalized slider position `0.0..=1.0`,
