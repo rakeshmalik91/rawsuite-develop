@@ -1268,9 +1268,14 @@ impl RawSuiteDevelopApp {
             return;
         };
 
+        let resp = ui.interact(
+            card_rect,
+            ui.scope_id().with("develop_zoom_minimap"),
+            Sense::click_and_drag(),
+        );
         let toggle_rect = Rect::from_min_size(
-            Pos2::new(card_rect.right() - 20.0, card_rect.top() + 4.0),
-            Vec2::splat(16.0),
+            Pos2::new(card_rect.right() - 22.0, card_rect.top() + 4.0),
+            Vec2::splat(18.0),
         );
         let toggle_resp = ui
             .interact(
@@ -1279,12 +1284,6 @@ impl RawSuiteDevelopApp {
                 Sense::click(),
             )
             .on_hover_text("Collapse minimap");
-
-        let resp = ui.interact(
-            card_rect,
-            ui.scope_id().with("develop_zoom_minimap"),
-            Sense::click_and_drag(),
-        );
         if toggle_resp.hovered() || resp.hovered() || resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }

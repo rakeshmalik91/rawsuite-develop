@@ -436,6 +436,8 @@ impl RawSuiteDevelopApp {
                     self.end_drag_if_any();
                     if self.history.jump_to(idx) {
                         self.doc = self.history.current_state().clone();
+                        self.doc.ensure_layers();
+                        self.ensure_selected_layer();
                         self.doc_dirty = true;
                         self.update_active_filmstrip_status();
                         if let Some(loaded) = &mut self.loaded {

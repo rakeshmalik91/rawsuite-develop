@@ -607,6 +607,50 @@ fn default_segmentation_feather() -> f32 {
     4.0 / 1024.0
 }
 
+/// Kind of non-destructive edit layer in the document's ordered edit pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
+pub enum EditLayerKind {
+    Develop(DevelopParams),
+    AiDenoise(AiDenoiseParams),
+    AiSharpen(AiSharpenParams),
+}
+
+/// An ordered, toggleable, optionally masked layer in the edit pipeline.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditLayer {
+    pub id: u64,
+    pub label: String,
+    pub enabled: bool,
+    /// Mask IDs this layer applies to. Empty means the whole image.
+    #[serde(default)]
+    pub mask_ids: Vec<u64>,
+    /// Per-mask opacity (`0.0..=1.0`, defaults to `1.0` when absent).
+    #[serde(default)]
+    pub mask_opacities: HashMap<u64, f32>,
+    pub kind: EditLayerKind,
+}
+
+impl EditLayer {
+    pub fn mask_opacity(&self, id: u64) -> f32 {
+        self.mask_opacities
+            .get(&id)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0)
+    }
+
+    pub fn remove_mask_id(&mut self, id: u64) {
+        self.mask_ids.retain(|&m| m != id);
+        self.mask_opacities.remove(&id);
+        match &mut self.kind {
+            EditLayerKind::AiDenoise(ai) => ai.remove_mask_id(id),
+            EditLayerKind::AiSharpen(ai) => ai.remove_mask_id(id),
+            EditLayerKind::Develop(_) => {}
+        }
+    }
+}
+
 /// Persisted soft mask raster at its stored proxy resolution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaskRaster {
@@ -912,6 +956,8 @@ pub struct UiState {
     #[serde(default = "default_true")]
     pub masks_open: bool,
     #[serde(default = "default_true")]
+    pub layers_open: bool,
+    #[serde(default = "default_true")]
     pub curve_open: bool,
     pub crop_open: bool,
     #[serde(default)]
@@ -980,6 +1026,7 @@ impl Default for UiState {
             ai_denoise_open: false,
             ai_sharpen_open: false,
             masks_open: true,
+            layers_open: true,
             curve_open: true,
             crop_open: false,
             export_open: false,

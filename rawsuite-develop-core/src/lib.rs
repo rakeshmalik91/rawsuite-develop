@@ -30,9 +30,10 @@ pub use params::{
     AI_SHARPEN_SCUNET_GAN_MODEL_ID, AiDenoiseParams, AiSharpenParams, AppSettings,
     is_supported_ai_denoise_model_id, is_supported_ai_sharpen_model_id,
     BackdropMode, BrushStroke, ColorLabel,
-    CropParams, CropRegion, DemosaicQuality, DevelopParams, ExportFormatKind, ExportTargetDirMode,
-    ExportWindowParams, FocusPoint, FullscreenPanelGeometry, FullscreenPanelsState, MaskKind,
-    MaskLayer, MaskRaster, PickFlag, ToneMapperChoice,
+    CropParams, CropRegion, DemosaicQuality, DevelopParams, EditLayer, EditLayerKind,
+    ExportFormatKind, ExportTargetDirMode, ExportWindowParams, FocusPoint,
+    FullscreenPanelGeometry, FullscreenPanelsState, MaskKind, MaskLayer, MaskRaster, PickFlag,
+    ToneMapperChoice,
     UiFilmstripFilter, UiState, UiViewMode, WhiteBalance, WorkingColorSpace, bake_tone_curve_lut,
     combine_develop_params, default_tone_curve, eval_tone_curve,
 };

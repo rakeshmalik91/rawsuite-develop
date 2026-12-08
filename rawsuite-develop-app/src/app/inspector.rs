@@ -48,12 +48,21 @@ impl RawSuiteDevelopApp {
             }
 
             ui.separator();
+            let crop_edited = self.doc.crop != CropParams::default();
             let hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_crop"),
                 self.ui_state.crop_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Crop & Rotate"));
+            .show_header(ui, |ui| {
+                section_header_with_indicators(
+                    ui,
+                    "Crop & Rotate",
+                    crop_edited.then_some("• Edited"),
+                    None,
+                    None,
+                )
+            });
             if hdr_crop.is_open() != self.ui_state.crop_open {
                 self.ui_state.crop_open = hdr_crop.is_open();
                 self.ui_state_dirty = true;
@@ -292,12 +301,56 @@ impl RawSuiteDevelopApp {
                 }
             });
             ui.separator();
+            self.doc.ensure_layers();
+            self.ensure_selected_layer();
+            let active_layers_count = self.doc.layers.iter().filter(|l| l.enabled).count();
+            let layers_badge = if active_layers_count > 0 {
+                Some(format!("• {active_layers_count} active"))
+            } else {
+                None
+            };
+            let hdr_layers = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_layers"),
+                self.ui_state.layers_open,
+            )
+            .show_header(ui, |ui| {
+                section_header_with_indicators(
+                    ui,
+                    "Layers",
+                    layers_badge.as_deref(),
+                    None,
+                    None,
+                )
+            });
+            if hdr_layers.is_open() != self.ui_state.layers_open {
+                self.ui_state.layers_open = hdr_layers.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_layers.body(|ui| self.render_layers_editor(ui));
+            ui.separator();
+            let selected_layer_masks_count = self.selected_layer_mask_ids().len();
+            let masks_badge = if selected_layer_masks_count > 0 {
+                Some(format!("• {selected_layer_masks_count} active"))
+            } else if !self.doc.masks.is_empty() {
+                Some(format!("• {} total", self.doc.masks.len()))
+            } else {
+                None
+            };
             let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_masks"),
                 self.ui_state.masks_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "Masks"));
+            .show_header(ui, |ui| {
+                section_header_with_indicators(
+                    ui,
+                    "Masks",
+                    masks_badge.as_deref(),
+                    None,
+                    None,
+                )
+            });
             if hdr_masks.is_open() != self.ui_state.masks_open {
                 self.ui_state.masks_open = hdr_masks.is_open();
                 self.ui_state_dirty = true;
@@ -308,7 +361,7 @@ impl RawSuiteDevelopApp {
             if self.has_checked_masks() {
                 ui.label(
                     RichText::new(format!(
-                        "Editing {} checked mask(s) (additive to whole image)",
+                        "Editing layer with {} active mask(s)",
                         self.checked_mask_count()
                     ))
                     .size(11.0)
@@ -316,17 +369,15 @@ impl RawSuiteDevelopApp {
                 );
             }
 
-            let checked_mask_names: Vec<&str> = self
-                .doc
-                .masks
-                .iter()
-                .filter(|m| m.enabled)
-                .map(|m| m.label.as_str())
+            let checked_mask_names: Vec<String> = self
+                .selected_develop_layer_mask_ids()
+                .into_iter()
+                .filter_map(|id| self.doc.masks.iter().find(|m| m.id == id).map(|m| m.label.clone()))
                 .collect();
             let (mask_badge, mask_badge_tip) = if checked_mask_names.is_empty() {
                 (None, None)
             } else if checked_mask_names.len() == 1 {
-                let name = checked_mask_names[0];
+                let name = &checked_mask_names[0];
                 (
                     Some(format!("• {name}")),
                     Some(format!("Edits apply to mask: {name}")),
@@ -343,15 +394,37 @@ impl RawSuiteDevelopApp {
                 )
             };
 
+            let dev_snapshot = self.active_develop_params().clone();
+            let wb_edited = dev_snapshot.white_balance != rawsuite_develop_core::WhiteBalance::default();
+            let light_edited = dev_snapshot.exposure.abs() > 1e-4
+                || dev_snapshot.contrast.abs() > 1e-3
+                || dev_snapshot.highlights.abs() > 1e-3
+                || dev_snapshot.shadows.abs() > 1e-3
+                || dev_snapshot.whites.abs() > 1e-3
+                || dev_snapshot.blacks.abs() > 1e-3;
+            let color_edited =
+                dev_snapshot.saturation.abs() > 1e-3 || dev_snapshot.vibrance.abs() > 1e-3;
+            let curve_edited = dev_snapshot.tone_curve != default_tone_curve();
+            let detail_edited = dev_snapshot.clarity.abs() > 1e-3
+                || dev_snapshot.dehaze.abs() > 1e-3
+                || dev_snapshot.sharpen.abs() > 1e-3
+                || dev_snapshot.denoise.abs() > 1e-3
+                || dev_snapshot.texture.abs() > 1e-3
+                || dev_snapshot.structure.abs() > 1e-3
+                || dev_snapshot.grain.abs() > 1e-3
+                || dev_snapshot.color_grain.abs() > 1e-3
+                || dev_snapshot.vignette.abs() > 1e-3;
+
             let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_presets"),
                 self.ui_state.presets_open,
             )
             .show_header(ui, |ui| {
-                section_header_label_with_mask(
+                section_header_with_indicators(
                     ui,
                     "Presets",
+                    None,
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
@@ -378,9 +451,10 @@ impl RawSuiteDevelopApp {
                 self.ui_state.wb_open,
             )
             .show_header(ui, |ui| {
-                section_header_label_with_mask(
+                section_header_with_indicators(
                     ui,
                     "White Balance",
+                    wb_edited.then_some("• Edited"),
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
@@ -404,9 +478,10 @@ impl RawSuiteDevelopApp {
                 self.ui_state.light_open,
             )
             .show_header(ui, |ui| {
-                section_header_label_with_mask(
+                section_header_with_indicators(
                     ui,
                     "Light",
+                    light_edited.then_some("• Edited"),
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
@@ -442,9 +517,10 @@ impl RawSuiteDevelopApp {
                 self.ui_state.color_open,
             )
             .show_header(ui, |ui| {
-                section_header_label_with_mask(
+                section_header_with_indicators(
                     ui,
                     "Color & Tone Mapping",
+                    color_edited.then_some("• Edited"),
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
@@ -516,9 +592,10 @@ impl RawSuiteDevelopApp {
                 self.ui_state.curve_open,
             )
             .show_header(ui, |ui| {
-                section_header_label_with_mask(
+                section_header_with_indicators(
                     ui,
                     "Tone Curve",
+                    curve_edited.then_some("• Edited"),
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
@@ -531,12 +608,47 @@ impl RawSuiteDevelopApp {
                 self.render_tone_curve_editor(ui);
             });
             ui.separator();
+            let ai_denoise_layers: Vec<(usize, u64, String, bool)> = self
+                .doc
+                .layers
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, l)| match &l.kind {
+                    EditLayerKind::AiDenoise(ai) => {
+                        Some((idx, l.id, l.label.clone(), l.enabled && ai.enabled))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let active_denoise_count = ai_denoise_layers.iter().filter(|x| x.3).count();
+            let denoise_status_badge = if active_denoise_count > 1 {
+                Some(format!("• {active_denoise_count} ON"))
+            } else if active_denoise_count == 1 {
+                Some("• ON".to_string())
+            } else {
+                None
+            };
+            let target_denoise_idx = ai_denoise_layers
+                .iter()
+                .find(|(_, id, _, _)| Some(*id) == self.selected_layer_id)
+                .or_else(|| ai_denoise_layers.first())
+                .map(|(idx, _, _, _)| *idx);
+            let (denoise_mask_badge, denoise_mask_tip) =
+                self.layer_mask_badge(target_denoise_idx);
             let hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_denoise"),
                 self.ui_state.ai_denoise_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "AI Denoise"));
+            .show_header(ui, |ui| {
+                section_header_with_indicators(
+                    ui,
+                    "AI Denoise",
+                    denoise_status_badge.as_deref(),
+                    denoise_mask_badge.as_deref(),
+                    denoise_mask_tip.as_deref(),
+                )
+            });
             if hdr_ai.is_open() != self.ui_state.ai_denoise_open {
                 self.ui_state.ai_denoise_open = hdr_ai.is_open();
                 self.ui_state_dirty = true;
@@ -549,14 +661,48 @@ impl RawSuiteDevelopApp {
                 );
 
                 let has_image = self.loaded.is_some();
-                let mut enabled = self.doc.develop.ai_denoise.enabled;
+                if ai_denoise_layers.len() > 1 {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Layer:").weak().size(11.0));
+                        for &(_, lid, ref llabel, lactive) in &ai_denoise_layers {
+                            let is_sel =
+                                Some(lid) == target_denoise_idx.map(|i| self.doc.layers[i].id);
+                            let txt = if lactive {
+                                format!("{llabel} •")
+                            } else {
+                                llabel.clone()
+                            };
+                            if ui.selectable_label(is_sel, txt).clicked() {
+                                self.selected_layer_id = Some(lid);
+                            }
+                        }
+                    });
+                }
+
+                let mut enabled = target_denoise_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiDenoise(ai) => {
+                            Some(self.doc.layers[idx].enabled && ai.enabled)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(has_image, egui::Checkbox::new(&mut enabled, "Enable AI Denoise"))
                         .changed()
                     {
-                        self.doc.develop.ai_denoise.enabled = enabled;
+                        if let Some(idx) = target_denoise_idx {
+                            self.doc.layers[idx].enabled = enabled;
+                            if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
+                                ai.enabled = enabled;
+                            }
+                            self.selected_layer_id = Some(self.doc.layers[idx].id);
+                        } else if enabled {
+                            self.add_ai_denoise_layer(None, true);
+                        }
                         self.ai_denoise_auto_note = None;
+                        self.sync_legacy_from_layers();
                         self.mark_dirty_and_push_history(None);
                     }
                     if ui
@@ -566,8 +712,15 @@ impl RawSuiteDevelopApp {
                         && let Some(loaded) = &self.loaded
                     {
                         let rec = super::ai_auto::recommend_auto_denoise(&loaded.raw, &self.doc.develop);
-                        self.doc.develop.ai_denoise.enabled = true;
-                        self.doc.develop.ai_denoise.strength = rec.strength;
+                        let idx =
+                            target_denoise_idx.unwrap_or_else(|| self.add_ai_denoise_layer(None, true));
+                        self.doc.layers[idx].enabled = true;
+                        if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
+                            ai.enabled = true;
+                            ai.strength = rec.strength;
+                            ai.model_id = rec.model_id.to_string();
+                        }
+                        self.selected_layer_id = Some(self.doc.layers[idx].id);
                         self.settings.ai_denoise_model_id = rec.model_id.to_string();
                         self.ai_denoise_auto_note = Some(rec.reason);
                         let _ = save_settings(&self.app_paths, &self.settings);
@@ -575,14 +728,30 @@ impl RawSuiteDevelopApp {
                         if !self.settings.auto_ai_preview {
                             self.ai_manual_trigger = true;
                         }
+                        self.sync_legacy_from_layers();
                         self.mark_dirty_and_push_history_labeled(None, Some("Auto AI Denoise"));
+                    }
+                    if ui
+                        .add_enabled(has_image, egui::Button::new("+ New Layer").small())
+                        .on_hover_text("Add a new AI Denoise layer")
+                        .clicked()
+                    {
+                        self.add_ai_denoise_layer(None, true);
+                        self.sync_legacy_from_layers();
+                        self.mark_dirty_and_push_history_labeled(None, Some("Add AI Denoise Layer"));
                     }
                 });
                 if let Some(note) = &self.ai_denoise_auto_note {
                     ui.label(RichText::new(note).weak().size(10.5));
                 }
 
-                let mut strength = self.doc.develop.ai_denoise.strength * 100.0;
+                let cur_strength = target_denoise_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiDenoise(ai) => Some(ai.strength),
+                        _ => None,
+                    })
+                    .unwrap_or(0.75);
+                let mut strength = cur_strength * 100.0;
                 ui.horizontal(|ui| {
                     let response = render_piecewise_ai_strength_slider(
                         ui,
@@ -590,36 +759,58 @@ impl RawSuiteDevelopApp {
                         &mut strength,
                         2000.0,
                         "Strength (%)",
-                        has_image && enabled,
+                        has_image && enabled && target_denoise_idx.is_some(),
                     );
-                    if response.double_clicked() {
-                        self.doc.develop.ai_denoise.strength = 0.75;
-                        self.mark_dirty_and_push_history(None);
-                    } else if response.changed() {
-                        self.doc.develop.ai_denoise.strength = strength / 100.0;
-                        self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
-                    }
-                    if response.drag_stopped() {
-                        self.end_drag_if_any();
+                    if let Some(idx) = target_denoise_idx {
+                        if response.double_clicked() {
+                            if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
+                                ai.strength = 0.75;
+                            }
+                            self.sync_legacy_from_layers();
+                            self.mark_dirty_and_push_history(None);
+                        } else if response.changed() {
+                            if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
+                                ai.strength = strength / 100.0;
+                            }
+                            self.sync_legacy_from_layers();
+                            self.mark_dirty_and_push_history(Some("ai_denoise_strength"));
+                        }
+                        if response.drag_stopped() {
+                            self.end_drag_if_any();
+                        }
                     }
                     if ui
                         .add_enabled(
                             has_image
                                 && enabled
-                                && (self.doc.develop.ai_denoise.strength - 0.75).abs() > 1e-4,
+                                && target_denoise_idx.is_some()
+                                && (cur_strength - 0.75).abs() > 1e-4,
                             egui::Button::new("↺").small(),
                         )
                         .on_hover_text("Reset Strength (%)")
                         .clicked()
+                        && let Some(idx) = target_denoise_idx
                     {
-                        self.doc.develop.ai_denoise.strength = 0.75;
-                        self.mark_dirty_and_push_history_labeled(None, Some("Reset AI Denoise Strength"));
+                        if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
+                            ai.strength = 0.75;
+                        }
+                        self.sync_legacy_from_layers();
+                        self.mark_dirty_and_push_history_labeled(
+                            None,
+                            Some("Reset AI Denoise Strength"),
+                        );
                     }
                 });
 
+                let mut active_denoise_model_id = target_denoise_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiDenoise(ai) => Some(ai.model_id.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| self.settings.ai_denoise_model_id.clone());
                 ui.horizontal(|ui| {
                     ui.label("Model:");
-                    let denoise_label = match self.settings.ai_denoise_model_id.as_str() {
+                    let denoise_label = match active_denoise_model_id.as_str() {
                         rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => {
                             "NAFNet SIDD (Low-Light / High ISO)"
                         }
@@ -655,7 +846,7 @@ impl RawSuiteDevelopApp {
                             ] {
                                 if ui
                                     .selectable_value(
-                                        &mut self.settings.ai_denoise_model_id,
+                                        &mut active_denoise_model_id,
                                         id.to_string(),
                                         label,
                                     )
@@ -666,7 +857,14 @@ impl RawSuiteDevelopApp {
                             }
                         });
                     if model_changed {
+                        self.settings.ai_denoise_model_id = active_denoise_model_id.clone();
                         let _ = save_settings(&self.app_paths, &self.settings);
+                        if let Some(idx) = target_denoise_idx
+                            && let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind
+                        {
+                            ai.model_id = active_denoise_model_id;
+                        }
+                        self.sync_legacy_from_layers();
                         self.last_ai_key = None;
                         if enabled && !self.settings.auto_ai_preview {
                             self.ai_manual_trigger = true;
@@ -677,33 +875,103 @@ impl RawSuiteDevelopApp {
                     }
                 });
 
-                let ai_denoise_mask_changed = render_ai_mask_selector(
-                    ui,
-                    &self.doc.masks,
-                    &mut self.doc.develop.ai_denoise.mask_ids,
-                    &mut self.doc.develop.ai_denoise.mask_id,
-                    &mut self.doc.develop.ai_denoise.mask_opacities,
-                );
-                if ai_denoise_mask_changed {
-                    self.mark_dirty_and_push_history(None);
+                if let Some(idx) = target_denoise_idx {
+                    let masks_ref = &self.doc.masks;
+                    let layer = &mut self.doc.layers[idx];
+                    let mut legacy_id = None;
+                    let changed = render_ai_mask_selector(
+                        ui,
+                        masks_ref,
+                        &mut layer.mask_ids,
+                        &mut legacy_id,
+                        &mut layer.mask_opacities,
+                    );
+                    if changed {
+                        if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                            ai.mask_ids = layer.mask_ids.clone();
+                            ai.mask_opacities = layer.mask_opacities.clone();
+                        }
+                        self.sync_legacy_from_layers();
+                        self.mark_dirty_and_push_history(None);
+                    }
                 }
 
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Denoise");
             });
             ui.separator();
+            let ai_sharpen_layers: Vec<(usize, u64, String, bool)> = self
+                .doc
+                .layers
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, l)| match &l.kind {
+                    EditLayerKind::AiSharpen(ai) => {
+                        Some((idx, l.id, l.label.clone(), l.enabled && ai.enabled))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let active_sharpen_count = ai_sharpen_layers.iter().filter(|x| x.3).count();
+            let sharpen_status_badge = if active_sharpen_count > 1 {
+                Some(format!("• {active_sharpen_count} ON"))
+            } else if active_sharpen_count == 1 {
+                Some("• ON".to_string())
+            } else {
+                None
+            };
+            let target_sharpen_idx = ai_sharpen_layers
+                .iter()
+                .find(|(_, id, _, _)| Some(*id) == self.selected_layer_id)
+                .or_else(|| ai_sharpen_layers.first())
+                .map(|(idx, _, _, _)| *idx);
+            let (sharpen_mask_badge, sharpen_mask_tip) =
+                self.layer_mask_badge(target_sharpen_idx);
             let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_sharpen"),
                 self.ui_state.ai_sharpen_open,
             )
-            .show_header(ui, |ui| section_header_label(ui, "AI Sharpen"));
+            .show_header(ui, |ui| {
+                section_header_with_indicators(
+                    ui,
+                    "AI Sharpen",
+                    sharpen_status_badge.as_deref(),
+                    sharpen_mask_badge.as_deref(),
+                    sharpen_mask_tip.as_deref(),
+                )
+            });
             if hdr_ai_sharpen.is_open() != self.ui_state.ai_sharpen_open {
                 self.ui_state.ai_sharpen_open = hdr_ai_sharpen.is_open();
                 self.ui_state_dirty = true;
             }
             hdr_ai_sharpen.body(|ui| {
                 let has_image = self.loaded.is_some();
-                let mut enabled = self.doc.develop.ai_sharpen.enabled;
+                if ai_sharpen_layers.len() > 1 {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Layer:").weak().size(11.0));
+                        for &(_, lid, ref llabel, lactive) in &ai_sharpen_layers {
+                            let is_sel =
+                                Some(lid) == target_sharpen_idx.map(|i| self.doc.layers[i].id);
+                            let txt = if lactive {
+                                format!("{llabel} •")
+                            } else {
+                                llabel.clone()
+                            };
+                            if ui.selectable_label(is_sel, txt).clicked() {
+                                self.selected_layer_id = Some(lid);
+                            }
+                        }
+                    });
+                }
+
+                let mut enabled = target_sharpen_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiSharpen(ai) => {
+                            Some(self.doc.layers[idx].enabled && ai.enabled)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
@@ -712,8 +980,17 @@ impl RawSuiteDevelopApp {
                         )
                         .changed()
                     {
-                        self.doc.develop.ai_sharpen.enabled = enabled;
+                        if let Some(idx) = target_sharpen_idx {
+                            self.doc.layers[idx].enabled = enabled;
+                            if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
+                                ai.enabled = enabled;
+                            }
+                            self.selected_layer_id = Some(self.doc.layers[idx].id);
+                        } else if enabled {
+                            self.add_ai_sharpen_layer(None, true);
+                        }
                         self.ai_sharpen_auto_note = None;
+                        self.sync_legacy_from_layers();
                         self.mark_dirty_and_push_history(None);
                     }
                     if ui
@@ -725,10 +1002,17 @@ impl RawSuiteDevelopApp {
                         let rec = super::ai_auto::recommend_auto_sharpen(
                             &loaded.raw,
                             &self.doc.crop,
-                            self.doc.develop.ai_denoise.enabled,
+                            active_denoise_count > 0,
                         );
-                        self.doc.develop.ai_sharpen.enabled = true;
-                        self.doc.develop.ai_sharpen.strength = rec.strength;
+                        let idx =
+                            target_sharpen_idx.unwrap_or_else(|| self.add_ai_sharpen_layer(None, true));
+                        self.doc.layers[idx].enabled = true;
+                        if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
+                            ai.enabled = true;
+                            ai.strength = rec.strength;
+                            ai.model_id = rec.model_id.to_string();
+                        }
+                        self.selected_layer_id = Some(self.doc.layers[idx].id);
                         self.settings.ai_sharpen_model_id = rec.model_id.to_string();
                         self.ai_sharpen_auto_note = Some(rec.reason);
                         let _ = save_settings(&self.app_paths, &self.settings);
@@ -736,14 +1020,30 @@ impl RawSuiteDevelopApp {
                         if !self.settings.auto_ai_preview {
                             self.ai_manual_trigger = true;
                         }
+                        self.sync_legacy_from_layers();
                         self.mark_dirty_and_push_history_labeled(None, Some("Auto AI Sharpen"));
+                    }
+                    if ui
+                        .add_enabled(has_image, egui::Button::new("+ New Layer").small())
+                        .on_hover_text("Add a new AI Sharpen layer")
+                        .clicked()
+                    {
+                        self.add_ai_sharpen_layer(None, true);
+                        self.sync_legacy_from_layers();
+                        self.mark_dirty_and_push_history_labeled(None, Some("Add AI Sharpen Layer"));
                     }
                 });
                 if let Some(note) = &self.ai_sharpen_auto_note {
                     ui.label(RichText::new(note).weak().size(10.5));
                 }
 
-                let mut strength = self.doc.develop.ai_sharpen.strength * 100.0;
+                let cur_strength = target_sharpen_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiSharpen(ai) => Some(ai.strength),
+                        _ => None,
+                    })
+                    .unwrap_or(0.30);
+                let mut strength = cur_strength * 100.0;
                 ui.horizontal(|ui| {
                     let response = render_piecewise_ai_strength_slider(
                         ui,
@@ -751,29 +1051,42 @@ impl RawSuiteDevelopApp {
                         &mut strength,
                         500.0,
                         "Strength (%)",
-                        has_image && enabled,
+                        has_image && enabled && target_sharpen_idx.is_some(),
                     );
-                    if response.double_clicked() {
-                        self.doc.develop.ai_sharpen.strength = 0.30;
-                        self.mark_dirty_and_push_history(None);
-                    } else if response.changed() {
-                        self.doc.develop.ai_sharpen.strength = strength / 100.0;
-                        self.mark_dirty_and_push_history(Some("ai_sharpen_strength"));
-                    }
-                    if response.drag_stopped() {
-                        self.end_drag_if_any();
+                    if let Some(idx) = target_sharpen_idx {
+                        if response.double_clicked() {
+                            if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
+                                ai.strength = 0.30;
+                            }
+                            self.sync_legacy_from_layers();
+                            self.mark_dirty_and_push_history(None);
+                        } else if response.changed() {
+                            if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
+                                ai.strength = strength / 100.0;
+                            }
+                            self.sync_legacy_from_layers();
+                            self.mark_dirty_and_push_history(Some("ai_sharpen_strength"));
+                        }
+                        if response.drag_stopped() {
+                            self.end_drag_if_any();
+                        }
                     }
                     if ui
                         .add_enabled(
                             has_image
                                 && enabled
-                                && (self.doc.develop.ai_sharpen.strength - 0.30).abs() > 1e-4,
+                                && target_sharpen_idx.is_some()
+                                && (cur_strength - 0.30).abs() > 1e-4,
                             egui::Button::new("↺").small(),
                         )
                         .on_hover_text("Reset Strength (%)")
                         .clicked()
+                        && let Some(idx) = target_sharpen_idx
                     {
-                        self.doc.develop.ai_sharpen.strength = 0.30;
+                        if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
+                            ai.strength = 0.30;
+                        }
+                        self.sync_legacy_from_layers();
                         self.mark_dirty_and_push_history_labeled(
                             None,
                             Some("Reset AI Sharpen Strength"),
@@ -781,7 +1094,7 @@ impl RawSuiteDevelopApp {
                     }
                 });
 
-                if enabled && self.doc.develop.sharpen > 0.0 {
+                if enabled && self.active_develop_params().sharpen > 0.0 {
                     ui.label(
                         RichText::new("Both AI Sharpen and GPU Sharpen are active; inspect for over-sharpening.")
                             .color(Color32::from_rgb(251, 191, 36))
@@ -789,9 +1102,15 @@ impl RawSuiteDevelopApp {
                     );
                 }
 
+                let mut active_sharpen_model_id = target_sharpen_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiSharpen(ai) => Some(ai.model_id.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| self.settings.ai_sharpen_model_id.clone());
                 ui.horizontal(|ui| {
                     ui.label("Model:");
-                    let sharpen_label = match self.settings.ai_sharpen_model_id.as_str() {
+                    let sharpen_label = match active_sharpen_model_id.as_str() {
                         rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
                         rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
                             "NAFNet REDS (Motion)"
@@ -835,7 +1154,7 @@ impl RawSuiteDevelopApp {
                             ] {
                                 if ui
                                     .selectable_value(
-                                        &mut self.settings.ai_sharpen_model_id,
+                                        &mut active_sharpen_model_id,
                                         id.to_string(),
                                         label,
                                     )
@@ -846,7 +1165,14 @@ impl RawSuiteDevelopApp {
                             }
                         });
                     if model_changed {
+                        self.settings.ai_sharpen_model_id = active_sharpen_model_id.clone();
                         let _ = save_settings(&self.app_paths, &self.settings);
+                        if let Some(idx) = target_sharpen_idx
+                            && let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind
+                        {
+                            ai.model_id = active_sharpen_model_id;
+                        }
+                        self.sync_legacy_from_layers();
                         self.last_ai_key = None;
                         if enabled && !self.settings.auto_ai_preview {
                             self.ai_manual_trigger = true;
@@ -857,15 +1183,25 @@ impl RawSuiteDevelopApp {
                     }
                 });
 
-                let ai_sharpen_mask_changed = render_ai_mask_selector(
-                    ui,
-                    &self.doc.masks,
-                    &mut self.doc.develop.ai_sharpen.mask_ids,
-                    &mut self.doc.develop.ai_sharpen.mask_id,
-                    &mut self.doc.develop.ai_sharpen.mask_opacities,
-                );
-                if ai_sharpen_mask_changed {
-                    self.mark_dirty_and_push_history(None);
+                if let Some(idx) = target_sharpen_idx {
+                    let masks_ref = &self.doc.masks;
+                    let layer = &mut self.doc.layers[idx];
+                    let mut legacy_id = None;
+                    let changed = render_ai_mask_selector(
+                        ui,
+                        masks_ref,
+                        &mut layer.mask_ids,
+                        &mut legacy_id,
+                        &mut layer.mask_opacities,
+                    );
+                    if changed {
+                        if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                            ai.mask_ids = layer.mask_ids.clone();
+                            ai.mask_opacities = layer.mask_opacities.clone();
+                        }
+                        self.sync_legacy_from_layers();
+                        self.mark_dirty_and_push_history(None);
+                    }
                 }
 
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Sharpen");
@@ -877,9 +1213,10 @@ impl RawSuiteDevelopApp {
                 self.ui_state.detail_open,
             )
             .show_header(ui, |ui| {
-                section_header_label_with_mask(
+                section_header_with_indicators(
                     ui,
                     "Presence & Detail",
+                    detail_edited.then_some("• Edited"),
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
@@ -920,23 +1257,26 @@ impl RawSuiteDevelopApp {
             ui.separator();
             let any_checked = self.has_checked_masks();
             let reset_label = if any_checked {
-                "Reset Checked Masks"
+                "Reset Active Layer"
             } else {
                 "Reset All Develop"
             };
             if ui.button(reset_label).clicked() {
                 if any_checked {
-                    for mask in &mut self.doc.masks {
-                        if mask.enabled {
-                            mask.develop_override = DevelopParams::default();
-                            mask.local_adjustments_enabled = false;
-                        }
+                    if let Some(idx) = self.active_develop_layer_index()
+                        && let EditLayerKind::Develop(dev) = &mut self.doc.layers[idx].kind
+                    {
+                        *dev = DevelopParams::default();
                     }
-                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Checked Masks"));
+                    self.sync_legacy_from_layers();
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Layer"));
                 } else {
                     self.doc.develop = DevelopParams::default();
                     self.doc.crop = CropParams::default();
                     self.doc.tone_mapper = self.default_tone_mapper_for_current();
+                    self.doc.layers.clear();
+                    self.doc.ensure_layers();
+                    self.ensure_selected_layer();
                     self.crop_fit_pending = true;
                     self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
                 }
@@ -1112,6 +1452,290 @@ impl RawSuiteDevelopApp {
                     .color(Color32::from_rgb(120, 130, 145)),
             );
         });
+    }
+
+    fn next_layer_id(&self) -> u64 {
+        self.doc
+            .layers
+            .iter()
+            .map(|l| l.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    fn add_develop_layer(&mut self, mask_ids: Option<Vec<u64>>) -> usize {
+        self.doc.ensure_layers();
+        let id = self.next_layer_id();
+        let count = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| matches!(l.kind, EditLayerKind::Develop(_)))
+            .count()
+            + 1;
+        self.doc.layers.push(EditLayer {
+            id,
+            label: format!("Develop {count}"),
+            enabled: true,
+            mask_ids: mask_ids.unwrap_or_default(),
+            mask_opacities: std::collections::HashMap::new(),
+            kind: EditLayerKind::Develop(DevelopParams::default()),
+        });
+        self.selected_layer_id = Some(id);
+        self.doc.layers.len() - 1
+    }
+
+    fn add_ai_denoise_layer(&mut self, mask_ids: Option<Vec<u64>>, enabled: bool) -> usize {
+        self.doc.ensure_layers();
+        let id = self.next_layer_id();
+        let count = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| matches!(l.kind, EditLayerKind::AiDenoise(_)))
+            .count()
+            + 1;
+        let masks = mask_ids.unwrap_or_default();
+        let mut ai = rawsuite_develop_core::AiDenoiseParams {
+            enabled,
+            model_id: self.settings.ai_denoise_model_id.clone(),
+            mask_ids: masks.clone(),
+            ..Default::default()
+        };
+        ai.mask_id = None;
+        self.doc.layers.push(EditLayer {
+            id,
+            label: if count == 1 {
+                "AI Denoise".to_string()
+            } else {
+                format!("AI Denoise {count}")
+            },
+            enabled,
+            mask_ids: masks,
+            mask_opacities: std::collections::HashMap::new(),
+            kind: EditLayerKind::AiDenoise(ai),
+        });
+        self.selected_layer_id = Some(id);
+        self.doc.layers.len() - 1
+    }
+
+    fn add_ai_sharpen_layer(&mut self, mask_ids: Option<Vec<u64>>, enabled: bool) -> usize {
+        self.doc.ensure_layers();
+        let id = self.next_layer_id();
+        let count = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| matches!(l.kind, EditLayerKind::AiSharpen(_)))
+            .count()
+            + 1;
+        let masks = mask_ids.unwrap_or_default();
+        let mut ai = rawsuite_develop_core::AiSharpenParams {
+            enabled,
+            model_id: self.settings.ai_sharpen_model_id.clone(),
+            mask_ids: masks.clone(),
+            ..Default::default()
+        };
+        ai.mask_id = None;
+        self.doc.layers.push(EditLayer {
+            id,
+            label: if count == 1 {
+                "AI Sharpen".to_string()
+            } else {
+                format!("AI Sharpen {count}")
+            },
+            enabled,
+            mask_ids: masks,
+            mask_opacities: std::collections::HashMap::new(),
+            kind: EditLayerKind::AiSharpen(ai),
+        });
+        self.selected_layer_id = Some(id);
+        self.doc.layers.len() - 1
+    }
+
+    fn render_layers_editor(&mut self, ui: &mut egui::Ui) {
+        self.doc.ensure_layers();
+        self.ensure_selected_layer();
+
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("+ Develop Layer")
+                .on_hover_text("Add a new Develop adjustment layer")
+                .clicked()
+            {
+                self.add_develop_layer(None);
+                self.sync_legacy_from_layers();
+                self.mark_dirty_and_push_history_labeled(None, Some("Add Develop Layer"));
+            }
+            if ui
+                .button("+ AI Denoise")
+                .on_hover_text("Add a new AI Denoise layer")
+                .clicked()
+            {
+                self.add_ai_denoise_layer(None, true);
+                self.sync_legacy_from_layers();
+                self.mark_dirty_and_push_history_labeled(None, Some("Add AI Denoise Layer"));
+            }
+            if ui
+                .button("+ AI Sharpen")
+                .on_hover_text("Add a new AI Sharpen layer")
+                .clicked()
+            {
+                self.add_ai_sharpen_layer(None, true);
+                self.sync_legacy_from_layers();
+                self.mark_dirty_and_push_history_labeled(None, Some("Add AI Sharpen Layer"));
+            }
+        });
+
+        let len = self.doc.layers.len();
+        let mut swap_req: Option<(usize, usize)> = None;
+        let mut delete_idx: Option<usize> = None;
+        let mut toggle_changed = false;
+
+        for idx in 0..len {
+            let id = self.doc.layers[idx].id;
+            let selected = self.selected_layer_id == Some(id);
+            let mut enabled = self.doc.layers[idx].enabled;
+            let label = self.doc.layers[idx].label.clone();
+            let mask_summary = if self.doc.layers[idx].mask_ids.is_empty() {
+                "Whole Image".to_string()
+            } else {
+                let names: Vec<&str> = self.doc.layers[idx]
+                    .mask_ids
+                    .iter()
+                    .filter_map(|mid| {
+                        self.doc
+                            .masks
+                            .iter()
+                            .find(|m| m.id == *mid)
+                            .map(|m| m.label.as_str())
+                    })
+                    .collect();
+                if names.is_empty() {
+                    "Whole Image".to_string()
+                } else if names.len() == 1 {
+                    names[0].to_string()
+                } else {
+                    format!("{} +{}", names[0], names.len() - 1)
+                }
+            };
+
+            let is_renaming = self.renaming_layer_id == Some(id);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut enabled, "").changed() {
+                    self.doc.layers[idx].enabled = enabled;
+                    if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
+                        ai.enabled = enabled;
+                    } else if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
+                        ai.enabled = enabled;
+                    }
+                    toggle_changed = true;
+                }
+                if is_renaming {
+                    let mut rename_buf = self.doc.layers[idx].label.clone();
+                    let rename = ui.add(
+                        egui::TextEdit::singleline(&mut rename_buf)
+                            .hint_text("Layer name")
+                            .desired_width(115.0),
+                    );
+                    if rename.changed() {
+                        self.doc.layers[idx].label = rename_buf;
+                        let group = format!("layer_rename_{id}");
+                        self.mark_dirty_and_push_history_labeled(
+                            Some(&group),
+                            Some("Rename Layer"),
+                        );
+                    }
+                    if rename.lost_focus()
+                        || ui.input(|i| {
+                            i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)
+                        })
+                    {
+                        self.end_drag_if_any();
+                        self.renaming_layer_id = None;
+                    }
+                } else {
+                    let btn = if selected {
+                        egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
+                            .fill(Color32::from_rgb(37, 99, 235))
+                    } else {
+                        egui::Button::new(&label)
+                    };
+                    if ui.add(btn).clicked() {
+                        self.selected_layer_id = Some(id);
+                    }
+                }
+                let badge_color = if self.doc.layers[idx].mask_ids.is_empty() {
+                    Color32::from_rgb(148, 163, 184)
+                } else {
+                    Color32::from_rgb(134, 239, 172)
+                };
+                ui.label(RichText::new(mask_summary).size(10.5).color(badge_color));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(len > 1, egui::Button::new("🗑").small())
+                        .on_hover_text("Delete layer")
+                        .clicked()
+                    {
+                        delete_idx = Some(idx);
+                    }
+                    if ui
+                        .add_enabled(idx + 1 < len, egui::Button::new("↓").small())
+                        .on_hover_text("Move layer down")
+                        .clicked()
+                    {
+                        swap_req = Some((idx, idx + 1));
+                    }
+                    if ui
+                        .add_enabled(idx > 0, egui::Button::new("↑").small())
+                        .on_hover_text("Move layer up")
+                        .clicked()
+                    {
+                        swap_req = Some((idx, idx - 1));
+                    }
+                    let pencil_label = if is_renaming { "✓" } else { "✎" };
+                    let pencil_tip = if is_renaming {
+                        "Finish renaming layer"
+                    } else {
+                        "Rename layer"
+                    };
+                    if ui
+                        .add(egui::Button::new(pencil_label).small())
+                        .on_hover_text(pencil_tip)
+                        .clicked()
+                    {
+                        self.selected_layer_id = Some(id);
+                        if is_renaming {
+                            self.end_drag_if_any();
+                            self.renaming_layer_id = None;
+                        } else {
+                            self.renaming_layer_id = Some(id);
+                        }
+                    }
+                });
+            });
+        }
+
+        if toggle_changed {
+            self.sync_legacy_from_layers();
+            self.mark_dirty_and_push_history_labeled(None, Some("Toggle Layer"));
+        }
+        if let Some((a, b)) = swap_req {
+            self.doc.layers.swap(a, b);
+            self.sync_legacy_from_layers();
+            self.mark_dirty_and_push_history_labeled(None, Some("Reorder Layers"));
+        }
+        if let Some(idx) = delete_idx
+            && self.doc.layers.len() > 1
+        {
+            let removed = self.doc.layers.remove(idx);
+            if self.selected_layer_id == Some(removed.id) {
+                self.selected_layer_id = self.doc.layers.first().map(|l| l.id);
+            }
+            self.sync_legacy_from_layers();
+            self.mark_dirty_and_push_history_labeled(None, Some("Delete Layer"));
+        }
     }
 
     fn render_masks_editor(&mut self, ui: &mut egui::Ui) {
@@ -1314,28 +1938,39 @@ impl RawSuiteDevelopApp {
                 egui::Checkbox::new(&mut self.mask_overlay_outline_only, "Outline only"),
             )
             .on_hover_text("Show only the boundary outline of mask overlays");
-            let can_unselect =
-                !self.doc.masks.is_empty() && (self.has_checked_masks() || self.mask_editor_selected.is_some());
+            let selected_mask_ids = self.selected_layer_mask_ids();
+            let can_unselect = !self.doc.masks.is_empty()
+                && (!selected_mask_ids.is_empty() || self.mask_editor_selected.is_some());
             if ui
                 .add_enabled(can_unselect, egui::Button::new("Unselect All Masks"))
-                .on_hover_text("Uncheck all masks to apply edits to the whole image")
+                .on_hover_text("Uncheck all masks on the selected layer")
                 .clicked()
             {
                 let mut changed = false;
-                for mask in &mut self.doc.masks {
-                    if mask.enabled {
-                        mask.enabled = false;
-                        changed = true;
+                if let Some(layer_idx) = self.selected_layer_index()
+                    && !self.doc.layers[layer_idx].mask_ids.is_empty()
+                {
+                    self.doc.layers[layer_idx].mask_ids.clear();
+                    if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[layer_idx].kind {
+                        ai.mask_ids.clear();
+                        ai.mask_id = None;
+                    } else if let EditLayerKind::AiSharpen(ai) =
+                        &mut self.doc.layers[layer_idx].kind
+                    {
+                        ai.mask_ids.clear();
+                        ai.mask_id = None;
                     }
+                    changed = true;
                 }
                 self.mask_editor_selected = None;
                 self.mask_paint_mode = false;
                 self.mask_stroke_active = false;
                 if changed {
+                    self.sync_legacy_from_layers();
                     self.mark_dirty_and_push_history_labeled(None, Some("Unselect All Masks"));
                 }
             }
-            let checked_count = self.doc.masks.iter().filter(|m| m.enabled).count();
+            let checked_count = selected_mask_ids.len();
             if ui
                 .add_enabled(checked_count >= 2, egui::Button::new("Merge Checked"))
                 .on_hover_text("Merge all checked masks into a single combined mask")
@@ -1345,7 +1980,7 @@ impl RawSuiteDevelopApp {
                     .doc
                     .masks
                     .iter()
-                    .filter(|m| m.enabled)
+                    .filter(|m| selected_mask_ids.contains(&m.id))
                     .cloned()
                     .collect();
                 let (mut rw, mut rh) = checked_masks
@@ -1368,7 +2003,7 @@ impl RawSuiteDevelopApp {
                     .doc
                     .masks
                     .iter()
-                    .position(|m| m.enabled)
+                    .position(|m| selected_mask_ids.contains(&m.id))
                     .unwrap_or(0);
                 let new_id = self
                     .doc
@@ -1381,13 +2016,29 @@ impl RawSuiteDevelopApp {
                 if let Ok(merged) =
                     rawsuite_develop_core::mask::merge_mask_layers(&checked_masks, new_id, rw, rh)
                 {
-                    self.doc.masks.retain(|m| !m.enabled);
+                    let removed_ids: Vec<u64> = checked_masks.iter().map(|m| m.id).collect();
+                    self.doc.masks.retain(|m| !removed_ids.contains(&m.id));
                     let pos = insert_at.min(self.doc.masks.len());
                     self.doc.masks.insert(pos, merged);
+                    for layer in &mut self.doc.layers {
+                        let had_any = layer.mask_ids.iter().any(|id| removed_ids.contains(id));
+                        for rid in &removed_ids {
+                            layer.remove_mask_id(*rid);
+                        }
+                        if had_any && !layer.mask_ids.contains(&new_id) {
+                            layer.mask_ids.push(new_id);
+                            if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                                ai.mask_ids = layer.mask_ids.clone();
+                            } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                                ai.mask_ids = layer.mask_ids.clone();
+                            }
+                        }
+                    }
                     self.mask_editor_selected = Some(new_id);
                     self.mask_paint_mode = false;
                     self.mask_segment_mode = false;
                     self.mask_stroke_active = false;
+                    self.sync_legacy_from_layers();
                     self.mark_dirty_and_push_history_labeled(None, Some("Merge Masks"));
                 }
             }
@@ -1435,7 +2086,9 @@ impl RawSuiteDevelopApp {
             };
             let selected = self.mask_editor_selected == Some(id);
             let label = self.doc.masks[mask_index].label.clone();
-            let mut enabled = self.doc.masks[mask_index].enabled;
+            let mut enabled = self
+                .selected_layer_index()
+                .is_some_and(|lidx| self.doc.layers[lidx].mask_ids.contains(&id));
             let local_enabled = self.doc.masks[mask_index].local_adjustments_enabled
                 && self.doc.masks[mask_index].develop_override != DevelopParams::default();
             let mut select_mask = false;
@@ -1448,7 +2101,24 @@ impl RawSuiteDevelopApp {
             .show_header(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui.checkbox(&mut enabled, "").changed() {
-                        self.doc.masks[mask_index].enabled = enabled;
+                        if let Some(lidx) = self.selected_layer_index() {
+                            let layer = &mut self.doc.layers[lidx];
+                            if enabled {
+                                if !layer.mask_ids.contains(&id) {
+                                    layer.mask_ids.push(id);
+                                }
+                            } else {
+                                layer.mask_ids.retain(|&m| m != id);
+                            }
+                            if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                                ai.mask_ids = layer.mask_ids.clone();
+                                ai.mask_id = None;
+                            } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                                ai.mask_ids = layer.mask_ids.clone();
+                                ai.mask_id = None;
+                            }
+                            self.sync_legacy_from_layers();
+                        }
                         self.mark_dirty_and_push_history(None);
                     }
                     let name_btn = if selected {
@@ -2007,57 +2677,99 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn selected_layer_index(&self) -> Option<usize> {
+        self.selected_layer_id
+            .and_then(|id| self.doc.layers.iter().position(|l| l.id == id))
+            .or_else(|| (!self.doc.layers.is_empty()).then_some(0))
+    }
+
+    fn active_develop_layer_index(&self) -> Option<usize> {
+        if let Some(idx) = self.selected_layer_index()
+            && matches!(self.doc.layers[idx].kind, EditLayerKind::Develop(_))
+        {
+            return Some(idx);
+        }
+        self.doc
+            .layers
+            .iter()
+            .position(|l| matches!(l.kind, EditLayerKind::Develop(_)))
+    }
+
+    fn selected_layer_mask_ids(&self) -> Vec<u64> {
+        self.selected_layer_index()
+            .map(|idx| self.doc.layers[idx].mask_ids.clone())
+            .unwrap_or_default()
+    }
+
+    fn selected_develop_layer_mask_ids(&self) -> Vec<u64> {
+        self.active_develop_layer_index()
+            .map(|idx| self.doc.layers[idx].mask_ids.clone())
+            .unwrap_or_default()
+    }
+
+    fn layer_mask_badge(&self, layer_idx: Option<usize>) -> (Option<String>, Option<String>) {
+        let Some(idx) = layer_idx else {
+            return (None, None);
+        };
+        let names: Vec<String> = self.doc.layers[idx]
+            .mask_ids
+            .iter()
+            .filter_map(|id| {
+                self.doc
+                    .masks
+                    .iter()
+                    .find(|m| m.id == *id)
+                    .map(|m| m.label.clone())
+            })
+            .collect();
+        if names.is_empty() {
+            (None, None)
+        } else if names.len() == 1 {
+            (
+                Some(format!("• {}", names[0])),
+                Some(format!("Applied to mask: {}", names[0])),
+            )
+        } else {
+            let all = names.join(", ");
+            (
+                Some(format!("• {} +{}", names[0], names.len() - 1)),
+                Some(format!("Applied to masks: {all}")),
+            )
+        }
+    }
+
     fn has_checked_masks(&self) -> bool {
-        self.doc.masks.iter().any(|mask| mask.enabled)
+        !self.selected_develop_layer_mask_ids().is_empty()
     }
 
     fn checked_mask_count(&self) -> usize {
-        self.doc.masks.iter().filter(|mask| mask.enabled).count()
+        self.selected_develop_layer_mask_ids().len()
     }
 
     fn shared_f32_value(&self, reader: impl Fn(&DevelopParams) -> f32) -> Result<f32, ()> {
-        let mut checked = self.doc.masks.iter().filter(|mask| mask.enabled);
-        let Some(first) = checked.next() else {
-            return Ok(reader(&self.doc.develop));
-        };
-        let first_val = reader(&first.develop_override);
-        for mask in checked {
-            if (reader(&mask.develop_override) - first_val).abs() > 1e-4 {
-                return Err(());
-            }
-        }
-        Ok(first_val)
+        Ok(reader(self.active_develop_params()))
     }
 
     fn shared_tone_curve(&self) -> Option<Vec<[f32; 2]>> {
-        let mut checked = self.doc.masks.iter().filter(|mask| mask.enabled);
-        let Some(first) = checked.next() else {
-            return Some(self.doc.develop.tone_curve.clone());
-        };
-        for mask in checked {
-            if mask.develop_override.tone_curve != first.develop_override.tone_curve {
-                return None;
-            }
-        }
-        Some(first.develop_override.tone_curve.clone())
+        Some(self.active_develop_params().tone_curve.clone())
     }
 
     fn apply_develop_edit(&mut self, mut edit: impl FnMut(&mut DevelopParams)) {
-        if self.has_checked_masks() {
-            for mask in &mut self.doc.masks {
-                if mask.enabled {
-                    mask.local_adjustments_enabled = true;
-                    edit(&mut mask.develop_override);
-                }
-            }
-        } else {
-            edit(&mut self.doc.develop);
+        if let Some(idx) = self.active_develop_layer_index()
+            && let EditLayerKind::Develop(params) = &mut self.doc.layers[idx].kind
+        {
+            edit(params);
+            self.sync_legacy_from_layers();
+            return;
         }
+        edit(&mut self.doc.develop);
     }
 
     fn active_develop_params(&self) -> &DevelopParams {
-        if let Some(first) = self.doc.masks.iter().find(|mask| mask.enabled) {
-            return &first.develop_override;
+        if let Some(idx) = self.active_develop_layer_index()
+            && let EditLayerKind::Develop(params) = &self.doc.layers[idx].kind
+        {
+            return params;
         }
         &self.doc.develop
     }
@@ -2215,14 +2927,22 @@ fn section_header_label(ui: &mut egui::Ui, title: &str) -> egui::Response {
     ui.label(RichText::new(title).strong().size(14.5))
 }
 
-fn section_header_label_with_mask(
+fn section_header_with_indicators(
     ui: &mut egui::Ui,
     title: &str,
+    edit_badge: Option<&str>,
     mask_badge: Option<&str>,
     mask_tooltip: Option<&str>,
 ) -> egui::Response {
     ui.horizontal(|ui| {
         let resp = section_header_label(ui, title);
+        if let Some(edit) = edit_badge {
+            ui.label(
+                RichText::new(edit)
+                    .size(11.0)
+                    .color(Color32::from_rgb(96, 165, 250)),
+            );
+        }
         if let Some(badge) = mask_badge {
             let badge_resp = ui.label(
                 RichText::new(badge)

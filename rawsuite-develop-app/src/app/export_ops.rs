@@ -20,62 +20,29 @@ impl RawSuiteDevelopApp {
         let gpu_ctx = ctx.clone();
         let raw = Arc::clone(&loaded.raw);
         let source_path = loaded.path.clone();
-        let mut ai_params = self.doc.develop.ai_denoise.clone();
-        ai_params.model_id = self.settings.ai_denoise_model_id.clone();
-        let mut ai_sharpen_params = self.doc.develop.ai_sharpen.clone();
-        ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
-        let use_gpu_for_ai_denoise =
-            self.has_hardware_gpu && self.settings.use_gpu_for_ai_denoise;
-        let use_gpu_for_ai_sharpen =
-            self.has_hardware_gpu && self.settings.use_gpu_for_ai_sharpen;
-        let masks = self.doc.masks.clone();
-        let crop = self.doc.crop.clone();
-        let global_develop = self.doc.develop.clone();
-        let tone_mapper = self.doc.tone_mapper;
-        let working_space = self.settings.working_space;
-        if ai_params.enabled && !is_supported_ai_denoise_model_id(&ai_params.model_id) {
-            self.show_toast(
-                format!(
-                    "This edit requires unavailable AI model '{}'.",
-                    ai_params.model_id
-                ),
-                true,
-            );
-            return false;
-        }
-        if ai_sharpen_params.enabled && !is_supported_ai_sharpen_model_id(&ai_sharpen_params.model_id)
-        {
-            self.show_toast(
-                format!(
-                    "This edit requires unavailable AI model '{}'.",
-                    ai_sharpen_params.model_id
-                ),
-                true,
-            );
-            return false;
-        }
-        let ai_mask_layers = match ai_denoise_mask_layers(&ai_params, &self.doc.masks) {
-            Ok(mask_layers) => mask_layers,
-            Err(error) if ai_params.enabled => {
+        let mut doc_for_export = self.doc.clone();
+        doc_for_export.ensure_layers();
+        let ai_stages = match build_ai_stages_for_doc(
+            &doc_for_export,
+            self.has_hardware_gpu,
+            &self.settings,
+        ) {
+            Ok(stages) => stages,
+            Err(error) => {
                 self.show_toast(error, true);
                 return false;
             }
-            Err(_) => Vec::new(),
         };
-        let sharpen_mask_ids = ai_sharpen_params.effective_mask_ids();
-        let ai_sharpen_mask_layers =
-            match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
-                Ok(mask_layers) => mask_layers,
-                Err(error) if ai_sharpen_params.enabled => {
-                    self.show_toast(error, true);
-                    return false;
-                }
-                Err(_) => Vec::new(),
-            };
+        let masks = doc_for_export.masks.clone();
+        let crop = doc_for_export.crop.clone();
+        let tone_mapper = doc_for_export.tone_mapper;
+        let working_space = self.settings.working_space;
+        let layers = doc_for_export.layers.clone();
+        let base_develop = doc_for_export.effective_base_develop();
         let out_path_buf = out_path.to_path_buf();
         let tile_size = self.settings.export_tile_size;
         let uniforms = DevelopUniforms::from_params(
-            &self.doc.develop,
+            &base_develop,
             &self.doc.crop,
             self.doc.tone_mapper,
             self.settings.working_space,
@@ -89,15 +56,11 @@ impl RawSuiteDevelopApp {
             source_path,
             out_path_buf,
             overwrite_existing: true,
-            ai_params,
-            ai_sharpen_params,
-            use_gpu_for_ai_denoise,
-            use_gpu_for_ai_sharpen,
-            ai_mask_layers,
-            ai_sharpen_mask_layers,
+            ai_stages,
+            layers,
             masks,
             crop,
-            global_develop,
+            global_develop: base_develop,
             tone_mapper,
             working_space,
             tile_size,
@@ -128,12 +91,8 @@ impl RawSuiteDevelopApp {
             source_path,
             mut out_path_buf,
             overwrite_existing,
-            ai_params,
-            ai_sharpen_params,
-            use_gpu_for_ai_denoise,
-            use_gpu_for_ai_sharpen,
-            ai_mask_layers,
-            ai_sharpen_mask_layers,
+            ai_stages,
+            layers,
             masks,
             crop,
             global_develop,
@@ -205,91 +164,65 @@ impl RawSuiteDevelopApp {
                         raw.height,
                     )
                 });
-                let xyz = if ai_params.enabled || ai_sharpen_params.enabled {
+                let has_ai_stages = !ai_stages.is_empty();
+                let xyz = if has_ai_stages {
                     (|| {
                         let mut linear_rgb = raw.data.clone();
-                        if ai_params.enabled {
-                            if let Ok(mut prog) = export_progress.lock() {
-                                *prog = ExportProgress {
-                                    stage: "AI Denoise",
-                                    completed: 0,
-                                    total: 1,
-                                    stage_started_at: Instant::now(),
-                                };
-                            }
-                            egui_ctx.request_repaint();
-                            let denoised_rgb = ai_worker::run_ai_denoise(
-                                &ai_params.model_id,
-                                use_gpu_for_ai_denoise,
-                                &linear_rgb,
-                                raw.width,
-                                raw.height,
-                                ai_params.strength,
-                                &cancel,
-                                &mut |completed, total| {
-                                    if let Ok(mut prog) = export_progress.lock() {
-                                        prog.completed = completed;
-                                        prog.total = total;
-                                    }
-                                    egui_ctx.request_repaint();
-                                },
-                            )?;
-                            linear_rgb = if !ai_mask_layers.is_empty() {
-                                let pairs: Vec<(MaskLayer, f32)> = ai_mask_layers
-                                    .iter()
-                                    .map(|m| (m.clone(), ai_params.mask_opacity(m.id)))
-                                    .collect();
-                                let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
-                                    &pairs,
-                                    raw.width,
-                                    raw.height,
-                                )?;
-                                apply_masked_rgb(&linear_rgb, &denoised_rgb, &mask)
-                                    .map_err(|error| error.to_string())?
+                        for stage in &ai_stages {
+                            let stage_label = if stage.is_sharpen {
+                                "AI Sharpen"
                             } else {
-                                denoised_rgb
+                                "AI Denoise"
                             };
-                        }
-                        if ai_sharpen_params.enabled {
                             if let Ok(mut prog) = export_progress.lock() {
                                 *prog = ExportProgress {
-                                    stage: "AI Sharpen",
+                                    stage: stage_label,
                                     completed: 0,
                                     total: 1,
                                     stage_started_at: Instant::now(),
                                 };
                             }
                             egui_ctx.request_repaint();
-                            let sharpened_rgb = ai_worker::run_ai_sharpen(
-                                &ai_sharpen_params.model_id,
-                                use_gpu_for_ai_sharpen,
-                                &linear_rgb,
-                                raw.width,
-                                raw.height,
-                                ai_sharpen_params.strength,
-                                &cancel,
-                                &mut |completed, total| {
-                                    if let Ok(mut prog) = export_progress.lock() {
-                                        prog.completed = completed;
-                                        prog.total = total;
-                                    }
-                                    egui_ctx.request_repaint();
-                                },
-                            )?;
-                            linear_rgb = if !ai_sharpen_mask_layers.is_empty() {
-                                let pairs: Vec<(MaskLayer, f32)> = ai_sharpen_mask_layers
-                                    .iter()
-                                    .map(|m| (m.clone(), ai_sharpen_params.mask_opacity(m.id)))
-                                    .collect();
+                            let mut on_prog = |completed, total| {
+                                if let Ok(mut prog) = export_progress.lock() {
+                                    prog.completed = completed;
+                                    prog.total = total;
+                                }
+                                egui_ctx.request_repaint();
+                            };
+                            let processed_rgb = if stage.is_sharpen {
+                                ai_worker::run_ai_sharpen(
+                                    &stage.model_id,
+                                    stage.use_gpu,
+                                    &linear_rgb,
+                                    raw.width,
+                                    raw.height,
+                                    stage.strength,
+                                    &cancel,
+                                    &mut on_prog,
+                                )?
+                            } else {
+                                ai_worker::run_ai_denoise(
+                                    &stage.model_id,
+                                    stage.use_gpu,
+                                    &linear_rgb,
+                                    raw.width,
+                                    raw.height,
+                                    stage.strength,
+                                    &cancel,
+                                    &mut on_prog,
+                                )?
+                            };
+                            linear_rgb = if !stage.masks.is_empty() {
                                 let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
-                                    &pairs,
+                                    &stage.masks,
                                     raw.width,
                                     raw.height,
                                 )?;
-                                apply_masked_rgb(&linear_rgb, &sharpened_rgb, &mask)
+                                apply_masked_rgb(&linear_rgb, &processed_rgb, &mask)
                                     .map_err(|error| error.to_string())?
                             } else {
-                                sharpened_rgb
+                                processed_rgb
                             };
                         }
                         raw.linear_rgb_to_xyz_rgba_f32(&linear_rgb)
@@ -301,7 +234,7 @@ impl RawSuiteDevelopApp {
                     Err(error) => (
                         raw.width,
                         raw.height,
-                        Some(if ai_params.enabled || ai_sharpen_params.enabled {
+                        Some(if has_ai_stages {
                             format!("AI export failed: {error}")
                         } else {
                             format!("Export preparation failed: {error}")
@@ -338,24 +271,43 @@ impl RawSuiteDevelopApp {
                                     )
                                     .map_err(|error| error.to_string())?;
                                 let default_develop = DevelopParams::default();
-                                for mask in masks
+                                for layer in layers
                                     .iter()
-                                    .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
+                                    .filter(|l| l.enabled && !l.mask_ids.is_empty())
                                 {
+                                    let EditLayerKind::Develop(layer_params) = &layer.kind else {
+                                        continue;
+                                    };
+                                    if *layer_params == default_develop {
+                                        continue;
+                                    }
                                     if cancel.load(Ordering::Relaxed) {
                                         return Err("Export cancelled.".to_string());
                                     }
-                                    let coverage = rasterize_mask_layer_for_output(
-                                        mask,
+                                    let mask_pairs: Vec<(&MaskLayer, f32)> = layer
+                                        .mask_ids
+                                        .iter()
+                                        .filter_map(|id| {
+                                            masks
+                                                .iter()
+                                                .find(|m| m.id == *id)
+                                                .map(|m| (m, layer.mask_opacity(*id)))
+                                        })
+                                        .collect();
+                                    if mask_pairs.is_empty() {
+                                        continue;
+                                    }
+                                    let coverage = combine_output_masks_coverage(
+                                        &mask_pairs,
                                         raw.width,
                                         raw.height,
                                         prepared.width,
                                         prepared.height,
                                         &crop,
-                                    )
-                                    .map_err(|error| error.to_string())?;
+                                        None,
+                                    )?;
                                     let effective_develop =
-                                        combine_develop_params(&global_develop, &mask.develop_override);
+                                        combine_develop_params(&global_develop, layer_params);
                                     let local_uniforms = DevelopUniforms::from_params(
                                         &effective_develop,
                                         &crop,
@@ -372,11 +324,12 @@ impl RawSuiteDevelopApp {
                                             &local_uniforms,
                                         )
                                         .map_err(|error| error.to_string())?;
-                                    if local.width != rendered.width || local.height != rendered.height
+                                    if local.width != rendered.width
+                                        || local.height != rendered.height
                                     {
                                         return Err(format!(
-                                            "Local mask '{}' rendered at unexpected dimensions.",
-                                            mask.label
+                                            "Layer '{}' rendered at unexpected dimensions.",
+                                            layer.label
                                         ));
                                     }
                                     rendered.rgba8 =
@@ -669,24 +622,11 @@ impl RawSuiteDevelopApp {
                     meta.iso,
                 )
             };
-            let mut ai_params = doc.develop.ai_denoise.clone();
-            ai_params.model_id = self.settings.ai_denoise_model_id.clone();
-            let mut ai_sharpen_params = doc.develop.ai_sharpen.clone();
-            ai_sharpen_params.model_id = self.settings.ai_sharpen_model_id.clone();
-            if ai_params.enabled && !is_supported_ai_denoise_model_id(&ai_params.model_id) {
-                ai_params.enabled = false;
-            }
-            if ai_sharpen_params.enabled
-                && !is_supported_ai_sharpen_model_id(&ai_sharpen_params.model_id)
-            {
-                ai_sharpen_params.enabled = false;
-            }
-            let ai_mask_layers = ai_denoise_mask_layers(&ai_params, &doc.masks).unwrap_or_default();
-            let sharpen_mask_ids = ai_sharpen_params.effective_mask_ids();
-            let ai_sharpen_mask_layers =
-                ai_mask_layers_for_ids(&sharpen_mask_ids, &doc.masks, "AI Sharpen")
-                    .unwrap_or_default();
-
+            let mut doc = doc;
+            doc.ensure_layers();
+            let ai_stages = build_ai_stages_for_doc(&doc, self.has_hardware_gpu, &self.settings)
+                .unwrap_or_default();
+            let base_develop = doc.effective_base_develop();
             let raw_opt = if is_loaded {
                 self.loaded.as_ref().map(|l| Arc::clone(&l.raw))
             } else {
@@ -694,7 +634,7 @@ impl RawSuiteDevelopApp {
             };
             let uniforms = raw_opt.as_ref().map(|raw| {
                 DevelopUniforms::from_params(
-                    &doc.develop,
+                    &base_develop,
                     &doc.crop,
                     doc.tone_mapper,
                     self.settings.working_space,
@@ -710,17 +650,11 @@ impl RawSuiteDevelopApp {
                 source_path,
                 out_path_buf,
                 overwrite_existing,
-                ai_params,
-                ai_sharpen_params,
-                use_gpu_for_ai_denoise: self.has_hardware_gpu
-                    && self.settings.use_gpu_for_ai_denoise,
-                use_gpu_for_ai_sharpen: self.has_hardware_gpu
-                    && self.settings.use_gpu_for_ai_sharpen,
-                ai_mask_layers,
-                ai_sharpen_mask_layers,
+                ai_stages,
+                layers: doc.layers,
                 masks: doc.masks,
                 crop: doc.crop,
-                global_develop: doc.develop,
+                global_develop: base_develop,
                 tone_mapper: doc.tone_mapper,
                 working_space: self.settings.working_space,
                 tile_size: self.settings.export_tile_size,

@@ -21,11 +21,11 @@ use rawsuite_develop_core::{
     AppSettings, BackdropMode, BrushStroke, ColorLabel, is_supported_ai_denoise_model_id,
     is_supported_ai_sharpen_model_id,
     CropParams,
-    CropRegion, DevelopParams, EditDocument, ExportFormatKind, ExportTargetDirMode,
-    ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
-    ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
-    apply_masked_rgba8, combine_develop_params, compress_mask_raster, default_tone_curve,
-    eval_tone_curve, output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output,
+    CropRegion, DevelopParams, EditDocument, EditLayer, EditLayerKind, ExportFormatKind,
+    ExportTargetDirMode, ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot,
+    SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace,
+    apply_masked_rgb, apply_masked_rgba8, combine_develop_params, compress_mask_raster,
+    default_tone_curve, eval_tone_curve, output_uv_to_source_uv, rasterize_mask_layer,
     rasterize_mask_layer_for_output_with_center,
 };
 use rawsuite_develop_gpu::{
@@ -99,6 +99,7 @@ fn mask_has_active_local_edits(mask: &MaskLayer, default_develop: &DevelopParams
     mask.enabled && mask.local_adjustments_enabled && mask.develop_override != *default_develop
 }
 
+#[cfg(test)]
 fn ai_denoise_mask_layers(
     params: &rawsuite_develop_core::AiDenoiseParams,
     masks: &[MaskLayer],
@@ -153,6 +154,115 @@ fn upload_mask_coverage(
         },
     );
     Ok(texture)
+}
+
+fn combine_output_masks_coverage(
+    masks: &[(&MaskLayer, f32)],
+    source_w: u32,
+    source_h: u32,
+    out_w: u32,
+    out_h: u32,
+    crop: &CropParams,
+    rotation_center: Option<[f32; 2]>,
+) -> Result<Vec<u8>, String> {
+    let mut combined: Option<Vec<u8>> = None;
+    for &(mask, opacity) in masks {
+        let mut cov = rasterize_mask_layer_for_output_with_center(
+            mask,
+            source_w,
+            source_h,
+            out_w,
+            out_h,
+            crop,
+            rotation_center,
+        )
+        .map_err(|e| e.to_string())?;
+        let op = opacity.clamp(0.0, 1.0);
+        if (op - 1.0).abs() > 1e-4 {
+            for v in &mut cov {
+                *v = ((*v as f32) * op).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        if let Some(acc) = &mut combined {
+            for (dst, &src) in acc.iter_mut().zip(cov.iter()) {
+                if src > *dst {
+                    *dst = src;
+                }
+            }
+        } else {
+            combined = Some(cov);
+        }
+    }
+    Ok(combined.unwrap_or_else(|| vec![0; out_w as usize * out_h as usize]))
+}
+
+fn build_ai_stages_for_doc(
+    doc: &EditDocument,
+    has_hardware_gpu: bool,
+    settings: &AppSettings,
+) -> Result<Vec<ai_worker::AiStageEntry>, String> {
+    let mut stages = Vec::new();
+    for layer in &doc.layers {
+        if !layer.enabled {
+            continue;
+        }
+        match &layer.kind {
+            EditLayerKind::AiDenoise(ai) if ai.enabled => {
+                if !is_supported_ai_denoise_model_id(&ai.model_id) {
+                    return Err(format!(
+                        "This edit requires AI model '{}', which is not available in this app version.",
+                        ai.model_id
+                    ));
+                }
+                if !ai.strength.is_finite() || !(0.0..=20.0).contains(&ai.strength) {
+                    return Err("AI Denoise strength must be between 0 and 2000%.".into());
+                }
+                let mask_layers = ai_mask_layers_for_ids(&layer.mask_ids, &doc.masks, "AI Denoise")?;
+                let masks = mask_layers
+                    .into_iter()
+                    .map(|m| {
+                        let op = layer.mask_opacity(m.id);
+                        (m, op)
+                    })
+                    .collect();
+                stages.push(ai_worker::AiStageEntry {
+                    is_sharpen: false,
+                    use_gpu: has_hardware_gpu && settings.use_gpu_for_ai_denoise,
+                    model_id: ai.model_id.clone(),
+                    strength: ai.strength,
+                    masks,
+                });
+            }
+            EditLayerKind::AiSharpen(ai) if ai.enabled => {
+                if !is_supported_ai_sharpen_model_id(&ai.model_id) {
+                    return Err(format!(
+                        "This edit requires AI model '{}', which is not available in this app version.",
+                        ai.model_id
+                    ));
+                }
+                if !ai.strength.is_finite() || !(0.0..=5.0).contains(&ai.strength) {
+                    return Err("AI Sharpen strength must be between 0 and 500%.".into());
+                }
+                let mask_layers = ai_mask_layers_for_ids(&layer.mask_ids, &doc.masks, "AI Sharpen")?;
+                let masks = mask_layers
+                    .into_iter()
+                    .map(|m| {
+                        let op = layer.mask_opacity(m.id);
+                        (m, op)
+                    })
+                    .collect();
+                stages.push(ai_worker::AiStageEntry {
+                    is_sharpen: true,
+                    use_gpu: has_hardware_gpu && settings.use_gpu_for_ai_sharpen,
+                    model_id: ai.model_id.clone(),
+                    strength: ai.strength,
+                    masks,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(stages)
 }
 
 fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
@@ -280,12 +390,8 @@ struct QueuedExportJob {
     gpu_ctx: GpuContext,
     raw: Option<Arc<RawImage>>,
     source_path: PathBuf,
-    ai_params: rawsuite_develop_core::AiDenoiseParams,
-    ai_sharpen_params: rawsuite_develop_core::AiSharpenParams,
-    use_gpu_for_ai_denoise: bool,
-    use_gpu_for_ai_sharpen: bool,
-    ai_mask_layers: Vec<MaskLayer>,
-    ai_sharpen_mask_layers: Vec<MaskLayer>,
+    ai_stages: Vec<ai_worker::AiStageEntry>,
+    layers: Vec<EditLayer>,
     masks: Vec<MaskLayer>,
     crop: CropParams,
     global_develop: DevelopParams,
@@ -298,21 +404,8 @@ struct QueuedExportJob {
 #[derive(PartialEq, Eq)]
 struct AiPreviewKey {
     path: PathBuf,
-    use_gpu_denoise: bool,
-    use_gpu_sharpen: bool,
-    enabled: bool,
-    strength_bits: u32,
-    model_id: String,
     region: Option<ai_worker::PreviewRegion>,
-    mask_ids: Vec<u64>,
-    mask_revisions: Vec<u64>,
-    mask_opacities: Vec<u32>,
-    sharpen_enabled: bool,
-    sharpen_strength_bits: u32,
-    sharpen_model_id: String,
-    sharpen_mask_ids: Vec<u64>,
-    sharpen_mask_revisions: Vec<u64>,
-    sharpen_mask_opacities: Vec<u32>,
+    stage_keys: Vec<ai_worker::AiStageCacheKey>,
 }
 
 enum DecodeRequest {
@@ -511,6 +604,8 @@ pub struct RawSuiteDevelopApp {
     crop_drag_aspect: Option<f32>,
     crop_fit_pending: bool,
     active_curve_point: Option<usize>,
+    selected_layer_id: Option<u64>,
+    renaming_layer_id: Option<u64>,
     mask_editor_selected: Option<u64>,
     mask_paint_mode: bool,
     mask_segment_mode: bool,
@@ -789,6 +884,8 @@ impl RawSuiteDevelopApp {
             crop_drag_aspect: None,
             crop_fit_pending: false,
             active_curve_point: None,
+            selected_layer_id: None,
+            renaming_layer_id: None,
             mask_editor_selected: None,
             mask_paint_mode: false,
             mask_segment_mode: false,
@@ -1348,6 +1445,9 @@ impl RawSuiteDevelopApp {
         self.doc.masks.remove(mask_index);
         self.doc.develop.ai_denoise.remove_mask_id(id);
         self.doc.develop.ai_sharpen.remove_mask_id(id);
+        for layer in &mut self.doc.layers {
+            layer.remove_mask_id(id);
+        }
         if self.mask_editor_selected == Some(id) {
             self.mask_editor_selected = None;
             self.mask_paint_mode = false;
@@ -1482,6 +1582,8 @@ impl RawSuiteDevelopApp {
         let mut doc = empty_doc(demo_path.clone());
         doc.tone_mapper = self.settings.default_tone_mapper;
         self.doc = doc.clone();
+        self.doc.ensure_layers();
+        self.ensure_selected_layer();
         self.doc_dirty = false;
         self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned()
         {
@@ -1551,6 +1653,8 @@ impl RawSuiteDevelopApp {
             }
 
         self.doc = doc.clone();
+        self.doc.ensure_layers();
+        self.ensure_selected_layer();
         self.doc_dirty = false;
         self.history = if let Some(cached_hist) = self.history_cache.get(&doc.source_path).cloned()
         {
@@ -1981,94 +2085,24 @@ impl RawSuiteDevelopApp {
             return;
         }
 
-        let params = self.doc.develop.ai_denoise.clone();
-        let sharpen_params = self.doc.develop.ai_sharpen.clone();
-        let any_enabled = params.enabled || sharpen_params.enabled;
-        let denoise_mask_ids = params.effective_mask_ids();
-        let sharpen_mask_ids = sharpen_params.effective_mask_ids();
-        let denoise_mask_revisions = denoise_mask_ids
-            .iter()
-            .map(|mask_id| {
-                let m = self.doc.masks.iter().find(|mask| mask.id == *mask_id);
-                mask_layer_revision(m)
-            })
-            .collect();
-        let sharpen_mask_revisions = sharpen_mask_ids
-            .iter()
-            .map(|mask_id| {
-                let m = self.doc.masks.iter().find(|mask| mask.id == *mask_id);
-                mask_layer_revision(m)
-            })
-            .collect();
-        let denoise_model_id = self.settings.ai_denoise_model_id.clone();
-        let sharpen_model_id = self.settings.ai_sharpen_model_id.clone();
+        self.doc.ensure_layers();
+        let stages = match build_ai_stages_for_doc(&self.doc, self.has_hardware_gpu, &self.settings)
+        {
+            Ok(stages) => stages,
+            Err(error) => {
+                self.ai_preview_error = Some(error);
+                return;
+            }
+        };
+        let any_enabled = !stages.is_empty();
         let key = AiPreviewKey {
             path: path.clone(),
-            use_gpu_denoise: self.has_hardware_gpu && self.settings.use_gpu_for_ai_denoise,
-            use_gpu_sharpen: self.has_hardware_gpu && self.settings.use_gpu_for_ai_sharpen,
-            enabled: params.enabled,
-            strength_bits: if params.enabled {
-                params.strength.to_bits()
-            } else {
-                0
-            },
-            model_id: if params.enabled {
-                denoise_model_id.clone()
-            } else {
-                String::new()
-            },
             region: if any_enabled {
                 self.ai_view_region
             } else {
                 None
             },
-            mask_ids: if params.enabled {
-                denoise_mask_ids.clone()
-            } else {
-                Vec::new()
-            },
-            mask_revisions: if params.enabled {
-                denoise_mask_revisions
-            } else {
-                Vec::new()
-            },
-            mask_opacities: if params.enabled {
-                denoise_mask_ids
-                    .iter()
-                    .map(|id| params.mask_opacity(*id).to_bits())
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            sharpen_enabled: sharpen_params.enabled,
-            sharpen_strength_bits: if sharpen_params.enabled {
-                sharpen_params.strength.to_bits()
-            } else {
-                0
-            },
-            sharpen_model_id: if sharpen_params.enabled {
-                sharpen_model_id.clone()
-            } else {
-                String::new()
-            },
-            sharpen_mask_ids: if sharpen_params.enabled {
-                sharpen_mask_ids.clone()
-            } else {
-                Vec::new()
-            },
-            sharpen_mask_revisions: if sharpen_params.enabled {
-                sharpen_mask_revisions
-            } else {
-                Vec::new()
-            },
-            sharpen_mask_opacities: if sharpen_params.enabled {
-                sharpen_mask_ids
-                    .iter()
-                    .map(|id| sharpen_params.mask_opacity(*id).to_bits())
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            stage_keys: stages.iter().map(ai_worker::AiStageEntry::cache_key).collect(),
         };
         if !self.settings.auto_ai_preview && !self.ai_manual_trigger {
             if !any_enabled {
@@ -2131,71 +2165,6 @@ impl RawSuiteDevelopApp {
             }
             return;
         }
-        let denoise = if params.enabled {
-            if !is_supported_ai_denoise_model_id(&denoise_model_id) {
-                self.ai_preview_error = Some(format!(
-                    "This edit requires AI model '{}', which is not available in this app version.",
-                    denoise_model_id
-                ));
-                return;
-            }
-            if !params.strength.is_finite() || !(0.0..=20.0).contains(&params.strength) {
-                self.ai_preview_error =
-                    Some("AI Denoise strength must be between 0 and 2000%.".into());
-                return;
-            }
-            match ai_denoise_mask_layers(&params, &self.doc.masks) {
-                Ok(mask_layers) => {
-                    let pairs = mask_layers
-                        .into_iter()
-                        .map(|m| {
-                            let op = params.mask_opacity(m.id);
-                            (m, op)
-                        })
-                        .collect();
-                    Some((denoise_model_id, params.strength, pairs))
-                }
-                Err(error) => {
-                    self.ai_preview_error = Some(error);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        let sharpen = if sharpen_params.enabled {
-            if !is_supported_ai_sharpen_model_id(&sharpen_model_id) {
-                self.ai_preview_error = Some(format!(
-                    "This edit requires AI model '{}', which is not available in this app version.",
-                    sharpen_model_id
-                ));
-                return;
-            }
-            if !sharpen_params.strength.is_finite() || !(0.0..=5.0).contains(&sharpen_params.strength)
-            {
-                self.ai_preview_error =
-                    Some("AI Sharpen strength must be between 0 and 500%.".into());
-                return;
-            }
-            match ai_mask_layers_for_ids(&sharpen_mask_ids, &self.doc.masks, "AI Sharpen") {
-                Ok(mask_layers) => {
-                    let pairs = mask_layers
-                        .into_iter()
-                        .map(|m| {
-                            let op = sharpen_params.mask_opacity(m.id);
-                            (m, op)
-                        })
-                        .collect();
-                    Some((sharpen_model_id, sharpen_params.strength, pairs))
-                }
-                Err(error) => {
-                    self.ai_preview_error = Some(error);
-                    return;
-                }
-            }
-        } else {
-            None
-        };
         let Some(region) = self.ai_view_region else {
             return;
         };
@@ -2211,10 +2180,7 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge,
             region,
-            use_gpu_denoise: self.has_hardware_gpu && self.settings.use_gpu_for_ai_denoise,
-            use_gpu_sharpen: self.has_hardware_gpu && self.settings.use_gpu_for_ai_sharpen,
-            denoise,
-            sharpen,
+            stages,
             cancel,
         };
         if let Err(error) = self.ai_tx.send(request) {
@@ -2342,8 +2308,9 @@ impl RawSuiteDevelopApp {
             } else {
                 self.doc.crop.clone()
             };
+            let base_develop = self.doc.effective_base_develop();
             let mut uniforms = DevelopUniforms::from_params(
-                &self.doc.develop,
+                &base_develop,
                 &crop_for_preview,
                 self.doc.tone_mapper,
                 self.settings.working_space,
@@ -2395,32 +2362,37 @@ impl RawSuiteDevelopApp {
                     .crop_mode
                     .then_some([uniforms.rot_center_x, uniforms.rot_center_y]);
                 let default_develop = DevelopParams::default();
-                for mask in self
-                    .doc
-                    .masks
-                    .iter()
-                    .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
-                {
-                    let coverage = match rasterize_mask_layer_for_output_with_center(
-                        mask,
-                        loaded.proxy_w,
-                        loaded.proxy_h,
-                        loaded.proxy_w,
-                        loaded.proxy_h,
-                        &crop_for_preview,
-                        mask_rotation_center,
-                    ) {
-                        Ok(coverage) => coverage,
-                        Err(error) => {
-                            local_render_error = Some(format!(
-                                "Could not render local mask '{}': {error}",
-                                mask.label
-                            ));
-                            break;
-                        }
-                    };
-                    let mask_texture =
-                        match upload_mask_coverage(ctx, loaded.proxy_w, loaded.proxy_h, &coverage) {
+                if self.doc.layers.is_empty() {
+                    for mask in self
+                        .doc
+                        .masks
+                        .iter()
+                        .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
+                    {
+                        let coverage = match rasterize_mask_layer_for_output_with_center(
+                            mask,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            &crop_for_preview,
+                            mask_rotation_center,
+                        ) {
+                            Ok(coverage) => coverage,
+                            Err(error) => {
+                                local_render_error = Some(format!(
+                                    "Could not render local mask '{}': {error}",
+                                    mask.label
+                                ));
+                                break;
+                            }
+                        };
+                        let mask_texture = match upload_mask_coverage(
+                            ctx,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            &coverage,
+                        ) {
                             Ok(texture) => texture,
                             Err(error) => {
                                 local_render_error = Some(format!(
@@ -2430,40 +2402,137 @@ impl RawSuiteDevelopApp {
                                 break;
                             }
                         };
-                    let local_texture = create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
-                    let effective_develop =
-                        combine_develop_params(&self.doc.develop, &mask.develop_override);
-                    let mut local_uniforms = DevelopUniforms::from_params(
-                        &effective_develop,
-                        &crop_for_preview,
-                        self.doc.tone_mapper,
-                        self.settings.working_space,
-                        loaded.proxy_w,
-                        loaded.proxy_h,
-                    );
-                    local_uniforms.crop_rect = uniforms.crop_rect;
-                    local_uniforms.rotation_rad = uniforms.rotation_rad;
-                    local_uniforms.rot_center_x = uniforms.rot_center_x;
-                    local_uniforms.rot_center_y = uniforms.rot_center_y;
-                    local_uniforms.scale_x = uniforms.scale_x;
-                    local_uniforms.scale_y = uniforms.scale_y;
-                    local_uniforms.shear_x = uniforms.shear_x;
-                    local_uniforms.shear_y = uniforms.shear_y;
-                    local_uniforms.clipping_overlay = uniforms.clipping_overlay;
-                    local_uniforms.focus_peaking = uniforms.focus_peaking;
-                    pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
-                    let composite_texture =
-                        create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
-                    compositor.execute(
-                        ctx,
-                        composed_output.as_ref().unwrap_or(&loaded.output_tex),
-                        &local_texture,
-                        &mask_texture,
-                        &composite_texture,
-                        loaded.proxy_w,
-                        loaded.proxy_h,
-                    );
-                    composed_output = Some(composite_texture);
+                        let local_texture =
+                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        let effective_develop =
+                            combine_develop_params(&base_develop, &mask.develop_override);
+                        let mut local_uniforms = DevelopUniforms::from_params(
+                            &effective_develop,
+                            &crop_for_preview,
+                            self.doc.tone_mapper,
+                            self.settings.working_space,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                        );
+                        local_uniforms.crop_rect = uniforms.crop_rect;
+                        local_uniforms.rotation_rad = uniforms.rotation_rad;
+                        local_uniforms.rot_center_x = uniforms.rot_center_x;
+                        local_uniforms.rot_center_y = uniforms.rot_center_y;
+                        local_uniforms.scale_x = uniforms.scale_x;
+                        local_uniforms.scale_y = uniforms.scale_y;
+                        local_uniforms.shear_x = uniforms.shear_x;
+                        local_uniforms.shear_y = uniforms.shear_y;
+                        local_uniforms.clipping_overlay = uniforms.clipping_overlay;
+                        local_uniforms.focus_peaking = uniforms.focus_peaking;
+                        pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
+                        let composite_texture =
+                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        compositor.execute(
+                            ctx,
+                            composed_output.as_ref().unwrap_or(&loaded.output_tex),
+                            &local_texture,
+                            &mask_texture,
+                            &composite_texture,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                        );
+                        composed_output = Some(composite_texture);
+                    }
+                } else {
+                    for layer in self
+                        .doc
+                        .layers
+                        .iter()
+                        .filter(|l| l.enabled && !l.mask_ids.is_empty())
+                    {
+                        let EditLayerKind::Develop(layer_params) = &layer.kind else {
+                            continue;
+                        };
+                        if *layer_params == default_develop {
+                            continue;
+                        }
+                        let mask_pairs: Vec<(&MaskLayer, f32)> = layer
+                            .mask_ids
+                            .iter()
+                            .filter_map(|id| {
+                                self.doc
+                                    .masks
+                                    .iter()
+                                    .find(|m| m.id == *id)
+                                    .map(|m| (m, layer.mask_opacity(*id)))
+                            })
+                            .collect();
+                        if mask_pairs.is_empty() {
+                            continue;
+                        }
+                        let coverage = match combine_output_masks_coverage(
+                            &mask_pairs,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            &crop_for_preview,
+                            mask_rotation_center,
+                        ) {
+                            Ok(coverage) => coverage,
+                            Err(error) => {
+                                local_render_error = Some(format!(
+                                    "Could not render layer '{}': {error}",
+                                    layer.label
+                                ));
+                                break;
+                            }
+                        };
+                        let mask_texture = match upload_mask_coverage(
+                            ctx,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            &coverage,
+                        ) {
+                            Ok(texture) => texture,
+                            Err(error) => {
+                                local_render_error = Some(format!(
+                                    "Could not render layer '{}': {error}",
+                                    layer.label
+                                ));
+                                break;
+                            }
+                        };
+                        let local_texture =
+                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        let effective_develop = combine_develop_params(&base_develop, layer_params);
+                        let mut local_uniforms = DevelopUniforms::from_params(
+                            &effective_develop,
+                            &crop_for_preview,
+                            self.doc.tone_mapper,
+                            self.settings.working_space,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                        );
+                        local_uniforms.crop_rect = uniforms.crop_rect;
+                        local_uniforms.rotation_rad = uniforms.rotation_rad;
+                        local_uniforms.rot_center_x = uniforms.rot_center_x;
+                        local_uniforms.rot_center_y = uniforms.rot_center_y;
+                        local_uniforms.scale_x = uniforms.scale_x;
+                        local_uniforms.scale_y = uniforms.scale_y;
+                        local_uniforms.shear_x = uniforms.shear_x;
+                        local_uniforms.shear_y = uniforms.shear_y;
+                        local_uniforms.clipping_overlay = uniforms.clipping_overlay;
+                        local_uniforms.focus_peaking = uniforms.focus_peaking;
+                        pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
+                        let composite_texture =
+                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        compositor.execute(
+                            ctx,
+                            composed_output.as_ref().unwrap_or(&loaded.output_tex),
+                            &local_texture,
+                            &mask_texture,
+                            &composite_texture,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                        );
+                        composed_output = Some(composite_texture);
+                    }
                 }
                 if local_render_error.is_none()
                     && let Some(output) = composed_output {
@@ -2548,6 +2617,50 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn ensure_selected_layer(&mut self) {
+        self.doc.ensure_layers();
+        let valid = self
+            .selected_layer_id
+            .is_some_and(|id| self.doc.layers.iter().any(|l| l.id == id));
+        if !valid {
+            self.selected_layer_id = self.doc.layers.first().map(|l| l.id);
+        }
+    }
+
+    fn sync_legacy_from_layers(&mut self) {
+        self.doc.develop = self.doc.effective_base_develop();
+        self.doc.develop.ai_denoise = self
+            .doc
+            .layers
+            .iter()
+            .find_map(|l| {
+                if l.enabled
+                    && let EditLayerKind::AiDenoise(ai) = &l.kind
+                    && ai.enabled
+                {
+                    Some(ai.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+        self.doc.develop.ai_sharpen = self
+            .doc
+            .layers
+            .iter()
+            .find_map(|l| {
+                if l.enabled
+                    && let EditLayerKind::AiSharpen(ai) = &l.kind
+                    && ai.enabled
+                {
+                    Some(ai.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+    }
+
     fn end_drag_if_any(&mut self) {
         if self.active_drag_group.take().is_some() {
             self.history.end_coalesce();
@@ -2558,6 +2671,8 @@ impl RawSuiteDevelopApp {
         self.end_drag_if_any();
         if self.history.undo() {
             self.doc = self.history.current_state().clone();
+            self.doc.ensure_layers();
+            self.ensure_selected_layer();
             self.doc_dirty = true;
             self.update_active_filmstrip_status();
             if let Some(loaded) = &mut self.loaded {
@@ -2570,6 +2685,8 @@ impl RawSuiteDevelopApp {
         self.end_drag_if_any();
         if self.history.redo() {
             self.doc = self.history.current_state().clone();
+            self.doc.ensure_layers();
+            self.ensure_selected_layer();
             self.doc_dirty = true;
             self.update_active_filmstrip_status();
             if let Some(loaded) = &mut self.loaded {
