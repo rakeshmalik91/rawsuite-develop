@@ -7,7 +7,7 @@ For deeper technical references, see:
 - [Develop Panel Reference](develop-panel.md)
 - [Ordered Edit Pipeline Layers](layers-pipeline.md)
 - [Masking & AI Segmentation Guide](masks-guide.md)
-- [AI Models Guide](ai-models-guide.md)
+- [AI Models Guide](benchmarks/2026-12-07-ai-models-benchmark.md)
 
 ---
 

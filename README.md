@@ -21,7 +21,7 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 - **User Guide:** [docs/user-guide.md](docs/user-guide.md)
 - **Architecture & Crate Map:** [docs/architecture.md](docs/architecture.md)
 - **Color & GPU Pipeline (WGSL, AgX, Tiling, Histogram):** [docs/color-and-gpu-pipeline.md](docs/color-and-gpu-pipeline.md)
-- **AI Models Guide & Real-RAW Benchmarks:** [docs/ai-models-guide.md](docs/ai-models-guide.md)
+- **AI Models Guide & Real-RAW Benchmarks:** [docs/benchmarks/2026-12-07-ai-models-benchmark.md](docs/benchmarks/2026-12-07-ai-models-benchmark.md)
 - **AI Denoise Implementation:** [docs/ai-denoise-implementation.md](docs/ai-denoise-implementation.md)
 - **Auto Denoise & Sharpen Spec:** [docs/auto-denoise-and-sharpen-spec.md](docs/auto-denoise-and-sharpen-spec.md)
 - **Model Assets & Git LFS:** [docs/model-assets-and-git-lfs.md](docs/model-assets-and-git-lfs.md)

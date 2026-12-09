@@ -43,7 +43,7 @@ All bundled AI models live under `rawsuite-develop-app/resources/ai/` and are tr
 ## Testing & Benchmarks
 
 - Run `.\run-all-tests.bat` for Clippy (`-D warnings`) and all unit/integration tests, or `.\run-all-tests.bat --perf` to include synthetic CPU vs. DirectML GPU model benchmarks (`perf_models`).
-- Run `#[ignore]` real-RAW GPU benchmarks (`real_raw_benchmarks` in `rawsuite-develop-app/src/app/ai_worker.rs`) **sequentially** (never in parallel) to avoid DirectML GPU contention, and document results in [docs/ai-models-guide.md](docs/ai-models-guide.md).
+- Run `#[ignore]` real-RAW GPU benchmarks (`real_raw_benchmarks` in `rawsuite-develop-app/src/app/ai_worker.rs`) **sequentially** (never in parallel) to avoid DirectML GPU contention, and document results in [docs/benchmarks/2026-12-07-ai-models-benchmark.md](docs/benchmarks/2026-12-07-ai-models-benchmark.md). Sample JPEGs go in `docs/benchmarks/assets/`.
 
 ## Periodic Chores (Lint, Code Review & Test Hardening)
 

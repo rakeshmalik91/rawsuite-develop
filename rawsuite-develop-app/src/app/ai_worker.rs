@@ -945,8 +945,8 @@ mod real_raw_benchmarks {
     #[ignore = "Real-RAW GPU benchmark & sample output generator (DSC00773, DSC01686, DSC06495)"]
     fn bench_real_raw_denoise_and_sharpen_samples() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let out_dir = root.join("docs").join("benchmarks");
-        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let out_dir = root.join("docs").join("benchmarks").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/assets");
 
         let ctx = GpuContext::new_blocking().expect("gpu context");
         let pipe = ProxyPipeline::new(&ctx);
@@ -1060,8 +1060,8 @@ mod real_raw_benchmarks {
     #[ignore = "Real-RAW GPU benchmark & sample outputs for general denoise images DSC09426.ARW and DSC03475.ARW"]
     fn bench_real_raw_general_denoise() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let out_dir = root.join("docs").join("benchmarks");
-        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let out_dir = root.join("docs").join("benchmarks").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/assets");
         let ctx = GpuContext::new_blocking().expect("gpu context");
         let pipe = ProxyPipeline::new(&ctx);
         let cancel = AtomicBool::new(false);
@@ -1116,8 +1116,8 @@ mod real_raw_benchmarks {
     #[ignore = "Real-RAW GPU benchmark & sample outputs for low-light image DSC03465.ARW"]
     fn bench_real_raw_dsc03465() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let out_dir = root.join("docs").join("benchmarks");
-        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let out_dir = root.join("docs").join("benchmarks").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/assets");
         let ctx = GpuContext::new_blocking().expect("gpu context");
         let pipe = ProxyPipeline::new(&ctx);
         let cancel = AtomicBool::new(false);
@@ -1169,8 +1169,8 @@ mod real_raw_benchmarks {
     #[ignore = "Real-RAW GPU benchmark & sample outputs for soft image DSC09729.ARW"]
     fn bench_real_raw_dsc09729() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let out_dir = root.join("docs").join("benchmarks");
-        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let out_dir = root.join("docs").join("benchmarks").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/assets");
         let ctx = GpuContext::new_blocking().expect("gpu context");
         let pipe = ProxyPipeline::new(&ctx);
         let cancel = AtomicBool::new(false);
@@ -1223,8 +1223,8 @@ mod real_raw_benchmarks {
     #[ignore = "Real-RAW GPU strength-sweep benchmark (50..1000%) for denoise on DSC00773.ARW"]
     fn bench_real_raw_denoise_strength_sweep() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let out_dir = root.join("docs").join("benchmarks");
-        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let out_dir = root.join("docs").join("benchmarks").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/assets");
         let ctx = GpuContext::new_blocking().expect("gpu context");
         let pipe = ProxyPipeline::new(&ctx);
         let cancel = AtomicBool::new(false);
@@ -1271,8 +1271,8 @@ mod real_raw_benchmarks {
     #[ignore = "Real-RAW GPU strength-sweep benchmark (50..1000%) for sharpen on DSC01686.ARW"]
     fn bench_real_raw_sharpen_strength_sweep() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let out_dir = root.join("docs").join("benchmarks");
-        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks");
+        let out_dir = root.join("docs").join("benchmarks").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/assets");
         let ctx = GpuContext::new_blocking().expect("gpu context");
         let pipe = ProxyPipeline::new(&ctx);
         let cancel = AtomicBool::new(false);
