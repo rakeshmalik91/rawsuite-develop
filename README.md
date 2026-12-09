@@ -17,6 +17,8 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 
 ## Documentation
 
+- **Quick Start User Guide:** [docs/quick-start.md](docs/quick-start.md)
+- **User Guide:** [docs/user-guide.md](docs/user-guide.md)
 - **Architecture & Crate Map:** [docs/architecture.md](docs/architecture.md)
 - **Color & GPU Pipeline (WGSL, AgX, Tiling, Histogram):** [docs/color-and-gpu-pipeline.md](docs/color-and-gpu-pipeline.md)
 - **AI Models Guide & Real-RAW Benchmarks:** [docs/ai-models-guide.md](docs/ai-models-guide.md)
