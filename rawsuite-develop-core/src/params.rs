@@ -497,7 +497,7 @@ pub enum ToneMapperChoice {
 }
 
 /// Scene-referred working color space.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum WorkingColorSpace {
     #[default]
     LinearRec2020,

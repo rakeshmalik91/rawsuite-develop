@@ -6,7 +6,10 @@ use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use lru::LruCache;
-use rawsuite_develop_core::{MaskLayer, apply_masked_rgb, rasterize_mask_layer};
+use rawsuite_develop_core::{
+    DevelopParams, MaskLayer, WorkingColorSpace, apply_develop_to_linear_rgb, apply_masked_rgb,
+    rasterize_mask_layer,
+};
 use rawsuite_develop_io::RawImage;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -20,11 +23,25 @@ pub(super) struct AiStageCacheKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct DevelopStepCacheKey {
+    pub params_hash: u64,
+    pub working_space: WorkingColorSpace,
+    pub mask_revs: Vec<u64>,
+    pub mask_opacities: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum PipelineStepCacheKey {
+    Ai(AiStageCacheKey),
+    Develop(DevelopStepCacheKey),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct AiResultCacheKey {
     path: PathBuf,
     proxy_max_edge: u32,
     region: PreviewRegion,
-    stage_keys: Vec<AiStageCacheKey>,
+    step_keys: Vec<PipelineStepCacheKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -36,7 +53,7 @@ struct StageFullCacheKey {
     use_gpu: bool,
     model_id: String,
     sigma_strength_bits: u32,
-    prior_stages: Vec<AiStageCacheKey>,
+    prior_steps: Vec<PipelineStepCacheKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +71,55 @@ pub(super) struct AiStageEntry {
     pub model_id: String,
     pub strength: f32,
     pub masks: Vec<(MaskLayer, f32)>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
+pub(super) enum AiPipelineStep {
+    Ai(AiStageEntry),
+    Develop {
+        params: DevelopParams,
+        working_space: WorkingColorSpace,
+        masks: Vec<(MaskLayer, f32)>,
+    },
+}
+
+fn hash_develop_params(params: &DevelopParams) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    params.white_balance.temperature.to_bits().hash(&mut h);
+    params.white_balance.tint.to_bits().hash(&mut h);
+    params.exposure.to_bits().hash(&mut h);
+    params.contrast.to_bits().hash(&mut h);
+    params.highlights.to_bits().hash(&mut h);
+    params.shadows.to_bits().hash(&mut h);
+    params.whites.to_bits().hash(&mut h);
+    params.blacks.to_bits().hash(&mut h);
+    params.saturation.to_bits().hash(&mut h);
+    params.vibrance.to_bits().hash(&mut h);
+    params.dehaze.to_bits().hash(&mut h);
+    h.finish()
+}
+
+impl AiPipelineStep {
+    pub fn cache_key(&self) -> PipelineStepCacheKey {
+        match self {
+            Self::Ai(stage) => PipelineStepCacheKey::Ai(stage.cache_key()),
+            Self::Develop {
+                params,
+                working_space,
+                masks,
+            } => PipelineStepCacheKey::Develop(DevelopStepCacheKey {
+                params_hash: hash_develop_params(params),
+                working_space: *working_space,
+                mask_revs: masks
+                    .iter()
+                    .map(|(m, _)| super::mask_layer_revision(Some(m)))
+                    .collect(),
+                mask_opacities: masks.iter().map(|(_, op)| op.to_bits()).collect(),
+            }),
+        }
+    }
 }
 
 impl AiStageEntry {
@@ -84,7 +150,7 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         region: PreviewRegion,
-        stages: Vec<AiStageEntry>,
+        steps: Vec<AiPipelineStep>,
         cancel: Arc<AtomicBool>,
     },
     Shutdown,
@@ -132,7 +198,7 @@ pub(super) fn spawn_worker(
                     raw,
                     proxy_max_edge,
                     region,
-                    stages,
+                    steps,
                     cancel,
                 } = request
                 else {
@@ -143,13 +209,13 @@ pub(super) fn spawn_worker(
                 }
 
                 let started = Instant::now();
-                let stage_keys: Vec<AiStageCacheKey> =
-                    stages.iter().map(AiStageEntry::cache_key).collect();
+                let step_keys: Vec<PipelineStepCacheKey> =
+                    steps.iter().map(AiPipelineStep::cache_key).collect();
                 let cache_key = AiResultCacheKey {
                     path: path.clone(),
                     proxy_max_edge,
                     region,
-                    stage_keys: stage_keys.clone(),
+                    step_keys: step_keys.clone(),
                 };
                 if let Some((width, height, xyz_f16_bytes)) = result_cache.get(&cache_key) {
                     let _ = response_tx.send(Response::Complete {
@@ -212,112 +278,157 @@ pub(super) fn spawn_worker(
                     } else {
                         crop_rgb(&raw.data, raw.width, ai_region)
                     };
-                    let mut prior_stages = Vec::new();
-                    for (stage_idx, stage) in stages.into_iter().enumerate() {
-                        let stage_label = if stage.is_sharpen {
-                            "AI Sharpen"
-                        } else {
-                            "AI Denoise"
-                        };
-                        let is_scunet = !stage.is_sharpen
-                            && matches!(
-                                stage.model_id.as_str(),
-                                rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID
-                                    | rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID
-                            );
-                        let can_blend_from_full = stage.is_sharpen || is_scunet || stage.strength <= 1.0;
-                        let run_strength = if can_blend_from_full {
-                            1.0
-                        } else {
-                            stage.strength
-                        };
-                        let full_key = StageFullCacheKey {
-                            path: path.clone(),
-                            proxy_max_edge: if is_full_res_proxy { proxy_max_edge } else { 0 },
-                            region: ai_region,
-                            is_sharpen: stage.is_sharpen,
-                            use_gpu: stage.use_gpu,
-                            model_id: stage.model_id.clone(),
-                            sigma_strength_bits: run_strength.to_bits(),
-                            prior_stages: prior_stages.clone(),
-                        };
-                        let processed_crop = if stage.strength == 0.0 {
-                            working_crop.clone()
-                        } else if let Some(cached) = stage_full_cache.get(&full_key) {
-                            if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
-                                rawsuite_develop_ai::blend_linear_rgb(
-                                    &working_crop,
-                                    cached,
-                                    stage.strength,
-                                )
-                            } else {
-                                cached.clone()
+                    let mut prior_steps = Vec::new();
+                    for (step_idx, step) in steps.into_iter().enumerate() {
+                        match step {
+                            AiPipelineStep::Develop {
+                                params,
+                                working_space,
+                                masks,
+                            } => {
+                                if params != DevelopParams::default() {
+                                    if masks.is_empty() {
+                                        apply_develop_to_linear_rgb(
+                                            &mut working_crop,
+                                            &params,
+                                            working_space,
+                                        );
+                                    } else {
+                                        let mut developed_crop = working_crop.clone();
+                                        apply_develop_to_linear_rgb(
+                                            &mut developed_crop,
+                                            &params,
+                                            working_space,
+                                        );
+                                        let mask = combine_mask_layers_coverage_with_opacities(
+                                            &masks,
+                                            ai_src_w,
+                                            ai_src_h,
+                                        )?;
+                                        let mask_crop =
+                                            crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?;
+                                        working_crop = apply_masked_rgb(
+                                            &working_crop,
+                                            &developed_crop,
+                                            &mask_crop,
+                                        )
+                                        .map_err(|error| error.to_string())?;
+                                    }
+                                }
                             }
-                        } else {
-                            let _ = response_tx.send(Response::Progress {
-                                generation,
-                                stage: stage_label,
-                                completed: 0,
-                                total: 1,
-                            });
-                            egui_ctx.request_repaint();
-                            let mut on_prog = |completed, total| {
-                                let _ = response_tx.send(Response::Progress {
-                                    generation,
-                                    stage: stage_label,
-                                    completed,
-                                    total,
-                                });
-                                egui_ctx.request_repaint();
-                            };
-                            let unblended = if stage.is_sharpen {
-                                run_ai_sharpen(
-                                    &stage.model_id,
-                                    stage.use_gpu,
-                                    &working_crop,
-                                    ai_region.width,
-                                    ai_region.height,
-                                    run_strength,
-                                    &cancel,
-                                    &mut on_prog,
-                                )?
-                            } else {
-                                run_ai_denoise(
-                                    &stage.model_id,
-                                    stage.use_gpu,
-                                    &working_crop,
-                                    ai_region.width,
-                                    ai_region.height,
-                                    run_strength,
-                                    &cancel,
-                                    &mut on_prog,
-                                )?
-                            };
-                            stage_full_cache.put(full_key, unblended.clone());
-                            if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
-                                rawsuite_develop_ai::blend_linear_rgb(
-                                    &working_crop,
-                                    &unblended,
-                                    stage.strength,
-                                )
-                            } else {
-                                unblended
+                            AiPipelineStep::Ai(stage) => {
+                                let stage_label = if stage.is_sharpen {
+                                    "AI Sharpen"
+                                } else {
+                                    "AI Denoise"
+                                };
+                                let is_scunet = !stage.is_sharpen
+                                    && matches!(
+                                        stage.model_id.as_str(),
+                                        rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID
+                                            | rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID
+                                    );
+                                let can_blend_from_full =
+                                    stage.is_sharpen || is_scunet || stage.strength <= 1.0;
+                                let run_strength = if can_blend_from_full {
+                                    1.0
+                                } else {
+                                    stage.strength
+                                };
+                                let full_key = StageFullCacheKey {
+                                    path: path.clone(),
+                                    proxy_max_edge: if is_full_res_proxy {
+                                        proxy_max_edge
+                                    } else {
+                                        0
+                                    },
+                                    region: ai_region,
+                                    is_sharpen: stage.is_sharpen,
+                                    use_gpu: stage.use_gpu,
+                                    model_id: stage.model_id.clone(),
+                                    sigma_strength_bits: run_strength.to_bits(),
+                                    prior_steps: prior_steps.clone(),
+                                };
+                                let processed_crop = if stage.strength == 0.0 {
+                                    working_crop.clone()
+                                } else if let Some(cached) = stage_full_cache.get(&full_key) {
+                                    if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
+                                        rawsuite_develop_ai::blend_linear_rgb(
+                                            &working_crop,
+                                            cached,
+                                            stage.strength,
+                                        )
+                                    } else {
+                                        cached.clone()
+                                    }
+                                } else {
+                                    let _ = response_tx.send(Response::Progress {
+                                        generation,
+                                        stage: stage_label,
+                                        completed: 0,
+                                        total: 1,
+                                    });
+                                    egui_ctx.request_repaint();
+                                    let mut on_prog = |completed, total| {
+                                        let _ = response_tx.send(Response::Progress {
+                                            generation,
+                                            stage: stage_label,
+                                            completed,
+                                            total,
+                                        });
+                                        egui_ctx.request_repaint();
+                                    };
+                                    let unblended = if stage.is_sharpen {
+                                        run_ai_sharpen(
+                                            &stage.model_id,
+                                            stage.use_gpu,
+                                            &working_crop,
+                                            ai_region.width,
+                                            ai_region.height,
+                                            run_strength,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    } else {
+                                        run_ai_denoise(
+                                            &stage.model_id,
+                                            stage.use_gpu,
+                                            &working_crop,
+                                            ai_region.width,
+                                            ai_region.height,
+                                            run_strength,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    };
+                                    stage_full_cache.put(full_key, unblended.clone());
+                                    if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
+                                        rawsuite_develop_ai::blend_linear_rgb(
+                                            &working_crop,
+                                            &unblended,
+                                            stage.strength,
+                                        )
+                                    } else {
+                                        unblended
+                                    }
+                                };
+                                working_crop = if !stage.masks.is_empty() {
+                                    let mask = combine_mask_layers_coverage_with_opacities(
+                                        &stage.masks,
+                                        ai_src_w,
+                                        ai_src_h,
+                                    )?;
+                                    let mask_crop =
+                                        crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?;
+                                    apply_masked_rgb(&working_crop, &processed_crop, &mask_crop)
+                                        .map_err(|error| error.to_string())?
+                                } else {
+                                    processed_crop
+                                };
                             }
-                        };
-                        working_crop = if !stage.masks.is_empty() {
-                            let mask = combine_mask_layers_coverage_with_opacities(
-                                &stage.masks,
-                                ai_src_w,
-                                ai_src_h,
-                            )?;
-                            let mask_crop = crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?;
-                            apply_masked_rgb(&working_crop, &processed_crop, &mask_crop)
-                                .map_err(|error| error.to_string())?
-                        } else {
-                            processed_crop
-                        };
-                        if let Some(k) = stage_keys.get(stage_idx) {
-                            prior_stages.push(k.clone());
+                        }
+                        if let Some(k) = step_keys.get(step_idx) {
+                            prior_steps.push(k.clone());
                         }
                     }
                     let proxy_crop = if is_full_res_proxy {

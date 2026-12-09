@@ -196,17 +196,68 @@ fn combine_output_masks_coverage(
     Ok(combined.unwrap_or_else(|| vec![0; out_w as usize * out_h as usize]))
 }
 
-fn build_ai_stages_for_doc(
+fn combine_whole_image_develop_layers(layers: &[EditLayer]) -> DevelopParams {
+    let mut acc = DevelopParams::default();
+    let mut has_base = false;
+    for layer in layers {
+        if !layer.enabled || !layer.mask_ids.is_empty() {
+            continue;
+        }
+        if let EditLayerKind::Develop(params) = &layer.kind {
+            if !has_base {
+                acc = params.clone();
+                has_base = true;
+            } else {
+                acc = combine_develop_params(&acc, params);
+            }
+        }
+    }
+    acc
+}
+
+fn build_ai_pipeline_steps_for_doc(
     doc: &EditDocument,
     has_hardware_gpu: bool,
     settings: &AppSettings,
-) -> Result<Vec<ai_worker::AiStageEntry>, String> {
-    let mut stages = Vec::new();
-    for layer in &doc.layers {
+) -> Result<(Vec<ai_worker::AiPipelineStep>, usize), String> {
+    let last_ai_idx = doc.layers.iter().rposition(|layer| {
+        layer.enabled
+            && match &layer.kind {
+                EditLayerKind::AiDenoise(ai) => ai.enabled,
+                EditLayerKind::AiSharpen(ai) => ai.enabled,
+                EditLayerKind::Develop(_) => false,
+            }
+    });
+    let Some(last_ai) = last_ai_idx else {
+        return Ok((Vec::new(), 0));
+    };
+    let mut steps = Vec::new();
+    for layer in &doc.layers[..=last_ai] {
         if !layer.enabled {
             continue;
         }
         match &layer.kind {
+            EditLayerKind::Develop(params) => {
+                let masks: Vec<(MaskLayer, f32)> = layer
+                    .mask_ids
+                    .iter()
+                    .filter_map(|id| {
+                        doc.masks
+                            .iter()
+                            .find(|m| m.id == *id)
+                            .map(|m| (m.clone(), layer.mask_opacity(*id)))
+                    })
+                    .collect();
+                if *params != DevelopParams::default()
+                    && (layer.mask_ids.is_empty() || !masks.is_empty())
+                {
+                    steps.push(ai_worker::AiPipelineStep::Develop {
+                        params: params.clone(),
+                        working_space: settings.working_space,
+                        masks,
+                    });
+                }
+            }
             EditLayerKind::AiDenoise(ai) if ai.enabled => {
                 if !is_supported_ai_denoise_model_id(&ai.model_id) {
                     return Err(format!(
@@ -225,13 +276,13 @@ fn build_ai_stages_for_doc(
                         (m, op)
                     })
                     .collect();
-                stages.push(ai_worker::AiStageEntry {
+                steps.push(ai_worker::AiPipelineStep::Ai(ai_worker::AiStageEntry {
                     is_sharpen: false,
                     use_gpu: has_hardware_gpu && settings.use_gpu_for_ai_denoise,
                     model_id: ai.model_id.clone(),
                     strength: ai.strength,
                     masks,
-                });
+                }));
             }
             EditLayerKind::AiSharpen(ai) if ai.enabled => {
                 if !is_supported_ai_sharpen_model_id(&ai.model_id) {
@@ -251,18 +302,18 @@ fn build_ai_stages_for_doc(
                         (m, op)
                     })
                     .collect();
-                stages.push(ai_worker::AiStageEntry {
+                steps.push(ai_worker::AiPipelineStep::Ai(ai_worker::AiStageEntry {
                     is_sharpen: true,
                     use_gpu: has_hardware_gpu && settings.use_gpu_for_ai_sharpen,
                     model_id: ai.model_id.clone(),
                     strength: ai.strength,
                     masks,
-                });
+                }));
             }
             _ => {}
         }
     }
-    Ok(stages)
+    Ok((steps, last_ai + 1))
 }
 
 fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
@@ -390,7 +441,7 @@ struct QueuedExportJob {
     gpu_ctx: GpuContext,
     raw: Option<Arc<RawImage>>,
     source_path: PathBuf,
-    ai_stages: Vec<ai_worker::AiStageEntry>,
+    ai_steps: Vec<ai_worker::AiPipelineStep>,
     layers: Vec<EditLayer>,
     masks: Vec<MaskLayer>,
     crop: CropParams,
@@ -405,7 +456,7 @@ struct QueuedExportJob {
 struct AiPreviewKey {
     path: PathBuf,
     region: Option<ai_worker::PreviewRegion>,
-    stage_keys: Vec<ai_worker::AiStageCacheKey>,
+    step_keys: Vec<ai_worker::PipelineStepCacheKey>,
 }
 
 enum DecodeRequest {
@@ -2087,15 +2138,16 @@ impl RawSuiteDevelopApp {
         }
 
         self.doc.ensure_layers();
-        let stages = match build_ai_stages_for_doc(&self.doc, self.has_hardware_gpu, &self.settings)
-        {
-            Ok(stages) => stages,
-            Err(error) => {
-                self.ai_preview_error = Some(error);
-                return;
-            }
-        };
-        let any_enabled = !stages.is_empty();
+        let (steps, _) =
+            match build_ai_pipeline_steps_for_doc(&self.doc, self.has_hardware_gpu, &self.settings)
+            {
+                Ok(res) => res,
+                Err(error) => {
+                    self.ai_preview_error = Some(error);
+                    return;
+                }
+            };
+        let any_enabled = !steps.is_empty();
         let key = AiPreviewKey {
             path: path.clone(),
             region: if any_enabled {
@@ -2103,7 +2155,7 @@ impl RawSuiteDevelopApp {
             } else {
                 None
             },
-            stage_keys: stages.iter().map(ai_worker::AiStageEntry::cache_key).collect(),
+            step_keys: steps.iter().map(ai_worker::AiPipelineStep::cache_key).collect(),
         };
         if !self.settings.auto_ai_preview && !self.ai_manual_trigger {
             if !any_enabled {
@@ -2181,7 +2233,7 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_max_edge,
             region,
-            stages,
+            steps,
             cancel,
         };
         if let Err(error) = self.ai_tx.send(request) {
@@ -2309,7 +2361,24 @@ impl RawSuiteDevelopApp {
             } else {
                 self.doc.crop.clone()
             };
-            let base_develop = self.doc.effective_base_develop();
+            let (_, gpu_start_idx) =
+                build_ai_pipeline_steps_for_doc(&self.doc, self.has_hardware_gpu, &self.settings)
+                    .unwrap_or((Vec::new(), 0));
+            let gpu_layers = if self.doc.layers.is_empty() {
+                &[][..]
+            } else {
+                let start = if loaded.ai_input_tex.is_some() {
+                    gpu_start_idx.min(self.doc.layers.len())
+                } else {
+                    0
+                };
+                &self.doc.layers[start..]
+            };
+            let base_develop = if self.doc.layers.is_empty() {
+                self.doc.develop.clone()
+            } else {
+                combine_whole_image_develop_layers(gpu_layers)
+            };
             let mut uniforms = DevelopUniforms::from_params(
                 &base_develop,
                 &crop_for_preview,
@@ -2440,9 +2509,7 @@ impl RawSuiteDevelopApp {
                         composed_output = Some(composite_texture);
                     }
                 } else {
-                    for layer in self
-                        .doc
-                        .layers
+                    for layer in gpu_layers
                         .iter()
                         .filter(|l| l.enabled && !l.mask_ids.is_empty())
                     {

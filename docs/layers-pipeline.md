@@ -51,6 +51,7 @@ Because **AI Denoise** and **AI Sharpen** are independent layers, you can stack 
 
 ## 4. Preview & Export Execution
 
-- **AI Pipeline (`ai_worker.rs`, `export_ops.rs`):** Collects all enabled `AiDenoise` and `AiSharpen` layers in `doc.layers` order into `Vec<AiStageEntry>` and runs them sequentially on the linear RGB image/crop, with per-stage full-output LRU caching.
-- **Global Preview Progress Overlay:** When AI preview stages or mask segmentation are running, a floating bottom-center overlay shows stage progress (`<stage>: <pct>% · ~<eta>s left`) and a **Cancel** button even if inspector sections are collapsed or fullscreen mode is active.
-- **GPU Develop & Tiled Export:** Combines enabled whole-image `Develop` layers via `effective_base_develop()`, then composites each enabled masked `Develop` layer in `doc.layers` order.
+- **Exact Visible Order (`ai_worker.rs`, `mod.rs`, `export_ops.rs`):** Enabled layers execute in the exact order shown in **Layers**:
+  - Any `Develop` layers placed **before** the last enabled AI layer are evaluated on the linear RGB image (`apply_develop_to_linear_rgb`) prior to each downstream AI stage, so moving `Base Develop` above vs. below `AI Denoise` / `AI Sharpen` visibly changes what the AI model sees.
+  - Enabled `AiDenoise` and `AiSharpen` layers run sequentially in order with per-stage full-output LRU caching.
+  - Remaining `Develop` layers **after** the last enabled AI layer (or all `Develop` layers when no AI layers are active) execute in the GPU `Develop` / `TiledPipeline` pass.

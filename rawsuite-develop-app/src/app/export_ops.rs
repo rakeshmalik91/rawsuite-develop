@@ -22,12 +22,12 @@ impl RawSuiteDevelopApp {
         let source_path = loaded.path.clone();
         let mut doc_for_export = self.doc.clone();
         doc_for_export.ensure_layers();
-        let ai_stages = match build_ai_stages_for_doc(
+        let (ai_steps, gpu_start_idx) = match build_ai_pipeline_steps_for_doc(
             &doc_for_export,
             self.has_hardware_gpu,
             &self.settings,
         ) {
-            Ok(stages) => stages,
+            Ok(res) => res,
             Err(error) => {
                 self.show_toast(error, true);
                 return false;
@@ -37,8 +37,9 @@ impl RawSuiteDevelopApp {
         let crop = doc_for_export.crop.clone();
         let tone_mapper = doc_for_export.tone_mapper;
         let working_space = self.settings.working_space;
-        let layers = doc_for_export.layers.clone();
-        let base_develop = doc_for_export.effective_base_develop();
+        let layers =
+            doc_for_export.layers[gpu_start_idx.min(doc_for_export.layers.len())..].to_vec();
+        let base_develop = combine_whole_image_develop_layers(&layers);
         let out_path_buf = out_path.to_path_buf();
         let tile_size = self.settings.export_tile_size;
         let uniforms = DevelopUniforms::from_params(
@@ -56,7 +57,7 @@ impl RawSuiteDevelopApp {
             source_path,
             out_path_buf,
             overwrite_existing: true,
-            ai_stages,
+            ai_steps,
             layers,
             masks,
             crop,
@@ -91,7 +92,7 @@ impl RawSuiteDevelopApp {
             source_path,
             mut out_path_buf,
             overwrite_existing,
-            ai_stages,
+            ai_steps,
             layers,
             masks,
             crop,
@@ -164,66 +165,99 @@ impl RawSuiteDevelopApp {
                         raw.height,
                     )
                 });
-                let has_ai_stages = !ai_stages.is_empty();
+                let has_ai_stages = !ai_steps.is_empty();
                 let xyz = if has_ai_stages {
                     (|| {
                         let mut linear_rgb = raw.data.clone();
-                        for stage in &ai_stages {
-                            let stage_label = if stage.is_sharpen {
-                                "AI Sharpen"
-                            } else {
-                                "AI Denoise"
-                            };
-                            if let Ok(mut prog) = export_progress.lock() {
-                                *prog = ExportProgress {
-                                    stage: stage_label,
-                                    completed: 0,
-                                    total: 1,
-                                    stage_started_at: Instant::now(),
-                                };
-                            }
-                            egui_ctx.request_repaint();
-                            let mut on_prog = |completed, total| {
-                                if let Ok(mut prog) = export_progress.lock() {
-                                    prog.completed = completed;
-                                    prog.total = total;
+                        for step in &ai_steps {
+                            match step {
+                                ai_worker::AiPipelineStep::Develop {
+                                    params,
+                                    working_space: ws,
+                                    masks: step_masks,
+                                } => {
+                                    if *params != DevelopParams::default() {
+                                        if step_masks.is_empty() {
+                                            rawsuite_develop_core::apply_develop_to_linear_rgb(
+                                                &mut linear_rgb,
+                                                params,
+                                                *ws,
+                                            );
+                                        } else {
+                                            let mut dev_rgb = linear_rgb.clone();
+                                            rawsuite_develop_core::apply_develop_to_linear_rgb(
+                                                &mut dev_rgb,
+                                                params,
+                                                *ws,
+                                            );
+                                            let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
+                                                step_masks,
+                                                raw.width,
+                                                raw.height,
+                                            )?;
+                                            linear_rgb = apply_masked_rgb(&linear_rgb, &dev_rgb, &mask)
+                                                .map_err(|error| error.to_string())?;
+                                        }
+                                    }
                                 }
-                                egui_ctx.request_repaint();
-                            };
-                            let processed_rgb = if stage.is_sharpen {
-                                ai_worker::run_ai_sharpen(
-                                    &stage.model_id,
-                                    stage.use_gpu,
-                                    &linear_rgb,
-                                    raw.width,
-                                    raw.height,
-                                    stage.strength,
-                                    &cancel,
-                                    &mut on_prog,
-                                )?
-                            } else {
-                                ai_worker::run_ai_denoise(
-                                    &stage.model_id,
-                                    stage.use_gpu,
-                                    &linear_rgb,
-                                    raw.width,
-                                    raw.height,
-                                    stage.strength,
-                                    &cancel,
-                                    &mut on_prog,
-                                )?
-                            };
-                            linear_rgb = if !stage.masks.is_empty() {
-                                let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
-                                    &stage.masks,
-                                    raw.width,
-                                    raw.height,
-                                )?;
-                                apply_masked_rgb(&linear_rgb, &processed_rgb, &mask)
-                                    .map_err(|error| error.to_string())?
-                            } else {
-                                processed_rgb
-                            };
+                                ai_worker::AiPipelineStep::Ai(stage) => {
+                                    let stage_label = if stage.is_sharpen {
+                                        "AI Sharpen"
+                                    } else {
+                                        "AI Denoise"
+                                    };
+                                    if let Ok(mut prog) = export_progress.lock() {
+                                        *prog = ExportProgress {
+                                            stage: stage_label,
+                                            completed: 0,
+                                            total: 1,
+                                            stage_started_at: Instant::now(),
+                                        };
+                                    }
+                                    egui_ctx.request_repaint();
+                                    let mut on_prog = |completed, total| {
+                                        if let Ok(mut prog) = export_progress.lock() {
+                                            prog.completed = completed;
+                                            prog.total = total;
+                                        }
+                                        egui_ctx.request_repaint();
+                                    };
+                                    let processed_rgb = if stage.is_sharpen {
+                                        ai_worker::run_ai_sharpen(
+                                            &stage.model_id,
+                                            stage.use_gpu,
+                                            &linear_rgb,
+                                            raw.width,
+                                            raw.height,
+                                            stage.strength,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    } else {
+                                        ai_worker::run_ai_denoise(
+                                            &stage.model_id,
+                                            stage.use_gpu,
+                                            &linear_rgb,
+                                            raw.width,
+                                            raw.height,
+                                            stage.strength,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    };
+                                    linear_rgb = if !stage.masks.is_empty() {
+                                        let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
+                                            &stage.masks,
+                                            raw.width,
+                                            raw.height,
+                                        )?;
+                                        apply_masked_rgb(&linear_rgb, &processed_rgb, &mask)
+                                            .map_err(|error| error.to_string())?
+                                    } else {
+                                        processed_rgb
+                                    };
+                                }
+                            }
                         }
                         raw.linear_rgb_to_xyz_rgba_f32(&linear_rgb)
                     })()
@@ -624,9 +658,11 @@ impl RawSuiteDevelopApp {
             };
             let mut doc = doc;
             doc.ensure_layers();
-            let ai_stages = build_ai_stages_for_doc(&doc, self.has_hardware_gpu, &self.settings)
-                .unwrap_or_default();
-            let base_develop = doc.effective_base_develop();
+            let (ai_steps, gpu_start_idx) =
+                build_ai_pipeline_steps_for_doc(&doc, self.has_hardware_gpu, &self.settings)
+                    .unwrap_or((Vec::new(), 0));
+            let layers = doc.layers[gpu_start_idx.min(doc.layers.len())..].to_vec();
+            let base_develop = combine_whole_image_develop_layers(&layers);
             let raw_opt = if is_loaded {
                 self.loaded.as_ref().map(|l| Arc::clone(&l.raw))
             } else {
@@ -650,8 +686,8 @@ impl RawSuiteDevelopApp {
                 source_path,
                 out_path_buf,
                 overwrite_existing,
-                ai_stages,
-                layers: doc.layers,
+                ai_steps,
+                layers,
                 masks: doc.masks,
                 crop: doc.crop,
                 global_develop: base_develop,

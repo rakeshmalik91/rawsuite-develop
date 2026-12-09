@@ -1,4 +1,6 @@
-use crate::params::{WhiteBalance, WorkingColorSpace};
+use rayon::prelude::*;
+
+use crate::params::{DevelopParams, WhiteBalance, WorkingColorSpace};
 
 /// Type alias for a 3x3 matrix stored row-major.
 pub type Mat3 = [[f32; 3]; 3];
@@ -247,6 +249,147 @@ pub fn linear_to_srgb(c: f32) -> f32 {
     } else {
         1.055 * c.powf(1.0 / 2.4) - 0.055
     }
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Applies `DevelopParams` (white balance, exposure, dehaze, tone shaping, saturation, vibrance)
+/// in scene-referred linear sRGB space so `Develop` layers can precede AI stages in layer order.
+pub fn apply_develop_to_linear_rgb(
+    rgb: &mut [f32],
+    params: &DevelopParams,
+    working_space: WorkingColorSpace,
+) {
+    if *params == DevelopParams::default() {
+        return;
+    }
+    let wb_working = compute_wb_working_matrix(&params.white_balance, 5500.0, working_space);
+    let srgb_to_working = mat3_multiply(&wb_working, &LINEAR_SRGB_TO_XYZ);
+    let working_to_xyz = match working_space {
+        WorkingColorSpace::LinearRec2020 => LINEAR_REC2020_TO_XYZ,
+        WorkingColorSpace::ACEScg => ACESCG_TO_XYZ,
+    };
+    let working_to_srgb = mat3_multiply(&XYZ_TO_LINEAR_SRGB, &working_to_xyz);
+
+    let exposure_mul = 2.0_f32.powf(params.exposure);
+    let contrast = params.contrast / 100.0;
+    let highlights = params.highlights / 100.0;
+    let shadows = params.shadows / 100.0;
+    let whites = params.whites / 100.0;
+    let blacks = params.blacks / 100.0;
+    let saturation = params.saturation / 100.0;
+    let vibrance = params.vibrance / 100.0;
+    let dehaze = params.dehaze / 100.0;
+
+    let ev_shift = exposure_mul.max(1e-4).log2();
+    let effective_contrast = contrast + (ev_shift * 0.06).clamp(-0.15, 0.20);
+
+    rgb.par_chunks_exact_mut(3).for_each(|px| {
+        let mut w = mat3_transform(&srgb_to_working, &[px[0], px[1], px[2]]);
+        w[0] *= exposure_mul;
+        w[1] *= exposure_mul;
+        w[2] *= exposure_mul;
+
+        if dehaze.abs() > 0.001 {
+            let min_c = w[0].min(w[1]).min(w[2]);
+            let t = (1.0 - 0.75 * dehaze * (min_c / (min_c + 0.18)).clamp(0.0, 1.0)).clamp(0.2, 2.0);
+            let airlight = 0.02 * dehaze.max(0.0);
+            let add_back = if dehaze > 0.0 { 0.0 } else { airlight };
+            for c in &mut w {
+                *c = ((*c - airlight) / t + add_back).max(0.0);
+                if dehaze < 0.0 {
+                    *c += -dehaze * 0.06;
+                }
+            }
+        }
+
+        let luma = (w[0] * 0.2627 + w[1] * 0.6780 + w[2] * 0.0593).max(1e-5);
+        let ev = (luma / 0.18).log2();
+        let black_weight = 1.0 - smoothstep(-6.0, -2.5, ev);
+        if blacks >= 0.0 {
+            let lift = blacks * 0.025 * black_weight;
+            w[0] += lift;
+            w[1] += lift;
+            w[2] += lift;
+        } else {
+            let mul = (1.0 + blacks * 0.85 * black_weight).max(0.0);
+            w[0] *= mul;
+            w[1] *= mul;
+            w[2] *= mul;
+        }
+
+        let shadow_weight = 1.0 - smoothstep(-2.5, 0.85, ev);
+        let highlight_weight = smoothstep(0.25, 2.8, ev);
+        let sh_mul = 2.0_f32.powf(shadows * 0.75 * shadow_weight)
+            * 2.0_f32.powf(highlights * 0.75 * highlight_weight);
+        let white_weight = smoothstep(1.6, 3.8, ev);
+        let wh_mul = (1.0 + whites * 0.35 * white_weight).max(0.0);
+        let tone_mul = sh_mul * wh_mul;
+        w[0] *= tone_mul;
+        w[1] *= tone_mul;
+        w[2] *= tone_mul;
+
+        if ev_shift > 1e-4 {
+            let shoulder_start = 0.85;
+            let l_post = w[0] * 0.2627 + w[1] * 0.6780 + w[2] * 0.0593;
+            if l_post > shoulder_start {
+                let excess = l_post - shoulder_start;
+                let strength = (ev_shift * 0.18).clamp(0.0, 0.45);
+                let rolled = shoulder_start + excess / (1.0 + excess * strength);
+                let r = rolled / l_post;
+                w[0] *= r;
+                w[1] *= r;
+                w[2] *= r;
+            }
+        }
+
+        if effective_contrast.abs() > 1e-4 {
+            let pivot = 0.18_f32;
+            let power = 1.0 + effective_contrast * 0.75;
+            for c in &mut w {
+                let ratio = c.max(1e-6) / pivot;
+                *c = pivot * ratio.powf(power);
+            }
+        }
+
+        let new_luma = w[0] * 0.2627 + w[1] * 0.6780 + w[2] * 0.0593;
+        let sat_factor = 1.0 + saturation;
+        let max_c = w[0].max(w[1]).max(w[2]);
+        let min_c = w[0].min(w[1]).min(w[2]);
+        let cur_sat = if max_c > 1e-5 {
+            (max_c - min_c) / max_c
+        } else {
+            0.0
+        };
+        let hue_sum = (w[0] + w[1] + w[2]).max(1e-5);
+        let r_norm = w[0] / hue_sum;
+        let g_norm = w[1] / hue_sum;
+        let skin_r = 1.0 - smoothstep(0.08, 0.22, (r_norm - 0.44).abs());
+        let skin_g = 1.0 - smoothstep(0.06, 0.16, (g_norm - 0.34).abs());
+        let skin_mask = if w[0] > w[1] && w[1] > w[2] {
+            skin_r * skin_g
+        } else {
+            0.0
+        };
+        let vib_amt = if vibrance > 0.0 {
+            vibrance * (1.0 - 0.65 * skin_mask)
+        } else {
+            vibrance
+        };
+        let vib_factor = 1.0 + vib_amt * (1.0 - cur_sat.clamp(0.0, 1.0));
+        let chroma_scale = sat_factor * vib_factor;
+        for c in &mut w {
+            *c = (new_luma + (*c - new_luma) * chroma_scale).max(0.0);
+        }
+
+        let srgb = mat3_transform(&working_to_srgb, &w);
+        px[0] = srgb[0].max(0.0);
+        px[1] = srgb[1].max(0.0);
+        px[2] = srgb[2].max(0.0);
+    });
 }
 
 #[cfg(test)]
