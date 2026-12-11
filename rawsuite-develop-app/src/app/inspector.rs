@@ -1096,7 +1096,7 @@ impl RawSuiteDevelopApp {
 
                 if enabled && self.active_develop_params().sharpen > 0.0 {
                     ui.label(
-                        RichText::new("Both AI Sharpen and GPU Sharpen are active; inspect for over-sharpening.")
+                        RichText::new("Both AI Sharpen and Develop Sharpen are active; inspect for over-sharpening.")
                             .color(Color32::from_rgb(251, 191, 36))
                             .size(10.5),
                     );

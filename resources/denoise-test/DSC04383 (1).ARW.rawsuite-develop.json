@@ -24,7 +24,7 @@
   },
   "source_path": "D:\\Projects\\rawsuite-develop\\resources\\denoise-test\\DSC04383 (1).ARW",
   "created_at": "2026-12-09T04:24:50.277036300Z",
-  "modified_at": "2026-12-09T04:30:45.291319900Z",
+  "modified_at": "2026-12-09T13:49:20.865590200Z",
   "last_exported_at": "2026-12-09T04:54:28.442863800Z",
   "rating": 0,
   "pick_flag": "Unmarked",
@@ -44,7 +44,7 @@
     "vibrance": 0.0,
     "clarity": 0.0,
     "dehaze": 0.0,
-    "sharpen": 0.0,
+    "sharpen": 69.0,
     "denoise": 0.0,
     "ai_denoise": {
       "enabled": true,
@@ -56,7 +56,7 @@
     },
     "ai_sharpen": {
       "enabled": true,
-      "strength": 0.87,
+      "strength": 1.49,
       "model_id": "rawsuite/fast_deconvolution_v1",
       "mask_id": null,
       "mask_ids": [],
@@ -73,6 +73,14 @@
         0.0
       ],
       [
+        0.31153846,
+        0.43511736
+      ],
+      [
+        0.63846153,
+        0.753615
+      ],
+      [
         1.0,
         1.0
       ]
@@ -87,7 +95,7 @@
     "shear_x": 0.0,
     "shear_y": 0.0
   },
-  "tone_mapper": "AgX",
+  "tone_mapper": "Neutral",
   "masks": [],
   "layers": [
     {
@@ -129,7 +137,7 @@
           "vibrance": 0.0,
           "clarity": 0.0,
           "dehaze": 0.0,
-          "sharpen": 0.0,
+          "sharpen": 69.0,
           "denoise": 0.0,
           "ai_denoise": {
             "enabled": false,
@@ -158,6 +166,14 @@
               0.0
             ],
             [
+              0.31153846,
+              0.43511736
+            ],
+            [
+              0.63846153,
+              0.753615
+            ],
+            [
               1.0,
               1.0
             ]
@@ -174,7 +190,7 @@
       "kind": {
         "AiSharpen": {
           "enabled": true,
-          "strength": 0.87,
+          "strength": 1.49,
           "model_id": "rawsuite/fast_deconvolution_v1",
           "mask_id": null,
           "mask_ids": [],
@@ -186,192 +202,6 @@
   "snapshots": [],
   "virtual_copy_id": null,
   "edit_history": [
-    {
-      "label": "Initial State",
-      "develop": {
-        "white_balance": {
-          "temperature": 5500.0,
-          "tint": 0.0
-        },
-        "exposure": 0.0,
-        "contrast": 0.0,
-        "highlights": 0.0,
-        "shadows": 0.0,
-        "whites": 0.0,
-        "blacks": 0.0,
-        "saturation": 0.0,
-        "vibrance": 0.0,
-        "clarity": 0.0,
-        "dehaze": 0.0,
-        "sharpen": 0.0,
-        "denoise": 0.0,
-        "ai_denoise": {
-          "enabled": false,
-          "strength": 0.75,
-          "model_id": "deepghs/scunet-gan@79ae6073",
-          "mask_id": null,
-          "mask_ids": [],
-          "mask_opacities": {}
-        },
-        "ai_sharpen": {
-          "enabled": false,
-          "strength": 0.3,
-          "model_id": "rawsuite/fast_deconvolution_v1",
-          "mask_id": null,
-          "mask_ids": [],
-          "mask_opacities": {}
-        },
-        "texture": 0.0,
-        "structure": 0.0,
-        "grain": 0.0,
-        "color_grain": 0.0,
-        "vignette": 0.0,
-        "tone_curve": [
-          [
-            0.0,
-            0.0
-          ],
-          [
-            1.0,
-            1.0
-          ]
-        ]
-      },
-      "crop": {
-        "aspect_ratio": null,
-        "rotation_degrees": 0.0,
-        "region": null,
-        "scale_x": 1.0,
-        "scale_y": 1.0,
-        "shear_x": 0.0,
-        "shear_y": 0.0
-      },
-      "tone_mapper": "AgX"
-    },
-    {
-      "label": "Add AI Denoise Layer",
-      "develop": {
-        "white_balance": {
-          "temperature": 5500.0,
-          "tint": 0.0
-        },
-        "exposure": 0.0,
-        "contrast": 0.0,
-        "highlights": 0.0,
-        "shadows": 0.0,
-        "whites": 0.0,
-        "blacks": 0.0,
-        "saturation": 0.0,
-        "vibrance": 0.0,
-        "clarity": 0.0,
-        "dehaze": 0.0,
-        "sharpen": 0.0,
-        "denoise": 0.0,
-        "ai_denoise": {
-          "enabled": true,
-          "strength": 0.75,
-          "model_id": "deepghs/scunet-gan@79ae6073",
-          "mask_id": null,
-          "mask_ids": [],
-          "mask_opacities": {}
-        },
-        "ai_sharpen": {
-          "enabled": false,
-          "strength": 0.3,
-          "model_id": "rawsuite/fast_deconvolution_v1",
-          "mask_id": null,
-          "mask_ids": [],
-          "mask_opacities": {}
-        },
-        "texture": 0.0,
-        "structure": 0.0,
-        "grain": 0.0,
-        "color_grain": 0.0,
-        "vignette": 0.0,
-        "tone_curve": [
-          [
-            0.0,
-            0.0
-          ],
-          [
-            1.0,
-            1.0
-          ]
-        ]
-      },
-      "crop": {
-        "aspect_ratio": null,
-        "rotation_degrees": 0.0,
-        "region": null,
-        "scale_x": 1.0,
-        "scale_y": 1.0,
-        "shear_x": 0.0,
-        "shear_y": 0.0
-      },
-      "tone_mapper": "AgX"
-    },
-    {
-      "label": "Auto AI Denoise",
-      "develop": {
-        "white_balance": {
-          "temperature": 5500.0,
-          "tint": 0.0
-        },
-        "exposure": 0.0,
-        "contrast": 0.0,
-        "highlights": 0.0,
-        "shadows": 0.0,
-        "whites": 0.0,
-        "blacks": 0.0,
-        "saturation": 0.0,
-        "vibrance": 0.0,
-        "clarity": 0.0,
-        "dehaze": 0.0,
-        "sharpen": 0.0,
-        "denoise": 0.0,
-        "ai_denoise": {
-          "enabled": true,
-          "strength": 0.95,
-          "model_id": "deepghs/scunet-gan@79ae6073",
-          "mask_id": null,
-          "mask_ids": [],
-          "mask_opacities": {}
-        },
-        "ai_sharpen": {
-          "enabled": false,
-          "strength": 0.3,
-          "model_id": "rawsuite/fast_deconvolution_v1",
-          "mask_id": null,
-          "mask_ids": [],
-          "mask_opacities": {}
-        },
-        "texture": 0.0,
-        "structure": 0.0,
-        "grain": 0.0,
-        "color_grain": 0.0,
-        "vignette": 0.0,
-        "tone_curve": [
-          [
-            0.0,
-            0.0
-          ],
-          [
-            1.0,
-            1.0
-          ]
-        ]
-      },
-      "crop": {
-        "aspect_ratio": null,
-        "rotation_degrees": 0.0,
-        "region": null,
-        "scale_x": 1.0,
-        "scale_y": 1.0,
-        "shear_x": 0.0,
-        "shear_y": 0.0
-      },
-      "tone_mapper": "AgX"
-    },
     {
       "label": "Reorder Layers",
       "develop": {
@@ -991,7 +821,2531 @@
         "shear_y": 0.0
       },
       "tone_mapper": "AgX"
+    },
+    {
+      "label": "Edit",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Edit",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +25 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +0 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Edit",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +25 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 6600 K (+6)",
+      "develop": {
+        "white_balance": {
+          "temperature": 6600.0,
+          "tint": 8.0
+        },
+        "exposure": 0.25,
+        "contrast": 0.0,
+        "highlights": -25.0,
+        "shadows": 20.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 22.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 5500 K (+6)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +0 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +25 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 6600 K (+6)",
+      "develop": {
+        "white_balance": {
+          "temperature": 6600.0,
+          "tint": 8.0
+        },
+        "exposure": 0.25,
+        "contrast": 0.0,
+        "highlights": -25.0,
+        "shadows": 20.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 22.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 5500 K (+5)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +25 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 6600 K (+6)",
+      "develop": {
+        "white_balance": {
+          "temperature": 6600.0,
+          "tint": 8.0
+        },
+        "exposure": 0.25,
+        "contrast": 0.0,
+        "highlights": -25.0,
+        "shadows": 20.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 22.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 5500 K (+6)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +0 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Exposure: -0.40 EV (+4)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": -0.4,
+        "contrast": 30.0,
+        "highlights": -35.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": -25.0,
+        "saturation": -15.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Exposure: +0.00 EV (+5)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 35.0,
+        "highlights": -15.0,
+        "shadows": 10.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": -100.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +0 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +35 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 35.0,
+        "highlights": -15.0,
+        "shadows": 10.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": -100.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +0 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +35 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 35.0,
+        "highlights": -15.0,
+        "shadows": 10.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": -100.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +0 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +35 (+3)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 35.0,
+        "highlights": -15.0,
+        "shadows": 10.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": -100.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Contrast: +25 (+4)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 25.0,
+        "highlights": -20.0,
+        "shadows": 15.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 18.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 6600 K (+6)",
+      "develop": {
+        "white_balance": {
+          "temperature": 6600.0,
+          "tint": 8.0
+        },
+        "exposure": 0.25,
+        "contrast": 0.0,
+        "highlights": -25.0,
+        "shadows": 20.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 22.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Temp: 5500 K (+5)",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Tone Mapper: Neutral",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "Tone Mapper: Sigmoid",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Sigmoid"
+    },
+    {
+      "label": "Tone Mapper: AgX",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Tone Mapper: Sigmoid",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Sigmoid"
+    },
+    {
+      "label": "Tone Mapper: Neutral",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "Tone Mapper: AgX",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "AgX"
+    },
+    {
+      "label": "Tone Mapper: Neutral",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "Tone Curve",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.30384615,
+            0.26685447
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "Tone Curve",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.30384615,
+            0.26685447
+          ],
+          [
+            0.63846153,
+            0.753615
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "Tone Curve",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 0.87,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.31153846,
+            0.43511736
+          ],
+          [
+            0.63846153,
+            0.753615
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "AI Sharpen Strength: 277",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 2.77,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.31153846,
+            0.43511736
+          ],
+          [
+            0.63846153,
+            0.753615
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "AI Sharpen Strength: 149",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 0.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 1.49,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.31153846,
+            0.43511736
+          ],
+          [
+            0.63846153,
+            0.753615
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
+    },
+    {
+      "label": "Sharpen: 69",
+      "develop": {
+        "white_balance": {
+          "temperature": 5500.0,
+          "tint": 0.0
+        },
+        "exposure": 0.0,
+        "contrast": 0.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "whites": 0.0,
+        "blacks": 0.0,
+        "saturation": 0.0,
+        "vibrance": 0.0,
+        "clarity": 0.0,
+        "dehaze": 0.0,
+        "sharpen": 69.0,
+        "denoise": 0.0,
+        "ai_denoise": {
+          "enabled": true,
+          "strength": 0.95,
+          "model_id": "deepghs/scunet-gan@79ae6073",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "ai_sharpen": {
+          "enabled": true,
+          "strength": 1.49,
+          "model_id": "rawsuite/fast_deconvolution_v1",
+          "mask_id": null,
+          "mask_ids": [],
+          "mask_opacities": {}
+        },
+        "texture": 0.0,
+        "structure": 0.0,
+        "grain": 0.0,
+        "color_grain": 0.0,
+        "vignette": 0.0,
+        "tone_curve": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.31153846,
+            0.43511736
+          ],
+          [
+            0.63846153,
+            0.753615
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      "crop": {
+        "aspect_ratio": null,
+        "rotation_degrees": 0.0,
+        "region": null,
+        "scale_x": 1.0,
+        "scale_y": 1.0,
+        "shear_x": 0.0,
+        "shear_y": 0.0
+      },
+      "tone_mapper": "Neutral"
     }
   ],
-  "edit_history_index": 12
+  "edit_history_index": 49
 }
