@@ -18,15 +18,13 @@ use eframe::egui_wgpu;
 use eframe::wgpu;
 use lru::LruCache;
 use rawsuite_develop_core::{
-    AppSettings, BackdropMode, BrushStroke, ColorLabel, is_supported_ai_denoise_model_id,
-    is_supported_ai_sharpen_model_id,
-    CropParams,
-    CropRegion, DevelopParams, EditDocument, EditLayer, EditLayerKind, ExportFormatKind,
-    ExportTargetDirMode, ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot,
-    SourceId, ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace,
-    apply_masked_rgb, apply_masked_rgba8, combine_develop_params, compress_mask_raster,
-    default_tone_curve, eval_tone_curve, output_uv_to_source_uv, rasterize_mask_layer,
-    rasterize_mask_layer_for_output_with_center,
+    AppSettings, BackdropMode, BrushStroke, ColorLabel, CropParams, CropRegion, DevelopParams,
+    EditDocument, EditLayer, EditLayerKind, ExportFormatKind, ExportTargetDirMode,
+    ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
+    ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
+    apply_masked_rgba8, combine_develop_params, compress_mask_raster, default_tone_curve,
+    eval_tone_curve, is_supported_ai_denoise_model_id, is_supported_ai_sharpen_model_id,
+    output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output_with_center,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, MaskCompositePipeline,
@@ -35,10 +33,10 @@ use rawsuite_develop_gpu::{
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
-    compute_source_id, decode_thumbnail_rgba, export_image, write_export_metadata,
-    find_xmp_for_image, is_raw_extension, is_supported_image, load_edit_document,
-    load_rawsuite_pick_culling_map, load_settings, read_xmp_sidecar, save_edit_document,
-    save_settings, save_ui_state, write_xmp_sidecar, xmp_sidecar_path_for,
+    compute_source_id, decode_thumbnail_rgba, export_image, find_xmp_for_image, is_raw_extension,
+    is_supported_image, load_edit_document, load_rawsuite_pick_culling_map, load_settings,
+    read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_export_metadata,
+    write_xmp_sidecar, xmp_sidecar_path_for,
 };
 
 mod ai_auto;
@@ -52,6 +50,7 @@ mod inspector;
 mod mask_worker;
 mod shortcuts;
 mod tray;
+mod updater;
 mod viewport;
 mod widgets;
 mod win_shell;
@@ -268,7 +267,8 @@ fn build_ai_pipeline_steps_for_doc(
                 if !ai.strength.is_finite() || !(0.0..=20.0).contains(&ai.strength) {
                     return Err("AI Denoise strength must be between 0 and 2000%.".into());
                 }
-                let mask_layers = ai_mask_layers_for_ids(&layer.mask_ids, &doc.masks, "AI Denoise")?;
+                let mask_layers =
+                    ai_mask_layers_for_ids(&layer.mask_ids, &doc.masks, "AI Denoise")?;
                 let masks = mask_layers
                     .into_iter()
                     .map(|m| {
@@ -294,7 +294,8 @@ fn build_ai_pipeline_steps_for_doc(
                 if !ai.strength.is_finite() || !(0.0..=5.0).contains(&ai.strength) {
                     return Err("AI Sharpen strength must be between 0 and 500%.".into());
                 }
-                let mask_layers = ai_mask_layers_for_ids(&layer.mask_ids, &doc.masks, "AI Sharpen")?;
+                let mask_layers =
+                    ai_mask_layers_for_ids(&layer.mask_ids, &doc.masks, "AI Sharpen")?;
                 let masks = mask_layers
                     .into_iter()
                     .map(|m| {
@@ -567,10 +568,11 @@ fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<Film
         let mut rating = 0;
         let mut pick_flag = PickFlag::Unmarked;
         if let Some(xmp_path) = find_xmp_for_image(&path)
-            && let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
-                rating = xmp.rating.unwrap_or(0);
-                pick_flag = xmp.pick_flag.unwrap_or(PickFlag::Unmarked);
-            }
+            && let Ok(xmp) = read_xmp_sidecar(&xmp_path)
+        {
+            rating = xmp.rating.unwrap_or(0);
+            pick_flag = xmp.pick_flag.unwrap_or(PickFlag::Unmarked);
+        }
         // Reuse RawSuite: Pick culling data (read-only) for filtering
         if let Some((sc_flag, sc_rating)) = sc_map.get(&filename) {
             rating = rating.max(*sc_rating);
@@ -740,6 +742,12 @@ pub struct RawSuiteDevelopApp {
     show_about_modal: bool,
     show_settings_modal: bool,
     explorer_context_menu_enabled: Option<bool>,
+    file_associations_enabled: Option<bool>,
+    update_check_started: bool,
+    update_busy: bool,
+    update_rx: Option<Receiver<updater::UpdateEvent>>,
+    update_status: String,
+    update_available: Option<updater::ReleaseInfo>,
     show_export_modal: bool,
     pending_export_overwrite: Option<(ExportFormat, PathBuf)>,
     pending_trash_path: Option<PathBuf>,
@@ -893,7 +901,6 @@ impl RawSuiteDevelopApp {
 
         let export_dialog = ui_state.export_params.clone();
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
-        
 
         Self {
             gpu_ctx,
@@ -904,6 +911,12 @@ impl RawSuiteDevelopApp {
             wgpu_renderer,
             app_paths,
             settings,
+            file_associations_enabled: None,
+            update_check_started: false,
+            update_busy: false,
+            update_rx: None,
+            update_status: String::new(),
+            update_available: None,
             ui_state,
             ui_state_dirty: false,
             last_ui_save: Instant::now(),
@@ -1038,9 +1051,10 @@ impl RawSuiteDevelopApp {
             if p.is_dir() {
                 self.open_folder_tab(&p, None, true);
             } else if p.is_file()
-                && let Some(parent) = p.parent() {
-                    self.open_folder_tab(parent, Some(&p), true);
-                }
+                && let Some(parent) = p.parent()
+            {
+                self.open_folder_tab(parent, Some(&p), true);
+            }
         }
     }
 
@@ -1175,10 +1189,11 @@ impl RawSuiteDevelopApp {
             if activate {
                 if let Some(pref) = preferred_file
                     && !self.is_folder_scanning
-                        && let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
-                            self.select_index(idx);
-                            return;
-                        }
+                    && let Some(idx) = find_filmstrip_index(&self.filmstrip, pref)
+                {
+                    self.select_index(idx);
+                    return;
+                }
                 self.open_folder(folder, preferred_file);
             }
             return;
@@ -1197,10 +1212,11 @@ impl RawSuiteDevelopApp {
                 self.activate_tab(existing_idx);
                 if let Some(pref) = preferred_file {
                     if !self.is_folder_scanning
-                        && let Some(idx) = find_filmstrip_index(&self.filmstrip, pref) {
-                            self.select_index(idx);
-                            return;
-                        }
+                        && let Some(idx) = find_filmstrip_index(&self.filmstrip, pref)
+                    {
+                        self.select_index(idx);
+                        return;
+                    }
                     self.open_folder(folder, Some(pref));
                 }
             }
@@ -1692,17 +1708,18 @@ impl RawSuiteDevelopApp {
         };
 
         if let Some(xmp_path) = find_xmp_for_image(path)
-            && let Ok(xmp) = read_xmp_sidecar(&xmp_path) {
-                if let Some(r) = xmp.rating {
-                    doc.rating = r;
-                }
-                if let Some(p) = xmp.pick_flag {
-                    doc.pick_flag = p;
-                }
-                if let Some(lbl) = xmp.color_label() {
-                    doc.color_label = Some(lbl);
-                }
+            && let Ok(xmp) = read_xmp_sidecar(&xmp_path)
+        {
+            if let Some(r) = xmp.rating {
+                doc.rating = r;
             }
+            if let Some(p) = xmp.pick_flag {
+                doc.pick_flag = p;
+            }
+            if let Some(lbl) = xmp.color_label() {
+                doc.color_label = Some(lbl);
+            }
+        }
 
         self.doc = doc.clone();
         self.doc.ensure_layers();
@@ -1751,16 +1768,15 @@ impl RawSuiteDevelopApp {
         }
         let gen_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
 
-        if !synthetic
-            && let Some(cached) = self.proxy_cache.get(&path) {
-                let raw = Arc::clone(&cached.raw);
-                let pw = cached.proxy_w;
-                let ph = cached.proxy_h;
-                let xyz = cached.proxy_xyz.clone();
-                self.install_loaded_proxy(path, raw, pw, ph, &xyz);
-                self.is_loading = false;
-                return;
-            }
+        if !synthetic && let Some(cached) = self.proxy_cache.get(&path) {
+            let raw = Arc::clone(&cached.raw);
+            let pw = cached.proxy_w;
+            let ph = cached.proxy_h;
+            let xyz = cached.proxy_xyz.clone();
+            self.install_loaded_proxy(path, raw, pw, ph, &xyz);
+            self.is_loading = false;
+            return;
+        }
 
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_cancel = Some(Arc::clone(&cancel));
@@ -2155,7 +2171,10 @@ impl RawSuiteDevelopApp {
             } else {
                 None
             },
-            step_keys: steps.iter().map(ai_worker::AiPipelineStep::cache_key).collect(),
+            step_keys: steps
+                .iter()
+                .map(ai_worker::AiPipelineStep::cache_key)
+                .collect(),
         };
         if !self.settings.auto_ai_preview && !self.ai_manual_trigger {
             if !any_enabled {
@@ -2200,7 +2219,8 @@ impl RawSuiteDevelopApp {
             if let Some(until) = self.ai_preview_cooldown_until
                 && Instant::now() < until
             {
-                self.egui_ctx.request_repaint_after(Duration::from_millis(50));
+                self.egui_ctx
+                    .request_repaint_after(Duration::from_millis(50));
                 return;
             }
         }
@@ -2388,40 +2408,45 @@ impl RawSuiteDevelopApp {
                 loaded.proxy_h,
             );
             if self.crop_mode
-                && let Some(r) = &self.doc.crop.region {
-                    uniforms.rot_center_x = r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
-                    uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
-                }
+                && let Some(r) = &self.doc.crop.region
+            {
+                uniforms.rot_center_x = r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
+                uniforms.rot_center_y = r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
+            }
             if self.ui_state.view_mode == UiViewMode::SplitCompare
-                && let Some(before_tex) = &loaded._before_tex {
-                    let compare_crop = if self.ui_state.compare_match_crop {
-                        crop_for_preview.clone()
-                    } else {
-                        CropParams::default()
-                    };
-                    let mut before_uniforms = DevelopUniforms::from_params(
-                        &DevelopParams::default(),
-                        &compare_crop,
-                        self.doc.tone_mapper,
-                        self.settings.working_space,
-                        loaded.proxy_w,
-                        loaded.proxy_h,
-                    );
-                    if self.crop_mode && self.ui_state.compare_match_crop
-                        && let Some(r) = &self.doc.crop.region {
-                            before_uniforms.rot_center_x =
-                                r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
-                            before_uniforms.rot_center_y =
-                                r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
-                        }
-                    pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+                && let Some(before_tex) = &loaded._before_tex
+            {
+                let compare_crop = if self.ui_state.compare_match_crop {
+                    crop_for_preview.clone()
+                } else {
+                    CropParams::default()
+                };
+                let mut before_uniforms = DevelopUniforms::from_params(
+                    &DevelopParams::default(),
+                    &compare_crop,
+                    self.doc.tone_mapper,
+                    self.settings.working_space,
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                );
+                if self.crop_mode
+                    && self.ui_state.compare_match_crop
+                    && let Some(r) = &self.doc.crop.region
+                {
+                    before_uniforms.rot_center_x =
+                        r.x.clamp(0.0, 0.99) + r.width.clamp(0.01, 1.0) * 0.5;
+                    before_uniforms.rot_center_y =
+                        r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
                 }
+                pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+            }
 
             let overlays_active = self.ui_state.clipping_overlay || self.ui_state.focus_peaking;
             let pass_count = if overlays_active { 2 } else { 1 };
             for pass in 0..pass_count {
                 let with_overlays = overlays_active && pass == 1;
-                uniforms.clipping_overlay = u32::from(with_overlays && self.ui_state.clipping_overlay);
+                uniforms.clipping_overlay =
+                    u32::from(with_overlays && self.ui_state.clipping_overlay);
                 uniforms.focus_peaking = u32::from(with_overlays && self.ui_state.focus_peaking);
 
                 let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
@@ -2603,32 +2628,33 @@ impl RawSuiteDevelopApp {
                     }
                 }
                 if local_render_error.is_none()
-                    && let Some(output) = composed_output {
-                        let mut encoder =
-                            ctx.device
-                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                                    label: Some("rawsuite_develop_mask_copy"),
-                                });
-                        encoder.copy_texture_to_texture(
-                            output.as_image_copy(),
-                            loaded.output_tex.as_image_copy(),
-                            wgpu::Extent3d {
-                                width: loaded.proxy_w,
-                                height: loaded.proxy_h,
-                                depth_or_array_layers: 1,
-                            },
-                        );
-                        ctx.queue.submit(Some(encoder.finish()));
-                    }
+                    && let Some(output) = composed_output
+                {
+                    let mut encoder =
+                        ctx.device
+                            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("rawsuite_develop_mask_copy"),
+                            });
+                    encoder.copy_texture_to_texture(
+                        output.as_image_copy(),
+                        loaded.output_tex.as_image_copy(),
+                        wgpu::Extent3d {
+                            width: loaded.proxy_w,
+                            height: loaded.proxy_h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    ctx.queue.submit(Some(encoder.finish()));
+                }
 
                 // Always compute histogram from the clean (non-overlay) render pass.
                 if pass == 0
                     && let Some(hist) = &self.hist_compute
-                        && let Ok(bins) =
-                            hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
-                        {
-                            loaded.histogram = bins;
-                        }
+                    && let Ok(bins) =
+                        hist.compute(ctx, &loaded.output_tex, loaded.proxy_w, loaded.proxy_h)
+                {
+                    loaded.histogram = bins;
+                }
             }
 
             self.last_gpu_ms = Some(t0.elapsed().as_secs_f32() * 1000.0);
@@ -2641,16 +2667,17 @@ impl RawSuiteDevelopApp {
 
     fn update_active_filmstrip_status(&mut self) {
         if let Some(idx) = self.selected_idx
-            && let Some(item) = self.filmstrip.get_mut(idx) {
-                item.rating = self.doc.rating;
-                item.pick_flag = self.doc.pick_flag;
-                item.has_edits = true;
-                item.export_status = match self.doc.last_exported_at {
-                    None => ExportStatus::None,
-                    Some(exp) if exp >= self.doc.modified_at => ExportStatus::Exported,
-                    Some(_) => ExportStatus::Stale,
-                };
-            }
+            && let Some(item) = self.filmstrip.get_mut(idx)
+        {
+            item.rating = self.doc.rating;
+            item.pick_flag = self.doc.pick_flag;
+            item.has_edits = true;
+            item.export_status = match self.doc.last_exported_at {
+                None => ExportStatus::None,
+                Some(exp) if exp >= self.doc.modified_at => ExportStatus::Exported,
+                Some(_) => ExportStatus::Stale,
+            };
+        }
     }
 
     fn mark_dirty_and_push_history(&mut self, coalesce_group: Option<&str>) {
@@ -2872,9 +2899,10 @@ impl RawSuiteDevelopApp {
                         if p.is_dir() {
                             self.open_folder_tab(p, None, true);
                         } else if p.is_file()
-                            && let Some(parent) = p.parent() {
-                                self.open_folder_tab(parent, Some(p), true);
-                            }
+                            && let Some(parent) = p.parent()
+                        {
+                            self.open_folder_tab(parent, Some(p), true);
+                        }
                     } else if !paths.is_empty() {
                         let files: Vec<PathBuf> = paths
                             .into_iter()
@@ -2891,6 +2919,133 @@ impl RawSuiteDevelopApp {
             }
         }
     }
+    fn start_update_check(&mut self) {
+        let (tx, rx) = unbounded();
+        self.update_rx = Some(rx);
+        self.update_busy = true;
+        self.update_available = None;
+        self.update_status = "Checking for updates...".to_string();
+        self.settings.last_update_check_unix = updater::now_unix();
+        let _ = save_settings(&self.app_paths, &self.settings);
+        updater::spawn_check(tx);
+    }
+
+    fn start_update_download(&mut self) {
+        let Some(release) = self.update_available.clone() else {
+            return;
+        };
+        let url = release.msi_url.clone().or_else(|| release.zip_url.clone());
+        let Some(url) = url else {
+            let _ = open::that(&release.page_url);
+            return;
+        };
+        let file_name = url
+            .rsplit('/')
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("rawsuite-develop-update.msi")
+            .to_string();
+        let (tx, rx) = unbounded();
+        self.update_rx = Some(rx);
+        self.update_busy = true;
+        self.update_status = format!("Downloading {file_name}...");
+        updater::spawn_download_with_progress(tx, url, file_name);
+    }
+
+    fn poll_update_events(&mut self, ctx: &egui::Context) {
+        if !self.update_check_started {
+            self.update_check_started = true;
+            let now = updater::now_unix();
+            if self.settings.auto_check_updates
+                && now.saturating_sub(self.settings.last_update_check_unix) >= 86_400
+            {
+                self.start_update_check();
+            }
+        }
+        let events: Vec<updater::UpdateEvent> = match &self.update_rx {
+            Some(rx) => {
+                let mut drained = Vec::new();
+                while let Ok(event) = rx.try_recv() {
+                    drained.push(event);
+                }
+                drained
+            }
+            None => Vec::new(),
+        };
+        let received = !events.is_empty();
+        for event in events {
+            match event {
+                updater::UpdateEvent::Checking => {
+                    self.update_status = "Checking for updates...".to_string();
+                }
+                updater::UpdateEvent::Available(release) => {
+                    self.update_busy = false;
+                    self.update_status =
+                        format!("Update available: {} ({})", release.name, release.version);
+                    let message = self.update_status.clone();
+                    self.update_available = Some(release);
+                    self.show_toast(message, false);
+                }
+                updater::UpdateEvent::UpToDate => {
+                    self.update_busy = false;
+                    self.update_status = format!(
+                        "You're up to date (version {}).",
+                        updater::current_version()
+                    );
+                }
+                updater::UpdateEvent::DownloadProgress(downloaded, total) => {
+                    self.update_status = if total > 0 {
+                        format!(
+                            "Downloading update... {:.1} / {:.1} MB",
+                            downloaded as f64 / 1_000_000.0,
+                            total as f64 / 1_000_000.0
+                        )
+                    } else {
+                        format!(
+                            "Downloading update... {:.1} MB",
+                            downloaded as f64 / 1_000_000.0
+                        )
+                    };
+                }
+                updater::UpdateEvent::Downloaded(path) => {
+                    self.update_busy = false;
+                    let is_msi = path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("msi"));
+                    if is_msi {
+                        match updater::launch_msi(&path) {
+                            Ok(()) => {
+                                self.update_status =
+                                    "Installer launched. Close RawSuite: Develop to complete the update."
+                                        .to_string();
+                                let message = self.update_status.clone();
+                                self.show_toast(message, false);
+                            }
+                            Err(error) => {
+                                self.update_status = error.clone();
+                                self.show_toast(error, true);
+                            }
+                        }
+                    } else {
+                        self.update_status =
+                            "Downloaded the portable zip; opening the release page...".to_string();
+                        if let Some(release) = &self.update_available {
+                            let _ = open::that(&release.page_url);
+                        }
+                    }
+                }
+                updater::UpdateEvent::Failed(error) => {
+                    self.update_busy = false;
+                    self.update_status = error.clone();
+                    self.show_toast(error, true);
+                }
+            }
+        }
+        if received {
+            ctx.request_repaint();
+        }
+    }
 }
 
 impl eframe::App for RawSuiteDevelopApp {
@@ -2904,6 +3059,7 @@ impl eframe::App for RawSuiteDevelopApp {
         self.poll_decode_responses();
         self.poll_ai_responses();
         self.poll_mask_responses();
+        self.poll_update_events(&ctx);
         self.poll_export_responses();
         self.poll_thumb_responses(&ctx);
 
@@ -3429,7 +3585,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     if ui
                                                         .checkbox(
                                                             &mut ctx_menu_enabled,
-                                                            "Add \"Edit with RawSuite Develop\" to image file context menu",
+                                                            "Add \"Edit in RawSuite: Develop\" to image file context menu",
                                                         )
                                                         .on_hover_text(
                                                             "Registers a Windows Explorer right-click entry on supported RAW and image files (current user, no admin required).",
@@ -3440,9 +3596,9 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             Ok(()) => {
                                                                 self.explorer_context_menu_enabled = Some(ctx_menu_enabled);
                                                                 let msg = if ctx_menu_enabled {
-                                                                    "Added \"Edit with RawSuite Develop\" to image context menu."
+                                                                    "Added \"Edit in RawSuite: Develop\" to image context menu."
                                                                 } else {
-                                                                    "Removed \"Edit with RawSuite Develop\" from image context menu."
+                                                                    "Removed \"Edit in RawSuite: Develop\" from image context menu."
                                                                 };
                                                                 self.show_toast(msg, false);
                                                             }
@@ -3450,6 +3606,70 @@ impl eframe::App for RawSuiteDevelopApp {
                                                                 self.show_toast(err, true);
                                                             }
                                                         }
+                                                    }
+                                                    let mut file_assoc_enabled = *self
+                                                        .file_associations_enabled
+                                                        .get_or_insert_with(win_shell::is_file_associated);
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut file_assoc_enabled,
+                                                            "Associate supported image files with RawSuite: Develop",
+                                                        )
+                                                        .on_hover_text(
+                                                            "Registers RawSuite: Develop as the default app for supported RAW and image files (current user, no admin required).",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        match win_shell::set_file_associations_registered(file_assoc_enabled) {
+                                                            Ok(()) => {
+                                                                self.file_associations_enabled = Some(file_assoc_enabled);
+                                                                let msg = if file_assoc_enabled {
+                                                                    "Associated supported files with RawSuite: Develop."
+                                                                } else {
+                                                                    "Removed RawSuite: Develop file associations."
+                                                                };
+                                                                self.show_toast(msg, false);
+                                                            }
+                                                            Err(err) => {
+                                                                self.show_toast(err, true);
+                                                            }
+                                                        }
+                                                    }
+                                                    ui.add_space(8.0);
+                                                    ui.label(RichText::new("Software Updates").strong().size(13.0));
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut self.settings.auto_check_updates,
+                                                            "Automatically check for updates at startup",
+                                                        )
+                                                        .on_hover_text(
+                                                            "Checks GitHub Releases at most once a day and notifies you when a newer version is available. Downloads only happen when you click below.",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        changed = true;
+                                                    }
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .add_enabled(!self.update_busy, egui::Button::new("Check for updates now"))
+                                                            .clicked()
+                                                        {
+                                                            self.start_update_check();
+                                                        }
+                                                        if self.update_available.is_some()
+                                                            && ui
+                                                                .add_enabled(!self.update_busy, egui::Button::new("Download & install update"))
+                                                                .clicked()
+                                                        {
+                                                            self.start_update_download();
+                                                        }
+                                                    });
+                                                    if !self.update_status.is_empty() {
+                                                        ui.label(
+                                                            RichText::new(&self.update_status)
+                                                                .size(11.5)
+                                                                .weak(),
+                                                        );
                                                     }
                                                 });
                                             }
@@ -3661,7 +3881,7 @@ impl eframe::App for RawSuiteDevelopApp {
                         ui.label(RichText::new("Rakesh Malik © 2026").strong().size(13.0));
                         ui.label(
                             RichText::new(
-                                "Co-authored by Gemini 4 Hydrogen & GitHub Copilot Fusion",
+                                "Co-authored by Gemini 4 Hydrogen, Meta Muse Ember 1.1 & GitHub Copilot Fusion",
                             )
                             .size(12.0)
                             .color(Color32::from_rgb(148, 163, 184)),
@@ -4017,8 +4237,7 @@ impl eframe::App for RawSuiteDevelopApp {
                 }
             } else if let Some((fmt, suggested_path)) = trigger_save_as {
                 let ext = fmt.default_extension();
-                let mut dlg = rfd::FileDialog::new()
-                    .add_filter(ext.to_uppercase(), &[ext]);
+                let mut dlg = rfd::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]);
                 if let Some(dir) = suggested_path.parent()
                     && !dir.as_os_str().is_empty()
                 {
@@ -4064,10 +4283,8 @@ impl eframe::App for RawSuiteDevelopApp {
                         }
                         if ui
                             .add(
-                                egui::Button::new(
-                                    RichText::new("Overwrite").color(Color32::WHITE),
-                                )
-                                .fill(Color32::from_rgb(185, 45, 45)),
+                                egui::Button::new(RichText::new("Overwrite").color(Color32::WHITE))
+                                    .fill(Color32::from_rgb(185, 45, 45)),
                             )
                             .clicked()
                         {
@@ -4604,7 +4821,9 @@ mod tests {
         second_mask.id = 13;
         second_mask.label = "Subject".into();
         assert_eq!(
-            ai_denoise_mask_layers(&multi_params, &[ai_mask, second_mask]).unwrap().len(),
+            ai_denoise_mask_layers(&multi_params, &[ai_mask, second_mask])
+                .unwrap()
+                .len(),
             2
         );
     }

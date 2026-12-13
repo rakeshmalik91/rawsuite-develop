@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  RawSuite: Develop installer (WiX v3). Built by package-release.bat via candle/light.exe.
+  Per-user install (no elevation). Registry integration is feature-scoped so it can be
+  toggled in the installer UI (and again later from the app settings).
+  NOTE: the AI resources component lists every file currently in
+  rawsuite-develop-app\resources\ai. Regenerate/extend this list when AI
+  asset files are added or removed, or they will be missing from the MSI.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="RawSuite: Develop" Language="1033" Version="$(var.ProductVersion)" Manufacturer="RawSuite" UpgradeCode="{4D9F59FD-86E4-434D-A145-303F3C1E6933}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" Description="RawSuite: Develop" Comments="RawSuite: Develop installer" />
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of RawSuite: Develop is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Condition Message="This installer requires Windows 10 or later.">Installed OR (VersionNT64 &gt;= 1000)</Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="APPLICATIONFOLDER" Name="RawSuiteDevelop">
+          <Directory Id="ResourcesDir" Name="resources">
+            <Directory Id="AiDir" Name="ai" />
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ProgramMenuDir" Name="RawSuiteDevelop" />
+      </Directory>
+    </Directory>
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+
+    <Feature Id="MainProgram" Title="RawSuite: Develop" Level="1">
+      <ComponentGroupRef Id="MainComponents" />
+      <Feature Id="FileAssociations" Title="File type associations" Level="1">
+        <ComponentGroupRef Id="FileAssocComponents" />
+      </Feature>
+      <Feature Id="ContextMenu" Title="Explorer context menu" Level="1">
+        <ComponentGroupRef Id="ContextMenuComponents" />
+      </Feature>
+    </Feature>
+
+    <DirectoryRef Id="APPLICATIONFOLDER">
+      <Component Id="MainExecutable" Guid="{9E1423C9-9008-4D74-A5BB-47006702A12F}" Win64="yes">
+        <File Id="DevExe" Name="rawsuite-develop.exe" Source="$(var.BinDir)\rawsuite-develop.exe" Checksum="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuDir" Name="RawSuiteDevelop" WorkingDirectory="APPLICATIONFOLDER" />
+        </File>
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="InstallVersion" Type="string" Value="$(var.ReleaseVersion)" KeyPath="yes" />
+        <RemoveFile Id="RemoveApplicationFolder" Directory="APPLICATIONFOLDER" Name="*" On="uninstall" />
+        <RemoveFile Id="RemoveProgramMenuDir" Directory="ProgramMenuDir" Name="*" On="uninstall" />
+      </Component>
+      <Component Id="CliExecutable" Guid="{F6C57155-719C-4D17-B64E-CCA2E8D4368D}" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="CliInstalled" Type="string" Value="1" KeyPath="yes" />
+        <File Id="DevCliExe" Name="rawsuite-develop-cli.exe" Source="$(var.BinDir)\rawsuite-develop-cli.exe" Checksum="yes" />
+      </Component>
+      <Component Id="DocsFiles" Guid="{FCE64C6D-E387-4D6B-9041-3706149B34A9}" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="DocsInstalled" Type="string" Value="1" KeyPath="yes" />
+        <File Id="ReadmeFile" Name="README.md" Source="$(var.RepoDir)\README.md" Checksum="yes" />
+        <File Id="LicenseFile" Name="LICENSE" Source="$(var.RepoDir)\LICENSE" Checksum="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="AiDir">
+      <Component Id="AiResources" Guid="{B052F0FC-BB30-4FDD-A6DE-C84A6641E61B}" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="AiInstalled" Type="string" Value="1" KeyPath="yes" />
+        <File Id="AiFile00" Name="MOBILE-SAM-LICENSE.txt" Source="$(var.AiDir)\MOBILE-SAM-LICENSE.txt" Checksum="yes" />
+        <File Id="AiFile01" Name="MODEL-LICENSE-APACHE-2.0.txt" Source="$(var.AiDir)\MODEL-LICENSE-APACHE-2.0.txt" Checksum="yes" />
+        <File Id="AiFile02" Name="MODEL-NOTICE.txt" Source="$(var.AiDir)\MODEL-NOTICE.txt" Checksum="yes" />
+        <File Id="AiFile03" Name="NAFNET-DEBLUR-LICENSE.txt" Source="$(var.AiDir)\NAFNET-DEBLUR-LICENSE.txt" Checksum="yes" />
+        <File Id="AiFile04" Name="NAFNET-REDS-SIDD-NOTICE.txt" Source="$(var.AiDir)\NAFNET-REDS-SIDD-NOTICE.txt" Checksum="yes" />
+        <File Id="AiFile05" Name="ONNXRUNTIME-LICENSE.txt" Source="$(var.AiDir)\ONNXRUNTIME-LICENSE.txt" Checksum="yes" />
+        <File Id="AiFile06" Name="ONNXRUNTIME-THIRD-PARTY-NOTICES.txt" Source="$(var.AiDir)\ONNXRUNTIME-THIRD-PARTY-NOTICES.txt" Checksum="yes" />
+        <File Id="AiFile07" Name="RESTORMER-LICENSE.txt" Source="$(var.AiDir)\RESTORMER-LICENSE.txt" Checksum="yes" />
+        <File Id="AiFile08" Name="SCUNET-NOTICE.txt" Source="$(var.AiDir)\SCUNET-NOTICE.txt" Checksum="yes" />
+        <File Id="AiFile09" Name="UPERNET-ADE20K-LICENSE.txt" Source="$(var.AiDir)\UPERNET-ADE20K-LICENSE.txt" Checksum="yes" />
+        <File Id="AiFile10" Name="UPERNET-ADE20K-NOTICE.txt" Source="$(var.AiDir)\UPERNET-ADE20K-NOTICE.txt" Checksum="yes" />
+        <File Id="AiFile11" Name="deblurring-nafnet-2025may.onnx" Source="$(var.AiDir)\deblurring-nafnet-2025may.onnx" Checksum="yes" />
+        <File Id="AiFile12" Name="ivme-denoise-v1.onnx" Source="$(var.AiDir)\ivme-denoise-v1.onnx" Checksum="yes" />
+        <File Id="AiFile13" Name="mobile-sam-decoder.onnx" Source="$(var.AiDir)\mobile-sam-decoder.onnx" Checksum="yes" />
+        <File Id="AiFile14" Name="mobile-sam-encoder.onnx" Source="$(var.AiDir)\mobile-sam-encoder.onnx" Checksum="yes" />
+        <File Id="AiFile15" Name="nafnet-reds-width64.onnx" Source="$(var.AiDir)\nafnet-reds-width64.onnx" Checksum="yes" />
+        <File Id="AiFile16" Name="nafnet-sidd-width64.onnx" Source="$(var.AiDir)\nafnet-sidd-width64.onnx" Checksum="yes" />
+        <File Id="AiFile17" Name="onnxruntime.dll" Source="$(var.AiDir)\onnxruntime.dll" Checksum="yes" />
+        <File Id="AiFile18" Name="onnxruntime_providers_shared.dll" Source="$(var.AiDir)\onnxruntime_providers_shared.dll" Checksum="yes" />
+        <File Id="AiFile19" Name="restormer-defocus.onnx" Source="$(var.AiDir)\restormer-defocus.onnx" Checksum="yes" />
+        <File Id="AiFile20" Name="restormer-motion.onnx" Source="$(var.AiDir)\restormer-motion.onnx" Checksum="yes" />
+        <File Id="AiFile21" Name="scunet-gan.onnx" Source="$(var.AiDir)\scunet-gan.onnx" Checksum="yes" />
+        <File Id="AiFile22" Name="scunet-psnr.onnx" Source="$(var.AiDir)\scunet-psnr.onnx" Checksum="yes" />
+        <File Id="AiFile23" Name="upernet-ade20k-swin-small.onnx" Source="$(var.AiDir)\upernet-ade20k-swin-small.onnx" Checksum="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <ComponentGroup Id="MainComponents">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="CliExecutable" />
+      <ComponentRef Id="DocsFiles" />
+      <ComponentRef Id="AiResources" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="FileAssocComponents">
+      <Component Id="FileAssocProgId" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\Classes\RawSuiteDevelop" Type="string" Value="RawSuite: Develop" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\RawSuiteDevelop\DefaultIcon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\RawSuiteDevelop\shell\open\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities" Name="ApplicationName" Type="string" Value="RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities" Name="ApplicationDescription" Type="string" Value="Non-destructive RAW photo development" />
+        <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="RawSuiteDevelop" Type="string" Value="Software\RawSuiteDevelop\Capabilities" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".arw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.arw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.arw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".cr2" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.cr2" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.cr2\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".cr3" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.cr3" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.cr3\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".crw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.crw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.crw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".dng" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.dng" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.dng\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".erf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.erf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.erf\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".fff" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.fff" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.fff\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".iiq" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.iiq" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.iiq\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".kdc" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.kdc" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.kdc\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".mrw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.mrw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.mrw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".nef" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.nef" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.nef\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".nrw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.nrw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.nrw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".orf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.orf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.orf\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".ori" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.ori" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.ori\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".pef" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.pef" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.pef\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".raf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.raf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.raf\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".raw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.raw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.raw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".rw2" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.rw2" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.rw2\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".rwl" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.rwl" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.rwl\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".sr2" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.sr2" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.sr2\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".srf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.srf" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.srf\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".srw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.srw" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.srw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".x3f" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.x3f" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.x3f\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".3fr" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.3fr" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.3fr\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".jpg" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.jpg" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.jpg\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".jpeg" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.jpeg" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.jpeg\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".png" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.png" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.png\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".tif" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.tif" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.tif\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".tiff" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.tiff" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.tiff\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".webp" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.webp" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.webp\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".bmp" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.bmp" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.bmp\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ContextMenuComponents">
+      <Component Id="FileContextMenu" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cr2\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cr2\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cr2\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cr3\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cr3\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.cr3\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.crw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.crw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.crw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.dng\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.dng\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.dng\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.erf\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.erf\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.erf\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.fff\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.fff\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.fff\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iiq\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iiq\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.iiq\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.kdc\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.kdc\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.kdc\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.mrw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.mrw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.mrw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.nef\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.nef\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.nef\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.nrw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.nrw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.nrw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.orf\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.orf\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.orf\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ori\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ori\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.ori\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.pef\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.pef\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.pef\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.raf\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.raf\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.raf\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.raw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.raw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.raw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rw2\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rw2\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rw2\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rwl\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rwl\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.rwl\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.sr2\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.sr2\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.sr2\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.srf\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.srf\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.srf\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.srw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.srw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.srw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.x3f\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.x3f\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.x3f\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.3fr\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.3fr\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.3fr\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpeg\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpeg\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpeg\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.png\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.png\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.png\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tif\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tif\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tif\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tiff\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tiff\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tiff\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.webp\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.webp\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.webp\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bmp\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bmp\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bmp\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+      </Component>
+    </ComponentGroup>
+
+    <UIRef Id="WixUI_FeatureTree" />
+    <Property Id="WIXUI_INSTALLDIR" Value="APPLICATIONFOLDER" />
+  </Product>
+</Wix>

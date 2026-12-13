@@ -712,6 +712,12 @@ pub struct AppSettings {
     /// Selected AI Sharpen model ID.
     #[serde(default = "default_ai_sharpen_model_id")]
     pub ai_sharpen_model_id: String,
+    /// Automatically check GitHub Releases for a newer version at startup (throttled to once a day).
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// Unix timestamp (seconds) of the last update check, for throttling automatic checks.
+    #[serde(default)]
+    pub last_update_check_unix: u64,
 }
 
 fn default_ai_denoise_model_id() -> String {
@@ -738,6 +744,8 @@ impl Default for AppSettings {
             use_gpu_for_ai_sharpen: true,
             ai_denoise_model_id: default_ai_denoise_model_id(),
             ai_sharpen_model_id: default_ai_sharpen_model_id(),
+            auto_check_updates: true,
+            last_update_check_unix: 0,
         }
     }
 }

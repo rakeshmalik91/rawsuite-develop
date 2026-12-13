@@ -43,7 +43,14 @@ With `--remove-older-releases`, after the new release is packaged (and published
 
 Outputs are written to `target\release\dist\`:
 - `rawsuite-develop-v<version>-win64.zip` (~`1.15 GB`, under GitHub Releases' 2 GB per-asset limit; includes `rawsuite-develop.exe`, `rawsuite-develop-cli.exe`, `resources/ai/*` ONNX Runtime DLLs + `.onnx` models + notices, `README.md`, `LICENSE`)
-- `checksums.txt` (SHA-256 checksum)
+- `rawsuite-develop-v<version>-win64.msi` (per-user MSI installer, see below)
+- `checksums.txt` (SHA-256 checksums)
+
+### Windows MSI installer
+
+When WiX Toolset v3 (`light.exe`) is found — via `%WIX%\bin`, `%LOCALAPPDATA%\WiX\v3.14\bin`, `C:\Program Files (x86)\WiX Toolset v3.14\bin`, or `PATH` — the script also builds `rawsuite-develop-v<version>-win64.msi` from [`installer/rawsuite-develop.wxs`](../installer/rawsuite-develop.wxs) and attaches it to the GitHub release. Pass `--no-msi` to skip the MSI build. Without WiX the script warns and continues with the zip only.
+
+The MSI is a per-user install (no elevation) into `%LOCALAPPDATA%\RawSuiteDevelop` with a Start Menu shortcut, and includes the CLI executable and the `resources\ai\` models (the WiX source lists every file currently in that folder — extend it when AI assets change). Its feature tree lets the user choose **File type associations** and **Explorer context menu** features; both can be re-toggled later in the app's Settings. Date versions map to MSI ProductVersions as `(year-2000).month.day` (MSI major versions must be < 256); the full version string is recorded in the `InstallVersion` registry value the in-app updater reads. Update checks use the unauthenticated GitHub API when the repo is public and fall back to the authenticated GitHub CLI (`gh auth login`) for private repos.
 
 ## 4. Push & Publish to GitHub Releases
 

@@ -225,7 +225,7 @@ pub(super) fn set_image_context_menu_registered(enable: bool) -> Result<(), Stri
         let cmd = format!("\"{exe_str}\" \"%1\"");
         for ext in IMAGE_CONTEXT_MENU_EXTS {
             let base = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RawSuiteDevelop");
-            write_sz(&base, None, "Edit with RawSuite Develop")?;
+            write_sz(&base, None, "Edit in RawSuite: Develop")?;
             write_sz(&base, Some("Icon"), &icon)?;
             write_sz(&format!(r"{base}\command"), None, &cmd)?;
         }
@@ -244,6 +244,242 @@ pub(super) fn set_image_context_menu_registered(enable: bool) -> Result<(), Stri
 #[cfg(not(windows))]
 pub(super) fn set_image_context_menu_registered(_enable: bool) -> Result<(), String> {
     Err("Windows Explorer context menu is only supported on Windows.".to_string())
+}
+
+#[cfg(windows)]
+const DEV_PROG_ID: &str = "RawSuiteDevelop";
+
+#[cfg(windows)]
+fn reg_write_sz(subkey: &str, name: Option<&str>, val: &str) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegSetValueExW,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+
+    let key_w = HSTRING::from(subkey);
+    let mut hkey = Default::default();
+    let res = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &key_w,
+            Some(0),
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if res.is_err() {
+        return Err(format!("Failed to create registry key '{subkey}': {res:?}"));
+    }
+    let wide: Vec<u16> = OsStr::new(val).encode_wide().chain(Some(0)).collect();
+    let bytes: &[u8] =
+        unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+    let name_h = name.map(HSTRING::from);
+    let name_pcwstr = name_h
+        .as_ref()
+        .map(|h| PCWSTR(h.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+    let set_res = unsafe { RegSetValueExW(hkey, name_pcwstr, Some(0), REG_SZ, Some(bytes)) };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if set_res.is_err() {
+        return Err(format!(
+            "Failed to write registry value in '{subkey}': {set_res:?}"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn reg_read_sz(subkey: &str, name: Option<&str>) -> Option<String> {
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_READ, REG_SZ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+
+    let key_w = HSTRING::from(subkey);
+    let mut hkey = Default::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &key_w, Some(0), KEY_READ, &mut hkey) }.is_err() {
+        return None;
+    }
+    let name_h = name.map(HSTRING::from);
+    let name_pcwstr = name_h
+        .as_ref()
+        .map(|h| PCWSTR(h.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+    let mut value_type = REG_SZ;
+    let mut byte_count: u32 = 0;
+    let size_res = unsafe {
+        RegQueryValueExW(
+            hkey,
+            name_pcwstr,
+            None,
+            Some(&mut value_type),
+            None,
+            Some(&mut byte_count),
+        )
+    };
+    let result = if size_res.is_ok() && byte_count >= 2 && value_type == REG_SZ {
+        let mut bytes = vec![0u8; byte_count as usize];
+        let query_res = unsafe {
+            RegQueryValueExW(
+                hkey,
+                name_pcwstr,
+                None,
+                Some(&mut value_type),
+                Some(bytes.as_mut_ptr()),
+                Some(&mut byte_count),
+            )
+        };
+        if query_res.is_ok() {
+            let mut units: Vec<u16> = Vec::new();
+            let mut index = 0;
+            while index + 1 < bytes.len() {
+                let unit = u16::from_le_bytes([bytes[index], bytes[index + 1]]);
+                if unit == 0 {
+                    break;
+                }
+                units.push(unit);
+                index += 2;
+            }
+            Some(String::from_utf16_lossy(&units))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    result
+}
+
+#[cfg(windows)]
+fn reg_delete_tree(subkey: &str) {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    use windows::core::HSTRING;
+
+    let kw = HSTRING::from(subkey);
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &kw);
+    }
+}
+
+#[cfg(windows)]
+fn reg_delete_value(subkey: &str, name: &str) {
+    use windows::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_WRITE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+    };
+    use windows::core::HSTRING;
+
+    let key_w = HSTRING::from(subkey);
+    let mut hkey = Default::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &key_w, Some(0), KEY_WRITE, &mut hkey) }.is_ok() {
+        let name_h = HSTRING::from(name);
+        unsafe {
+            let _ = RegDeleteValueW(hkey, &name_h);
+            let _ = RegCloseKey(hkey);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn notify_shell_assoc_changed() {
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
+#[cfg(windows)]
+fn current_exe_string() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Failed to locate executable: {e}"))?;
+    Ok(windows_clean_path(&exe).unwrap_or_else(|| exe.to_string_lossy().replace('/', "\\")))
+}
+
+#[cfg(windows)]
+pub(super) fn is_file_associated() -> bool {
+    reg_read_sz(r"Software\Classes\.arw", None).as_deref() == Some(DEV_PROG_ID)
+}
+
+#[cfg(not(windows))]
+pub(super) fn is_file_associated() -> bool {
+    false
+}
+
+/// Registers (or removes) RawSuite: Develop as the default handler for the
+/// supported image extensions for the current user (no admin needed).
+/// Enabling sets each extension's default program; disabling only removes
+/// extensions still pointing at RawSuite: Develop.
+#[cfg(windows)]
+pub(super) fn set_file_associations_registered(enable: bool) -> Result<(), String> {
+    if enable {
+        let exe_str = current_exe_string()?;
+        let icon = format!("{exe_str},0");
+        let cmd = format!("\"{exe_str}\" \"%1\"");
+        let prog_key = format!(r"Software\Classes\{DEV_PROG_ID}");
+        reg_write_sz(&prog_key, None, "RawSuite: Develop")?;
+        reg_write_sz(&format!(r"{prog_key}\DefaultIcon"), None, &icon)?;
+        reg_write_sz(&format!(r"{prog_key}\shell\open\command"), None, &cmd)?;
+
+        let capabilities = format!(r"Software\{DEV_PROG_ID}\Capabilities");
+        reg_write_sz(&capabilities, Some("ApplicationName"), "RawSuite: Develop")?;
+        reg_write_sz(
+            &capabilities,
+            Some("ApplicationDescription"),
+            "Non-destructive RAW photo development",
+        )?;
+        reg_write_sz(
+            r"Software\RegisteredApplications",
+            Some(DEV_PROG_ID),
+            &capabilities,
+        )?;
+
+        for ext in IMAGE_CONTEXT_MENU_EXTS {
+            reg_write_sz(
+                &format!(r"{capabilities}\FileAssociations"),
+                Some(ext),
+                DEV_PROG_ID,
+            )?;
+            reg_write_sz(&format!(r"Software\Classes\{ext}"), None, DEV_PROG_ID)?;
+            reg_write_sz(
+                &format!(r"Software\Classes\{ext}\OpenWithProgids"),
+                Some(DEV_PROG_ID),
+                "",
+            )?;
+        }
+    } else {
+        for ext in IMAGE_CONTEXT_MENU_EXTS {
+            if reg_read_sz(&format!(r"Software\Classes\{ext}"), None).as_deref()
+                == Some(DEV_PROG_ID)
+            {
+                reg_delete_value(&format!(r"Software\Classes\{ext}"), "");
+            }
+            reg_delete_value(
+                &format!(r"Software\Classes\{ext}\OpenWithProgids"),
+                DEV_PROG_ID,
+            );
+        }
+        reg_delete_tree(&format!(r"Software\Classes\{DEV_PROG_ID}"));
+        reg_delete_tree(&format!(r"Software\{DEV_PROG_ID}"));
+        reg_delete_value(r"Software\RegisteredApplications", DEV_PROG_ID);
+    }
+    notify_shell_assoc_changed();
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(super) fn set_file_associations_registered(_enable: bool) -> Result<(), String> {
+    Err("File associations are only supported on Windows.".to_string())
 }
 
 #[cfg(windows)]

@@ -24,11 +24,11 @@
 - [ ] only Pick app: Add open in GIMP button too. (verify these open in buttons dont render in right panel or context menus, when apps are not integrated/found)
 - [x] Pick & Starstacker app: replicate run-tests.bat, zip-source.bat from Develop app
 
-- [ ] setup and update (all 3 apps Pick, Develop & StarStacker)
-  - [ ] add windows msi to release
-  - [ ] configurable file type association/disassociation from settings and msi
-  - [ ] configurable windows file content menu item "View in RawSuite: Pick", "Edit in RawSuite: Develop" association/disassociation from settings and msi
-  - [ ] automatic/manual software update system and toggle to disable automatic update
+- [x] setup and update (all 3 apps Pick, Develop & StarStacker)
+  - [x] add windows msi to release
+  - [x] configurable file type association/disassociation from settings and msi
+  - [x] configurable windows file content menu item "View in RawSuite: Pick", "Edit in RawSuite: Develop" association/disassociation from settings and msi
+  - [x] automatic/manual software update system and toggle to disable automatic update
   - [x] add a param in release bat scripts to remove all older releases (default: false and ask for confirmation with release names before delete)
 
 - [ ] image upscale AI in develop app (just one model. to have upper limits for it, to not create too much overhead)
