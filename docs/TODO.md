@@ -9,8 +9,8 @@
 
 ### 11-12-2026
 
-- [ ] Develop app:
-  - [ ] review docs\benchmarks\2026-12-07-ai-models-benchmark.md and improve and implement. then create new benchmarks (organize older benchmarks datewise, keep jpg/arw in lfs)
+- [x] Develop app:
+  - [x] review docs\benchmarks\2026-12-07-ai-models-benchmark.md and improve and implement. then create new benchmarks (organize older benchmarks datewise, keep jpg/arw in lfs)
   - [x] batch export (Ctrl+Shift+E & right panel & thumbnail context menu)
     - [x] with checkbox for whether to overwrite existing files or add a suffix to resolve conflict
     - [x] export in parallel but, do any ai denoise/sharpen sequentially
@@ -33,7 +33,9 @@
 
 - [x] image upscale AI in develop app (just one model. to have upper limits for it, to not create too much overhead)
 
-- [x] create plan doc for linux/macos support
+- [ ] linux/macos support
+  - [x] create plan doc 
+  - [ ] implement
 
 ### 06-12-2026
 - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved - SCUNet-GAN with DirectML (allow_directml = true) and confirmed it crashes inside DirectML (STATUS_ACCESS_VIOLATION / 0xc0000005), so CPU execution remains required - TO CHECK WHY

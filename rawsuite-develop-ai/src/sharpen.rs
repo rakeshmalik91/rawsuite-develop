@@ -310,10 +310,14 @@ impl Sharpener {
 
         crate::preserve_low_frequency_color(rgb, &mut accumulated, width, height);
 
-        // If a sharpen model (max_blend_strength > 1.0) actually reduced high-frequency
-        // detail compared to the input, fall back to edge-aware deconvolution so AI Sharpen
-        // never blurs an image.
-        if max_blend_strength > 1.0 && mean_luma_gradient(&accumulated, width, height) < mean_luma_gradient(rgb, width, height) * 0.98 {
+        // If a sharpen model (max_blend_strength > 1.0) severely blurs high-frequency
+        // detail compared to the input (>25% global gradient drop), fall back to
+        // edge-aware deconvolution. A 0.75 threshold avoids discarding valid neural
+        // deblurring that cleans up background sensor noise.
+        if max_blend_strength > 1.0
+            && mean_luma_gradient(&accumulated, width, height)
+                < mean_luma_gradient(rgb, width, height) * 0.75
+        {
             return deconvolve_linear_rgb_with_progress(
                 rgb,
                 width as u32,
@@ -425,6 +429,9 @@ pub fn restore_linear_rgb_with_progress(
         .map_err(|_| format!("{label} runtime lock was poisoned"))?;
     let key = (model_path.to_path_buf(), allow_directml);
     if !runners.contains_key(&key) {
+        // Evict any previously cached session on the same execution provider before
+        // loading the next model so DirectML VRAM arenas do not accumulate across models.
+        runners.retain(|k, _| k.1 != allow_directml);
         let loaded = Sharpener::load(model_path, expected_sha256, label, allow_directml)?;
         runners.insert(key.clone(), loaded);
     }

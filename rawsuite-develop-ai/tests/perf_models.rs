@@ -7,8 +7,9 @@ use rawsuite_develop_ai::{
     NAFNET_SIDD_MODEL_SHA256, RESTORMER_DEFOCUS_MODEL_FILE, RESTORMER_DEFOCUS_MODEL_SHA256,
     RESTORMER_MOTION_MODEL_FILE, RESTORMER_MOTION_MODEL_SHA256, SCUNET_GAN_MODEL_FILE,
     SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256, SHARPEN_MODEL_FILE,
-    SHARPEN_MODEL_SHA256, deconvolve_linear_rgb_with_progress,
+    SHARPEN_MODEL_SHA256, UPSCALE_MODEL_FILE, deconvolve_linear_rgb_with_progress,
     denoise_linear_rgb_with_ep_progress, restore_linear_rgb_with_progress,
+    upscale_2x_srgb_rgba8_with_progress,
 };
 
 fn ai_dir() -> std::path::PathBuf {
@@ -173,6 +174,11 @@ fn perf_and_quality_all_models_cpu_vs_gpu() {
     for (label, file, sha) in restore_denoise {
         let path = dir.join(file);
         for allow_gpu in [false, true] {
+            // Warmup (loads & caches ONNX/DirectML session)
+            let _ = restore_linear_rgb_with_progress(
+                &path, sha, label, allow_gpu, &noisy, w, h, 1.0, 20.0, 1.0, &cancel, &mut |_, _| {},
+            )
+            .expect(label);
             let t0 = Instant::now();
             let out = restore_linear_rgb_with_progress(
                 &path,
@@ -259,5 +265,36 @@ fn perf_and_quality_all_models_cpu_vs_gpu() {
                 dt / mp
             );
         }
+    }
+
+    // 3. AI Upscale 2x (Swin2SR) CPU vs GPU
+    let upscale_path = dir.join(UPSCALE_MODEL_FILE);
+    let mut rgba_in = vec![255u8; (w * h * 4) as usize];
+    for (i, px) in clean.as_chunks::<3>().0.iter().enumerate() {
+        rgba_in[i * 4] = (px[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+        rgba_in[i * 4 + 1] = (px[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+        rgba_in[i * 4 + 2] = (px[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+    }
+    for allow_gpu in [false, true] {
+        let _ = upscale_2x_srgb_rgba8_with_progress(
+            &upscale_path, &rgba_in, w, h, allow_gpu, &cancel, &mut |_, _| {},
+        )
+        .expect("Swin2SR 2x warmup");
+        let t0 = Instant::now();
+        let (out, ow, oh) = upscale_2x_srgb_rgba8_with_progress(
+            &upscale_path, &rgba_in, w, h, allow_gpu, &cancel, &mut |_, _| {},
+        )
+        .expect("Swin2SR 2x");
+        let dt = t0.elapsed().as_secs_f64();
+        assert_eq!((ow, oh), (w * 2, h * 2));
+        assert_eq!(out.len(), (ow * oh * 4) as usize);
+        eprintln!(
+            "[Upscale] Swin2SR 2x        | gpu={allow_gpu:<5} | {dt:.3}s ({:.2} s/MP) | {}x{} -> {}x{}",
+            dt / mp,
+            w,
+            h,
+            ow,
+            oh
+        );
     }
 }

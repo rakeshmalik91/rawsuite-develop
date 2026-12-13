@@ -1343,4 +1343,51 @@ mod real_raw_benchmarks {
             }
         }
     }
+
+    #[test]
+    #[ignore = "AI Upscale 2x benchmark & sample output generator (lozoot-tapestry.jpg)"]
+    fn bench_upscale_sample() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks").join("2026-12-13").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/2026-12-13/assets");
+        let src_path = root.join("resources").join("upscale-test").join("lozoot-tapestry.jpg");
+        let (w, h, rgba) =
+            rawsuite_develop_io::decode_thumbnail_rgba(&src_path, 4096).expect("decode lozoot-tapestry.jpg");
+        let _ = std::fs::copy(&src_path, out_dir.join("lozoot-tapestry_before.jpg"));
+
+        let model_path = root
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai")
+            .join(rawsuite_develop_ai::UPSCALE_MODEL_FILE);
+        let cancel = AtomicBool::new(false);
+
+        for allow_gpu in [false, true] {
+            let _ = rawsuite_develop_ai::upscale_2x_srgb_rgba8_with_progress(
+                &model_path, &rgba, w, h, allow_gpu, &cancel, &mut |_, _| {},
+            )
+            .expect("warmup upscale");
+            let t0 = Instant::now();
+            let (out, ow, oh) = rawsuite_develop_ai::upscale_2x_srgb_rgba8_with_progress(
+                &model_path, &rgba, w, h, allow_gpu, &cancel, &mut |_, _| {},
+            )
+            .expect("upscale");
+            let dt = t0.elapsed().as_secs_f64();
+            let mp = (w as f64 * h as f64) / 1_000_000.0;
+            eprintln!(
+                "[Upscale] lozoot-tapestry.jpg ({w}x{h} -> {ow}x{oh}, {mp:.2} MP) | gpu={allow_gpu:<5} | {dt:.3}s ({:.2} s/MP)",
+                dt / mp
+            );
+            if allow_gpu {
+                rawsuite_develop_io::export_image(
+                    &out,
+                    ow,
+                    oh,
+                    rawsuite_develop_io::ExportFormat::Jpeg { quality: 92 },
+                    &out_dir.join("lozoot-tapestry_swin2sr_2x.jpg"),
+                )
+                .expect("save upscaled jpeg");
+            }
+        }
+    }
 }

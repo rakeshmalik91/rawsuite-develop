@@ -59,7 +59,7 @@ cargo run --release -p rawsuite-develop-cli -- render photo.arw --out photo_edit
 - [Masks Guide](docs/masks-guide.md)
 - [CLI & Export](docs/cli-and-export.md)
 - [Persistence & Interop](docs/persistence-and-interop.md)
-- [AI Models & Benchmarks](docs/benchmarks/2026-12-07-ai-models-benchmark.md)
+- [AI Models & Benchmarks (2026-12-13)](docs/benchmarks/2026-12-13-ai-models-benchmark.md)
 - [Packaging & Releases](docs/releasing.md)
 
 ## Authors
