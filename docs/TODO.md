@@ -22,16 +22,18 @@
   - [ ] make any file replace/overwrite operation to move older file to trash and save the new one
   - [ ] rewrite the readme.md. keep only overview+logo, key features (make it compact), screenshots, dependencies, build and test, quick start, docs, authors, license
 - [ ] only Pick app: Add open in GIMP button too. (verify these open in buttons dont render in right panel or context menus, when apps are not integrated/found)
-- [ ] Pick & Starstacker app: replicate run-tests.bat, zip-source.bat from Develop app
+- [x] Pick & Starstacker app: replicate run-tests.bat, zip-source.bat from Develop app
 
 - [ ] setup and update (all 3 apps Pick, Develop & StarStacker)
   - [ ] add windows msi to release
   - [ ] configurable file type association/disassociation from settings and msi
   - [ ] configurable windows file content menu item "View in RawSuite: Pick", "Edit in RawSuite: Develop" association/disassociation from settings and msi
   - [ ] automatic/manual software update system and toggle to disable automatic update
-  - [ ] add a param in release bat scripts to remove all older releases (default: false and ask for confirmation with release names before delete)
+  - [x] add a param in release bat scripts to remove all older releases (default: false and ask for confirmation with release names before delete)
 
 - [ ] image upscale AI in develop app (just one model. to have upper limits for it, to not create too much overhead)
+
+- [ ] create plan doc for linux/macos support
 
 ### 06-12-2026
 - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved - SCUNet-GAN with DirectML (allow_directml = true) and confirmed it crashes inside DirectML (STATUS_ACCESS_VIOLATION / 0xc0000005), so CPU execution remains required - TO CHECK WHY
