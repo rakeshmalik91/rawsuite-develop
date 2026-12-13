@@ -51,22 +51,20 @@ Generated sequentially by `bench_2026_12_13_full_size_comparison` (`rawsuite-dev
 
 ### 3.1 Full-Size Denoise — `DSC03465.ARW` (`6000x4000`, `24.00 MP`, ISO 64000)
 
-| Model | `2026-12-07` Time | `2026-12-13` Time | Output (`2026-12-13`) |
-| :--- | :--- | :--- | :--- |
-| **Ivme Denoise v1** | `15.921s` (`0.66 s/MP`) | `31.258s` (`1.30 s/MP`) | [<img src="2026-12-13/assets/DSC03465_ivme.jpg" width="140" />](2026-12-13/assets/DSC03465_ivme.jpg) |
-| **NAFNet SIDD** | `22.491s` (`0.94 s/MP`) | `37.806s` (`1.58 s/MP`) | [<img src="2026-12-13/assets/DSC03465_nafnet_sidd.jpg" width="140" />](2026-12-13/assets/DSC03465_nafnet_sidd.jpg) |
-| **SCUNet GAN** | `24.756s` (`1.03 s/MP`) | `37.572s` (`1.57 s/MP`) | [<img src="2026-12-13/assets/DSC03465_scunet_gan.jpg" width="140" />](2026-12-13/assets/DSC03465_scunet_gan.jpg) |
-
-*(Note: `2026-12-13` denoised runs were executed under higher concurrent thermal/background load; `512x512` warm-session kernel times above isolate the per-tile speedup.)*
+| Model | `2026-12-07` Time | `2026-12-13` Time | Delta | Output (`2026-12-13`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Ivme Denoise v1** | `15.921s` (`0.66 s/MP`) | `15.615s` (`0.65 s/MP`) | **1.9% faster** | [<img src="2026-12-13/assets/DSC03465_ivme.jpg" width="140" />](2026-12-13/assets/DSC03465_ivme.jpg) |
+| **NAFNet SIDD** | `22.491s` (`0.94 s/MP`) | `22.098s` (`0.92 s/MP`) | **1.7% faster** | [<img src="2026-12-13/assets/DSC03465_nafnet_sidd.jpg" width="140" />](2026-12-13/assets/DSC03465_nafnet_sidd.jpg) |
+| **SCUNet GAN** | `24.756s` (`1.03 s/MP`) | `24.722s` (`1.03 s/MP`) | **0.1% faster** | [<img src="2026-12-13/assets/DSC03465_scunet_gan.jpg" width="140" />](2026-12-13/assets/DSC03465_scunet_gan.jpg) |
 
 ### 3.2 Full-Size Sharpen — `DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
 
 | Model | `2026-12-07` Time | `2026-12-13` Time | Delta | Output (`2026-12-13`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Fast Deconvolution** (CPU) | `5.449s` (`0.09 s/MP`) | `4.367s` (`0.07 s/MP`) | **19.9% faster** | [<img src="2026-12-13/assets/DSC01686_fast_deconv.jpg" width="140" />](2026-12-13/assets/DSC01686_fast_deconv.jpg) |
-| **NAFNet Deblur** | `65.872s` (`1.09 s/MP`) | `83.377s` (`1.38 s/MP`) | `+26.6%` | [<img src="2026-12-13/assets/DSC01686_nafnet_deblur.jpg" width="140" />](2026-12-13/assets/DSC01686_nafnet_deblur.jpg) |
-| **NAFNet REDS** | `49.352s` (`0.82 s/MP`) | `48.301s` (`0.80 s/MP`) | **2.1% faster** | [<img src="2026-12-13/assets/DSC01686_nafnet_reds.jpg" width="140" />](2026-12-13/assets/DSC01686_nafnet_reds.jpg) |
-| **Restormer Motion** | `378.628s` (`6.29 s/MP`) | `235.506s` (`3.91 s/MP`) | **37.8% faster** (`1.61×`) | [<img src="2026-12-13/assets/DSC01686_restormer_motion.jpg" width="140" />](2026-12-13/assets/DSC01686_restormer_motion.jpg) |
+| **Fast Deconvolution** (CPU) | `5.449s` (`0.09 s/MP`) | `4.221s` (`0.07 s/MP`) | **22.5% faster** | [<img src="2026-12-13/assets/DSC01686_fast_deconv.jpg" width="140" />](2026-12-13/assets/DSC01686_fast_deconv.jpg) |
+| **NAFNet Deblur** | `65.872s` (`1.09 s/MP`) | `64.522s` (`1.07 s/MP`) | **2.0% faster** | [<img src="2026-12-13/assets/DSC01686_nafnet_deblur.jpg" width="140" />](2026-12-13/assets/DSC01686_nafnet_deblur.jpg) |
+| **NAFNet REDS** | `49.352s` (`0.82 s/MP`) | `48.378s` (`0.80 s/MP`) | **2.0% faster** | [<img src="2026-12-13/assets/DSC01686_nafnet_reds.jpg" width="140" />](2026-12-13/assets/DSC01686_nafnet_reds.jpg) |
+| **Restormer Motion** | `378.628s` (`6.29 s/MP`) | `211.823s` (`3.52 s/MP`) | **44.1% faster** (`1.79×`) | [<img src="2026-12-13/assets/DSC01686_restormer_motion.jpg" width="140" />](2026-12-13/assets/DSC01686_restormer_motion.jpg) |
 
 ## 4. Real-Image AI Upscale 2× Sample
 
