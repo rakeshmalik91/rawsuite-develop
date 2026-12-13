@@ -110,6 +110,8 @@
         <File Id="AiFile21" Name="scunet-gan.onnx" Source="$(var.AiDir)\scunet-gan.onnx" Checksum="yes" />
         <File Id="AiFile22" Name="scunet-psnr.onnx" Source="$(var.AiDir)\scunet-psnr.onnx" Checksum="yes" />
         <File Id="AiFile23" Name="upernet-ade20k-swin-small.onnx" Source="$(var.AiDir)\upernet-ade20k-swin-small.onnx" Checksum="yes" />
+        <File Id="AiFile24" Name="swin2sr-lightweight-x2.onnx" Source="$(var.AiDir)\swin2sr-lightweight-x2.onnx" Checksum="yes" />
+        <File Id="AiFile25" Name="SWIN2SR-NOTICE.txt" Source="$(var.AiDir)\SWIN2SR-NOTICE.txt" Checksum="yes" />
       </Component>
     </DirectoryRef>
 

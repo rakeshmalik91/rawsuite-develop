@@ -31,7 +31,7 @@
   - [x] automatic/manual software update system and toggle to disable automatic update
   - [x] add a param in release bat scripts to remove all older releases (default: false and ask for confirmation with release names before delete)
 
-- [ ] image upscale AI in develop app (just one model. to have upper limits for it, to not create too much overhead)
+- [x] image upscale AI in develop app (just one model. to have upper limits for it, to not create too much overhead)
 
 - [x] create plan doc for linux/macos support
 

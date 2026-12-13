@@ -1,0 +1,4 @@
+Model: swin2sr-lightweight-x2.onnx
+Source: https://huggingface.co/Xenova/swin2SR-lightweight-x2-64 (derived from caidas/swin2SR-lightweight-x2-64)
+License: Apache License 2.0 (see MODEL-LICENSE-APACHE-2.0.txt)
+Purpose: 2x image super-resolution in RawSuite: Develop (subject to input size upper limits).

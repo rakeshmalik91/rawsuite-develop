@@ -783,6 +783,29 @@ pub(super) fn run_ai_sharpen(
     }
 }
 
+pub(super) fn run_ai_upscale_2x<F>(
+    use_gpu: bool,
+    rgba8: &[u8],
+    width: u32,
+    height: u32,
+    cancel: &AtomicBool,
+    on_progress: &mut F,
+) -> Result<(Vec<u8>, u32, u32), String>
+where
+    F: FnMut(usize, usize),
+{
+    let path = resolve_ai_model_path(rawsuite_develop_ai::UPSCALE_MODEL_FILE, "AI Upscale 2x")?;
+    rawsuite_develop_ai::upscale_2x_srgb_rgba8_with_progress(
+        &path,
+        rgba8,
+        width,
+        height,
+        use_gpu,
+        cancel,
+        on_progress,
+    )
+}
+
 fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<PathBuf, String> {
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe()

@@ -1448,6 +1448,16 @@ impl RawSuiteDevelopApp {
                     });
                     ui.add_space(4.0);
                 }
+                ui.add_enabled_ui(has_image, |ui| {
+                    ui.checkbox(
+                        &mut self.export_dialog.ai_upscale_2x,
+                        "AI Upscale 2x (Swin2SR)",
+                    )
+                    .on_hover_text(
+                        "Upscale exported JPEG/PNG/TIFF by 2x (max 4096px / 12 MP input; crop large RAWs first)",
+                    );
+                });
+                ui.add_space(4.0);
                 let export_btn_label = if self.selected_indices.len() > 1 {
                     format!(
                         "Batch Export ({} selected)... [Ctrl+Shift+E]",

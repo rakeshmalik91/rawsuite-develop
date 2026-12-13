@@ -57,6 +57,8 @@ impl RawSuiteDevelopApp {
             source_path,
             out_path_buf,
             overwrite_existing: true,
+            ai_upscale_2x: self.export_dialog.ai_upscale_2x && !matches!(format, ExportFormat::Dng),
+            use_gpu_for_ai: self.has_hardware_gpu && self.settings.use_gpu_for_ai,
             ai_steps,
             layers,
             masks,
@@ -98,6 +100,8 @@ impl RawSuiteDevelopApp {
             source_path,
             mut out_path_buf,
             overwrite_existing,
+            ai_upscale_2x,
+            use_gpu_for_ai,
             ai_steps,
             layers,
             masks,
@@ -394,30 +398,73 @@ impl RawSuiteDevelopApp {
                                 )
                             } else {
                                 match rendered {
-                                    Ok(rendered) => {
-                                        if overwrite_existing && out_path_buf.exists() {
-                                            let _ = file_ops::move_to_os_trash(&out_path_buf);
-                                        }
-                                        match export_image(
-                                            &rendered.rgba8,
-                                            rendered.width,
-                                            rendered.height,
-                                            format,
-                                            &out_path_buf,
-                                        ) {
-                                            Ok(()) => {
-                                                let _ = write_export_metadata(
-                                                    &source_path,
-                                                    &out_path_buf,
-                                                    Some(&global_develop),
-                                                );
-                                                (rendered.width, rendered.height, None)
+                                    Ok(mut rendered) => {
+                                        let upscale_res = if ai_upscale_2x {
+                                            let _ai_guard = ai_mutex.lock().ok();
+                                            if let Ok(mut prog) = export_progress.lock() {
+                                                *prog = ExportProgress {
+                                                    stage: "AI Upscale 2x",
+                                                    completed: 0,
+                                                    total: 1,
+                                                    stage_started_at: Instant::now(),
+                                                };
                                             }
-                                            Err(e) => (
+                                            egui_ctx.request_repaint();
+                                            let mut on_prog = |completed, total| {
+                                                if let Ok(mut prog) = export_progress.lock() {
+                                                    prog.completed = completed;
+                                                    prog.total = total;
+                                                }
+                                                egui_ctx.request_repaint();
+                                            };
+                                            ai_worker::run_ai_upscale_2x(
+                                                use_gpu_for_ai,
+                                                &rendered.rgba8,
                                                 rendered.width,
                                                 rendered.height,
-                                                Some(format!("Export failed: {e}")),
+                                                &cancel,
+                                                &mut on_prog,
+                                            )
+                                            .map(|(rgba8, uw, uh)| {
+                                                rendered.rgba8 = rgba8;
+                                                rendered.width = uw;
+                                                rendered.height = uh;
+                                            })
+                                        } else {
+                                            Ok(())
+                                        };
+                                        match upscale_res {
+                                            Err(err) => (
+                                                rendered.width,
+                                                rendered.height,
+                                                Some(err),
                                             ),
+                                            Ok(()) => {
+                                                if overwrite_existing && out_path_buf.exists() {
+                                                    let _ = file_ops::move_to_os_trash(&out_path_buf);
+                                                }
+                                                match export_image(
+                                                    &rendered.rgba8,
+                                                    rendered.width,
+                                                    rendered.height,
+                                                    format,
+                                                    &out_path_buf,
+                                                ) {
+                                                    Ok(()) => {
+                                                        let _ = write_export_metadata(
+                                                            &source_path,
+                                                            &out_path_buf,
+                                                            Some(&global_develop),
+                                                        );
+                                                        (rendered.width, rendered.height, None)
+                                                    }
+                                                    Err(e) => (
+                                                        rendered.width,
+                                                        rendered.height,
+                                                        Some(format!("Export failed: {e}")),
+                                                    ),
+                                                }
+                                            }
                                         }
                                     }
                                     Err(err) => (
@@ -713,6 +760,9 @@ impl RawSuiteDevelopApp {
                 source_path,
                 out_path_buf,
                 overwrite_existing,
+                ai_upscale_2x: self.export_dialog.ai_upscale_2x
+                    && !matches!(format, ExportFormat::Dng),
+                use_gpu_for_ai: self.has_hardware_gpu && self.settings.use_gpu_for_ai,
                 ai_steps,
                 layers,
                 masks: doc.masks,

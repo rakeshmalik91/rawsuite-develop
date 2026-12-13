@@ -447,6 +447,8 @@ struct QueuedExportJob {
     format: ExportFormat,
     out_path_buf: PathBuf,
     overwrite_existing: bool,
+    ai_upscale_2x: bool,
+    use_gpu_for_ai: bool,
     gpu_ctx: GpuContext,
     raw: Option<Arc<RawImage>>,
     source_path: PathBuf,
@@ -4129,6 +4131,32 @@ impl eframe::App for RawSuiteDevelopApp {
                                         .size(11.5)
                                         .weak(),
                                 );
+                            }
+                        }
+                        if self.export_dialog.format_kind != ExportFormatKind::Dng {
+                            ui.add_space(4.0);
+                            ui.checkbox(
+                                &mut self.export_dialog.ai_upscale_2x,
+                                "AI Upscale 2x (Swin2SR — max 4096px / 12 MP input)",
+                            );
+                            if self.export_dialog.ai_upscale_2x
+                                && self.export_batch_scope == ExportBatchScope::CurrentImage
+                                && let Some(loaded) = &self.loaded
+                            {
+                                let (cw, ch) = match &self.doc.crop.region {
+                                    Some(r) => (
+                                        ((loaded.raw.width as f32 * r.width).round() as u32).max(1),
+                                        ((loaded.raw.height as f32 * r.height).round() as u32).max(1),
+                                    ),
+                                    None => (loaded.raw.width, loaded.raw.height),
+                                };
+                                if let Err(msg) = rawsuite_develop_ai::validate_upscale_dimensions(cw, ch) {
+                                    ui.label(
+                                        RichText::new(msg)
+                                            .size(11.0)
+                                            .color(Color32::from_rgb(251, 191, 36)),
+                                    );
+                                }
                             }
                         }
                     });

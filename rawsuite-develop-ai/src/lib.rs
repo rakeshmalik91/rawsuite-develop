@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 mod segment;
 mod sharpen;
+mod upscale;
 
 static ORT_ENVIRONMENT: OnceLock<(PathBuf, Result<ort::environment::Environment, String>)> =
     OnceLock::new();
@@ -110,6 +111,11 @@ pub use sharpen::{
     SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256, SHARPEN_MODEL_FILE,
     SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, deconvolve_linear_rgb_with_progress,
     restore_linear_rgb_with_progress, sharpen_linear_rgb, sharpen_linear_rgb_with_progress,
+};
+pub use upscale::{
+    MAX_UPSCALE_INPUT_EDGE, MAX_UPSCALE_INPUT_PIXELS, UPSCALE_FACTOR, UPSCALE_MODEL_FILE,
+    UPSCALE_MODEL_ID, UPSCALE_MODEL_SHA256, upscale_2x_srgb_rgba8_with_progress,
+    validate_upscale_dimensions,
 };
 
 pub const MODEL_ID: &str = "IvmeLabs/Ivme-Denoise-v1@a24c28a30e65cee740c65f86166326bf724838cc";
