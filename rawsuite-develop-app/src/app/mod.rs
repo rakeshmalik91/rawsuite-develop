@@ -2930,7 +2930,7 @@ impl RawSuiteDevelopApp {
         }
     }
 
-    fn start_update_check(&mut self) {
+    fn start_update_check(&mut self, repaint: Option<egui::Context>) {
         let (tx, rx) = unbounded();
         self.update_rx = Some(rx);
         self.update_busy = true;
@@ -2938,10 +2938,10 @@ impl RawSuiteDevelopApp {
         self.update_status = "Checking for updates...".to_string();
         self.settings.last_update_check_unix = updater::now_unix();
         let _ = save_settings(&self.app_paths, &self.settings);
-        updater::spawn_check(tx);
+        updater::spawn_check(tx, repaint);
     }
 
-    fn start_update_download(&mut self) {
+    fn start_update_download(&mut self, repaint: Option<egui::Context>) {
         let Some(release) = self.update_available.clone() else {
             return;
         };
@@ -2960,7 +2960,7 @@ impl RawSuiteDevelopApp {
         self.update_rx = Some(rx);
         self.update_busy = true;
         self.update_status = format!("Downloading {file_name}...");
-        updater::spawn_download_with_progress(tx, url, file_name);
+        updater::spawn_download_with_progress(tx, url, file_name, repaint);
     }
 
     fn poll_update_events(&mut self, ctx: &egui::Context) {
@@ -2970,7 +2970,7 @@ impl RawSuiteDevelopApp {
             if self.settings.auto_check_updates
                 && now.saturating_sub(self.settings.last_update_check_unix) >= 86_400
             {
-                self.start_update_check();
+                self.start_update_check(Some(ctx.clone()));
             }
         }
         let events: Vec<updater::UpdateEvent> = match &self.update_rx {
@@ -3645,14 +3645,16 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             .filter(|ext| selected.iter().any(|e| e == ext))
                                                             .map(|ext| ext.to_string())
                                                             .collect();
-                                                        self.settings.associated_extensions =
-                                                            Some(ordered.clone());
-                                                        changed = true;
                                                         match win_shell::apply_file_type_selection(&ordered) {
-                                                            Ok(()) => self.show_toast(
-                                                                "Updated file type associations.",
-                                                                false,
-                                                            ),
+                                                            Ok(()) => {
+                                                                self.settings.associated_extensions =
+                                                                    Some(ordered);
+                                                                changed = true;
+                                                                self.show_toast(
+                                                                    "Updated file type associations.",
+                                                                    false,
+                                                                );
+                                                            }
                                                             Err(err) => self.show_toast(err, true),
                                                         }
                                                     }
@@ -3675,14 +3677,14 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             .add_enabled(!self.update_busy, egui::Button::new("Check for updates now"))
                                                             .clicked()
                                                         {
-                                                            self.start_update_check();
+                                                            self.start_update_check(Some(ui.ctx().clone()));
                                                         }
                                                         if self.update_available.is_some()
                                                             && ui
                                                                 .add_enabled(!self.update_busy, egui::Button::new("Download & install update"))
                                                                 .clicked()
                                                         {
-                                                            self.start_update_download();
+                                                            self.start_update_download(Some(ui.ctx().clone()));
                                                         }
                                                     });
                                                     if !self.update_status.is_empty() {

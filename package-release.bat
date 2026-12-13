@@ -94,7 +94,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "if ($env:PKG_NO_MSI -ne '1') {" ^
     "  $wixCandidates = @('C:\Program Files (x86)\WiX Toolset v3.14\bin\light.exe'); if ($env:WIX) { $wixCandidates += (Join-Path $env:WIX 'bin\light.exe') };" ^
     "  $light = @($wixCandidates + (Get-Command light.exe -EA SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0];" ^
-    "  if (-not $light) { try { $wixCache = Join-Path $env:LOCALAPPDATA 'RawSuite\tools\wix314'; $wixExe = Join-Path $wixCache 'light.exe'; if (-not (Test-Path $wixExe)) { New-Item -ItemType Directory -Force -Path $wixCache | Out-Null; $wixZip = Join-Path $env:TEMP 'wix314-binaries.zip'; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip; Expand-Archive -LiteralPath $wixZip -DestinationPath $wixCache -Force }; if (Test-Path $wixExe) { $light = $wixExe } } catch { Write-Host ('[WARN] WiX download failed: ' + $_.Exception.Message) } }" ^
+    "  if (-not $light) { try { $wixCache = Join-Path $env:LOCALAPPDATA 'RawSuite\tools\wix314'; $wixExe = Join-Path $wixCache 'light.exe'; if (-not (Test-Path $wixExe)) { New-Item -ItemType Directory -Force -Path $wixCache | Out-Null; $wixZip = Join-Path $env:TEMP 'wix314-binaries.zip'; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip; Expand-Archive -LiteralPath $wixZip -DestinationPath $wixCache -Force; Remove-Item $wixZip -Force -ErrorAction SilentlyContinue }; if (Test-Path $wixExe) { $light = $wixExe } } catch { Write-Host ('[WARN] WiX download failed: ' + $_.Exception.Message) } }" ^
     "  if (-not $light) {" ^
     "    Write-Host '[WARN] WiX unavailable; skipping MSI.';" ^
     "  } else {" ^
@@ -104,7 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    $msiDir = New-Item -ItemType Directory -Force -Path (Join-Path $dist 'msi'); $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj';" ^
     "    $candleArgs = @('-nologo','-arch','x64',('-dProductVersion=' + $ver4),('-dReleaseVersion=' + $ver),('-dBinDir=' + (Join-Path $repo 'target\release')),('-dAiDir=' + (Join-Path $repo 'rawsuite-develop-app\resources\ai')),('-dRepoDir=' + $repo),('-dLicenseRtf=' + (Join-Path $repo 'installer\license.rtf')));" ^
     "    & $candle @candleArgs -o $wixobj (Join-Path $repo 'installer\rawsuite-develop.wxs'); if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed' };" ^
-    "    & $light -nologo -ext WixUIExtension -sice:ICE64 -sice:ICE03 -o $msiPath $wixobj; if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' };" ^
+    "    & $light -nologo -ext WixUIExtension -o $msiPath $wixobj; if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' };" ^
     "    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer\sign-msi.ps1') -MsiPath $msiPath; if ($LASTEXITCODE -ne 0) { throw 'MSI signing failed' };" ^
     "    Add-Content -Path $checksumPath -Value ((Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLower() + '  ' + $msiName);" ^
     "    $releaseFiles += $msiPath;" ^
@@ -130,7 +130,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "  Write-Host ('Published release: ' + $title + ' (' + $ver + ')');" ^
     "}" ^
     "if ($env:PKG_REMOVE_OLDER -eq '1') {" ^
-    "  $localOld = @(Get-ChildItem -Path $dist -Filter 'rawsuite-develop-v*-win64.zip' -ErrorAction SilentlyContinue | Where-Object { $_ -and $_.Name -ne $zipName });" ^
+    "  $localOld = @(Get-ChildItem -Path $dist -Include 'rawsuite-develop-v*-win64.zip','rawsuite-develop-v*-win64.msi' -File -ErrorAction SilentlyContinue | Where-Object { $_ -and $_.Name -ne $zipName -and $_.Name -ne $msiName });" ^
     "  $remoteOld = @();" ^
     "  $remoteSkipped = ($env:PKG_NO_PUBLISH -eq '1');" ^
     "  if (-not $remoteSkipped) {" ^

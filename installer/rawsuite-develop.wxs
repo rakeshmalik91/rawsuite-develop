@@ -10,10 +10,13 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="RawSuite: Develop" Language="1033" Version="$(var.ProductVersion)" Manufacturer="RawSuite" UpgradeCode="{4D9F59FD-86E4-434D-A145-303F3C1E6933}">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" Description="RawSuite: Develop" Comments="RawSuite: Develop installer" />
-    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of RawSuite: Develop is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of RawSuite: Develop is already installed." />
     <MediaTemplate EmbedCab="yes" />
-    <!-- MsiNTSystemVersion, not VersionNT64: WiX v3 caps VersionNT64 at 603 (Win 8.1) in the package summary, so a >= 1000 check wrongly blocks Windows 10/11. ICE03 is suppressed in package-release.bat because its parser rejects formatted-version comparisons. -->
-    <Condition Message="This installer requires Windows 10 or later.">Installed OR (MsiNTSystemVersion &gt;= 10.0)</Condition>
+    <!-- CurrentMajorVersionNumber exists on Windows 10+ (VersionNT64 caps at 603 under msiexec.exe). -->
+    <Property Id="WIN10_OR_LATER">
+      <RegistrySearch Id="WinMajorVer" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentMajorVersionNumber" Type="raw" />
+    </Property>
+    <Condition Message="This installer requires Windows 10 or later.">Installed OR WIN10_OR_LATER</Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="DesktopFolder" Name="Desktop" />
@@ -37,7 +40,7 @@
         <Feature Id="AssocRaw" Title="RAW images (.arw, .cr2, .cr3, .crw, .dng, .erf, .fff, .iiq, .kdc, .mrw, .nef, .nrw, .orf, .ori, .pef, .raf, .raw, .rw2, .rwl, .sr2, .srf, .srw, .x3f, .3fr)" Level="1">
           <ComponentRef Id="AssocRawImages" />
         </Feature>
-        <Feature Id="AssocStandard" Title="Standard images (.jpg, .jpeg, .png, .tif, .tiff, .webp, .bmp)" Level="1">
+        <Feature Id="AssocStandard" Title="Standard images (.jpg, .jpeg, .png, .tif, .tiff, .heic, .heif)" Level="1">
           <ComponentRef Id="AssocStandardImages" />
         </Feature>
       </Feature>
@@ -45,7 +48,7 @@
         <Feature Id="CtxRaw" Title="RAW images (.arw, .cr2, .cr3, .crw, .dng, .erf, .fff, .iiq, .kdc, .mrw, .nef, .nrw, .orf, .ori, .pef, .raf, .raw, .rw2, .rwl, .sr2, .srf, .srw, .x3f, .3fr)" Level="1">
           <ComponentRef Id="CtxRawImages" />
         </Feature>
-        <Feature Id="CtxStandard" Title="Standard images (.jpg, .jpeg, .png, .tif, .tiff, .webp, .bmp)" Level="1">
+        <Feature Id="CtxStandard" Title="Standard images (.jpg, .jpeg, .png, .tif, .tiff, .heic, .heif)" Level="1">
           <ComponentRef Id="CtxStandardImages" />
         </Feature>
       </Feature>
@@ -61,7 +64,9 @@
         </File>
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="InstallVersion" Type="string" Value="$(var.ReleaseVersion)" KeyPath="yes" />
         <RemoveFile Id="RemoveApplicationFolder" Directory="APPLICATIONFOLDER" Name="*" On="uninstall" />
+        <RemoveFolder Id="RemoveApplicationFolderDir" Directory="APPLICATIONFOLDER" On="uninstall" />
         <RemoveFile Id="RemoveProgramMenuDir" Directory="ProgramMenuDir" Name="*" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramMenuDirFolder" Directory="ProgramMenuDir" On="uninstall" />
       </Component>
       <Component Id="CliExecutable" Guid="{F6C57155-719C-4D17-B64E-CCA2E8D4368D}" Win64="yes">
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="CliInstalled" Type="string" Value="1" KeyPath="yes" />
@@ -214,12 +219,12 @@
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".tiff" Type="string" Value="RawSuiteDevelop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.tiff" Type="string" Value="RawSuiteDevelop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.tiff\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
-        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".webp" Type="string" Value="RawSuiteDevelop" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\.webp" Type="string" Value="RawSuiteDevelop" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\.webp\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
-        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".bmp" Type="string" Value="RawSuiteDevelop" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\.bmp" Type="string" Value="RawSuiteDevelop" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\.bmp\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".heic" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.heic" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.heic\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".heif" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.heif" Type="string" Value="RawSuiteDevelop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\.heif\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
       </Component>
     </ComponentGroup>
 
@@ -314,12 +319,12 @@
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tiff\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tiff\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.tiff\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.webp\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.webp\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.webp\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bmp\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bmp\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.bmp\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.heic\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.heic\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.heic\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.heif\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.heif\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.heif\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
       </Component>
     </ComponentGroup>
 

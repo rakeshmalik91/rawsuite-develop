@@ -152,7 +152,7 @@ pub(super) const RAW_IMAGE_EXTS: &[&str] = &[
     ".orf", ".ori", ".pef", ".raf", ".raw", ".rw2", ".rwl", ".sr2", ".srf", ".srw", ".x3f", ".3fr",
 ];
 pub(super) const STANDARD_IMAGE_EXTS: &[&str] = &[
-    ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp",
+    ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".heif",
 ];
 pub(super) const FILE_TYPE_GROUPS: &[(&str, &[&str])] = &[
     ("RAW images", RAW_IMAGE_EXTS),
