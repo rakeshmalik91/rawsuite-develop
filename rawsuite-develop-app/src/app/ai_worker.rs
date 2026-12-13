@@ -1456,4 +1456,40 @@ mod real_raw_benchmarks {
             }
         }
     }
+
+    #[test]
+    #[ignore = "Rerun NAFNet SIDD only on DSC03465.ARW"]
+    fn bench_2026_12_13_nafnet_sidd_only() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks").join("2026-12-13").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/2026-12-13/assets");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+        let arw = root.join("resources").join("denoise-test").join("DSC03465.ARW");
+        let raw = RawlerDecoder.decode(&arw).expect("decode DSC03465");
+        let doc = load_edit_document(&arw).ok().flatten();
+        let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+        let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+        let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+        let t0 = Instant::now();
+        let out = run_ai_denoise(
+            rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID,
+            true,
+            &raw.data,
+            raw.width,
+            raw.height,
+            1.0,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .expect("nafnet_sidd");
+        let dt = t0.elapsed().as_secs_f64();
+        let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+        render_and_save_full(
+            &ctx, &pipe, &raw, &out, &develop, tm,
+            &out_dir.join("DSC03465_nafnet_sidd.jpg"),
+        );
+        eprintln!("  [DSC03465] nafnet_sidd    | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+    }
 }

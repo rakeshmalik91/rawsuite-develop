@@ -244,7 +244,7 @@ impl Sharpener {
                                     "AI sharpen model returned non-finite pixels".to_string()
                                 );
                             }
-                            if !(-0.25..=1.25).contains(&value) {
+                            if !(-2.0..=3.0).contains(&value) {
                                 tile_exploded = true;
                                 break 'check_tile;
                             }
@@ -255,10 +255,24 @@ impl Sharpener {
                 }
                 if !tile_exploded {
                     let mean_delta = tile_delta_sum / (tile_w * tile_h * 3) as f64;
-                    if mean_delta > 0.20 {
+                    if mean_delta > 0.45 {
                         tile_exploded = true;
                     }
                 }
+
+                let fallback_tile: Option<Vec<f32>> = if tile_exploded && max_blend_strength <= 1.0 {
+                    Some(smooth_tile_fallback(
+                        &srgb_input,
+                        width,
+                        height,
+                        x,
+                        y,
+                        tile_w,
+                        tile_h,
+                    ))
+                } else {
+                    None
+                };
 
                 for (ty, &wy) in window_y.iter().enumerate().take(tile_h) {
                     for (tx, &wx) in window_x.iter().enumerate().take(tile_w) {
@@ -267,7 +281,9 @@ impl Sharpener {
                         let weight = wx * wy;
                         weight_sum[target_pixel] += weight;
                         for channel in 0..3 {
-                            let value = if tile_exploded {
+                            let value = if let Some(fb) = &fallback_tile {
+                                fb[(ty * tile_w + tx) * 3 + channel]
+                            } else if tile_exploded {
                                 srgb_input[target_pixel * 3 + channel]
                             } else {
                                 output_data[channel * plane_len + source]
@@ -330,6 +346,58 @@ impl Sharpener {
 
         Ok(accumulated)
     }
+}
+
+fn smooth_tile_fallback(
+    srgb_input: &[f32],
+    width: usize,
+    height: usize,
+    x0: usize,
+    y0: usize,
+    tile_w: usize,
+    tile_h: usize,
+) -> Vec<f32> {
+    let radius = 16isize;
+    let mut tmp = vec![0.0_f32; tile_w * tile_h * 3];
+    let mut out = vec![0.0_f32; tile_w * tile_h * 3];
+    for ty in 0..tile_h {
+        let sy = (y0 + ty).min(height - 1);
+        for tx in 0..tile_w {
+            let mut acc = [0.0_f32; 3];
+            let mut cnt = 0.0_f32;
+            for dx in -radius..=radius {
+                let sx = ((x0 + tx) as isize + dx).clamp(0, width as isize - 1) as usize;
+                let idx = (sy * width + sx) * 3;
+                acc[0] += srgb_to_linear(srgb_input[idx].clamp(0.0, 1.0));
+                acc[1] += srgb_to_linear(srgb_input[idx + 1].clamp(0.0, 1.0));
+                acc[2] += srgb_to_linear(srgb_input[idx + 2].clamp(0.0, 1.0));
+                cnt += 1.0;
+            }
+            let dst = (ty * tile_w + tx) * 3;
+            tmp[dst] = acc[0] / cnt;
+            tmp[dst + 1] = acc[1] / cnt;
+            tmp[dst + 2] = acc[2] / cnt;
+        }
+    }
+    for ty in 0..tile_h {
+        for tx in 0..tile_w {
+            let mut acc = [0.0_f32; 3];
+            let mut cnt = 0.0_f32;
+            for dy in -radius..=radius {
+                let sy = (ty as isize + dy).clamp(0, tile_h as isize - 1) as usize;
+                let idx = (sy * tile_w + tx) * 3;
+                acc[0] += tmp[idx];
+                acc[1] += tmp[idx + 1];
+                acc[2] += tmp[idx + 2];
+                cnt += 1.0;
+            }
+            let dst = (ty * tile_w + tx) * 3;
+            out[dst] = linear_to_srgb((acc[0] / cnt).clamp(0.0, 1.0));
+            out[dst + 1] = linear_to_srgb((acc[1] / cnt).clamp(0.0, 1.0));
+            out[dst + 2] = linear_to_srgb((acc[2] / cnt).clamp(0.0, 1.0));
+        }
+    }
+    out
 }
 
 fn mean_luma_gradient(rgb: &[f32], width: usize, height: usize) -> f64 {

@@ -54,7 +54,7 @@ Generated sequentially by `bench_2026_12_13_full_size_comparison` (`rawsuite-dev
 | Model | `2026-12-07` Time | `2026-12-13` Time | Delta | Output (`2026-12-13`) |
 | :--- | :--- | :--- | :--- | :--- |
 | **Ivme Denoise v1** | `15.921s` (`0.66 s/MP`) | `15.615s` (`0.65 s/MP`) | **1.9% faster** | [<img src="2026-12-13/assets/DSC03465_ivme.jpg" width="140" />](2026-12-13/assets/DSC03465_ivme.jpg) |
-| **NAFNet SIDD** | `22.491s` (`0.94 s/MP`) | `22.098s` (`0.92 s/MP`) | **1.7% faster** | [<img src="2026-12-13/assets/DSC03465_nafnet_sidd.jpg" width="140" />](2026-12-13/assets/DSC03465_nafnet_sidd.jpg) |
+| **NAFNet SIDD** | `22.491s` (`0.94 s/MP`) | `25.700s` (`1.07 s/MP`) | `+14.3%` (with linear-light tile-explosion fallback) | [<img src="2026-12-13/assets/DSC03465_nafnet_sidd.jpg" width="140" />](2026-12-13/assets/DSC03465_nafnet_sidd.jpg) |
 | **SCUNet GAN** | `24.756s` (`1.03 s/MP`) | `24.722s` (`1.03 s/MP`) | **0.1% faster** | [<img src="2026-12-13/assets/DSC03465_scunet_gan.jpg" width="140" />](2026-12-13/assets/DSC03465_scunet_gan.jpg) |
 
 ### 3.2 Full-Size Sharpen — `DSC01686.ARW` (`9504x6336`, `60.22 MP`, ISO 800)
