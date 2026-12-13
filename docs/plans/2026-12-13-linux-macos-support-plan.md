@@ -54,7 +54,7 @@ Windows-only today — the work items:
 | Drive enumeration in folder tree | `rawsuite-develop-app/src/app/folder_tree.rs` | Windows drives; Unix needs a roots/home model |
 | Pick sibling autodetect (culling-map import) | `rawsuite-develop-app/src/app/filmstrip.rs` | Scans `LOCALAPPDATA`/`ProgramFiles` for the Pick install |
 | Updater install-version + MSI launch | `rawsuite-develop-app/src/app/updater.rs` | Reads `InstallVersion`, shells to `msiexec` |
-| Hidden-console child processes | `rawsuite-develop-app/src/app/video.rs` (tray/export helpers) | No-op off-Windows is fine |
+| Hidden-console child processes | `rawsuite-develop-io/src/raw.rs` (ExifTool subprocess) | `#[cfg(target_os = "windows")]` `CREATE_NO_WINDOW` |
 | Packaging + model payload | `package-release.bat`, `installer/rawsuite-develop.wxs` | Windows-only; AI payload is ~1.1 GB in `resources/ai/` |
 
 ## Target platforms (tiers)
