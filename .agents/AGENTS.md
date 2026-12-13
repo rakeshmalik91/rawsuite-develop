@@ -38,12 +38,14 @@ All bundled AI models live under `rawsuite-develop-app/resources/ai/` and are tr
 | `restormer-motion.onnx` | AI Sharpen (Motion) | MIT | `RESTORMER-LICENSE.txt` |
 | `mobile-sam-encoder.onnx`, `mobile-sam-decoder.onnx` | AI Select Masking | Apache-2.0 | `MOBILE-SAM-LICENSE.txt` |
 | `upernet-ade20k-swin-small.onnx` | Semantic Masking (Sky/Subject/Bg) | MIT | `UPERNET-ADE20K-LICENSE.txt`, `UPERNET-ADE20K-NOTICE.txt` |
+| `swin2sr-lightweight-x2.onnx` | AI Upscale 2x (Swin2SR) | Apache-2.0 | `MODEL-LICENSE-APACHE-2.0.txt`, `SWIN2SR-NOTICE.txt` |
 | `onnxruntime.dll`, `onnxruntime_providers_shared.dll` | ONNX Runtime (CPU + DirectML) | MIT | `ONNXRUNTIME-LICENSE.txt`, `ONNXRUNTIME-THIRD-PARTY-NOTICES.txt` |
 
 ## Testing & Benchmarks
 
 - Run `.\run-all-tests.bat` for Clippy (`-D warnings`) and all unit/integration tests, or `.\run-all-tests.bat --perf` to include synthetic CPU vs. DirectML GPU model benchmarks (`perf_models`).
-- Run `#[ignore]` real-RAW GPU benchmarks (`real_raw_benchmarks` in `rawsuite-develop-app/src/app/ai_worker.rs`) **sequentially** (never in parallel) to avoid DirectML GPU contention, and document results in [docs/benchmarks/2026-12-07-ai-models-benchmark.md](docs/benchmarks/2026-12-07-ai-models-benchmark.md). Sample JPEGs go in `docs/benchmarks/assets/`.
+- Run `#[ignore]` real-RAW GPU benchmarks (`real_raw_benchmarks` in `rawsuite-develop-app/src/app/ai_worker.rs`) **sequentially** (never in parallel) to avoid DirectML GPU contention, and document results in [docs/benchmarks/2026-12-13-ai-models-benchmark.md](docs/benchmarks/2026-12-13-ai-models-benchmark.md). Sample JPEGs go in `docs/benchmarks/<YYYY-MM-DD>/assets/` (tracked in Git LFS).
+- When replacing images or assets in Git LFS, run `git lfs prune` to clean superseded local LFS objects and avoid retaining dead LFS history.
 
 ## Periodic Chores (Lint, Code Review & Test Hardening)
 
