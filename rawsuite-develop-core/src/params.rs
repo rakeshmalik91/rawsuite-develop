@@ -973,6 +973,8 @@ pub struct UiState {
     pub layers_open: bool,
     #[serde(default = "default_true")]
     pub curve_open: bool,
+    #[serde(default)]
+    pub exif_open: bool,
     pub crop_open: bool,
     #[serde(default)]
     pub export_open: bool,
@@ -1042,6 +1044,7 @@ impl Default for UiState {
             masks_open: true,
             layers_open: true,
             curve_open: true,
+            exif_open: false,
             crop_open: false,
             export_open: false,
             view_mode: UiViewMode::Develop,

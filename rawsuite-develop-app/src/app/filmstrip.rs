@@ -24,7 +24,7 @@ impl RawSuiteDevelopApp {
         let card_h = (ui.available_height() - 22.0).clamp(50.0, 220.0);
         let card_w = (card_h * 1.40).clamp(84.0, 300.0);
         let thumb_gen = self.thumb_generation.load(Ordering::SeqCst);
-        let mut clicked_idx: Option<usize> = None;
+        let mut clicked_idx: Option<(usize, egui::Modifiers)> = None;
         let mut ctx_action: Option<(usize, PathBuf, &'static str)> = None;
 
         let filmstrip_rect = ui.available_rect_before_wrap();
@@ -57,9 +57,10 @@ impl RawSuiteDevelopApp {
                     ui.scroll_with_delta(Vec2::new(horiz_delta, 0.0));
                 }
                 ui.horizontal(|ui| {
-                    for idx in vis {
+                    for &idx in &vis {
                         let item = &self.filmstrip[idx];
                         let selected = self.selected_idx == Some(idx);
+                        let multi_selected = self.selected_indices.contains(&idx);
 
                         let (rect, resp) = ui.allocate_exact_size(
                             Vec2::new(card_w, card_h),
@@ -83,6 +84,8 @@ impl RawSuiteDevelopApp {
 
                             let fill = if selected {
                                 Color32::from_rgb(45, 74, 112)
+                            } else if multi_selected {
+                                Color32::from_rgb(38, 56, 82)
                             } else if resp.hovered() {
                                 Color32::from_rgb(48, 50, 56)
                             } else {
@@ -90,6 +93,8 @@ impl RawSuiteDevelopApp {
                             };
                             let border = if selected {
                                 Stroke::new(2.0, Color32::from_rgb(96, 165, 250))
+                            } else if multi_selected {
+                                Stroke::new(1.5, Color32::from_rgb(72, 130, 200))
                             } else {
                                 Stroke::new(1.0, Color32::from_rgb(55, 58, 66))
                             };
@@ -185,8 +190,20 @@ impl RawSuiteDevelopApp {
                         let item_name = item.filename.clone();
                         let item_path = item.path.clone();
                         let has_clip = self.clipboard_develop.is_some();
+                        let export_label = if self.selected_indices.len() > 1
+                            && self.selected_indices.contains(&idx)
+                        {
+                            format!("Batch Export ({} selected)...", self.selected_indices.len())
+                        } else {
+                            "Export...".to_string()
+                        };
                         resp.context_menu(|ui| {
                             ui.label(RichText::new(&item_name).strong().size(12.0));
+                            ui.separator();
+                            if ui.button(&export_label).clicked() {
+                                ctx_action = Some((idx, item_path.clone(), "batch_export"));
+                                ui.close();
+                            }
                             ui.separator();
                             if ui.button("Copy Develop Settings").clicked() {
                                 ctx_action = Some((idx, item_path.clone(), "copy"));
@@ -242,14 +259,48 @@ impl RawSuiteDevelopApp {
                         });
 
                         if resp.on_hover_text(&item.filename).clicked() {
-                            clicked_idx = Some(idx);
+                            clicked_idx = Some((idx, ui.input(|i| i.modifiers)));
                         }
                     }
                 });
             });
 
-        if let Some(idx) = clicked_idx {
-            self.select_index(idx);
+        if let Some((idx, modifiers)) = clicked_idx {
+            if modifiers.ctrl || modifiers.command {
+                if self.selected_indices.contains(&idx) {
+                    if self.selected_indices.len() > 1 {
+                        self.selected_indices.remove(&idx);
+                        if self.selected_idx == Some(idx)
+                            && let Some(&next_idx) = self.selected_indices.iter().next()
+                        {
+                            self.select_index(next_idx);
+                        }
+                    }
+                } else {
+                    self.selected_indices.insert(idx);
+                    self.selection_anchor = Some(idx);
+                    self.select_index(idx);
+                }
+            } else if modifiers.shift {
+                let anchor = self.selection_anchor.or(self.selected_idx).unwrap_or(idx);
+                let pos_a = vis.iter().position(|&v| v == anchor);
+                let pos_b = vis.iter().position(|&v| v == idx);
+                if let (Some(a), Some(b)) = (pos_a, pos_b) {
+                    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                    self.selected_indices.clear();
+                    for &v in &vis[lo..=hi] {
+                        self.selected_indices.insert(v);
+                    }
+                } else {
+                    self.selected_indices.insert(idx);
+                }
+                self.select_index(idx);
+            } else {
+                self.selected_indices.clear();
+                self.selected_indices.insert(idx);
+                self.selection_anchor = Some(idx);
+                self.select_index(idx);
+            }
         }
         if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx())
             && !win_shell::maybe_start_external_file_drag(ui.ctx(), &[drag_path.as_ref().clone()])
@@ -270,6 +321,22 @@ impl RawSuiteDevelopApp {
         }
         if let Some((idx, path, op)) = ctx_action {
             match op {
+                "batch_export" => {
+                    if !self.selected_indices.contains(&idx) {
+                        self.selected_indices.clear();
+                        self.selected_indices.insert(idx);
+                        self.selection_anchor = Some(idx);
+                    }
+                    if self.selected_idx != Some(idx) {
+                        self.select_index(idx);
+                    }
+                    self.export_batch_scope = if self.selected_indices.len() > 1 {
+                        ExportBatchScope::Selected
+                    } else {
+                        ExportBatchScope::CurrentImage
+                    };
+                    self.show_export_modal = true;
+                }
                 "copy" => {
                     if self.selected_idx != Some(idx) {
                         self.select_index(idx);

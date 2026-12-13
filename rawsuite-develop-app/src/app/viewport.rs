@@ -453,6 +453,14 @@ impl RawSuiteDevelopApp {
                 &response,
                 !is_pinching && !is_middle_panning,
             );
+        } else if self.cage_transform_mode {
+            self.render_cage_transform_overlay(
+                ui,
+                &painter,
+                img_rect,
+                &response,
+                !is_pinching && !is_middle_panning,
+            );
         }
     }
 
@@ -1116,6 +1124,220 @@ impl RawSuiteDevelopApp {
                 1.0,
                 Color32::WHITE,
             );
+        }
+    }
+
+    pub(super) fn render_cage_transform_overlay(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        response: &egui::Response,
+        allow_drag: bool,
+    ) {
+        let cage_rect = if let Some(r) = &self.doc.crop.region {
+            Rect::from_min_size(
+                Pos2::new(
+                    img_rect.left() + r.x * img_rect.width(),
+                    img_rect.top() + r.y * img_rect.height(),
+                ),
+                Vec2::new(r.width * img_rect.width(), r.height * img_rect.height()),
+            )
+        } else {
+            img_rect
+        };
+        let center = cage_rect.center();
+        let half_w = (cage_rect.width() * 0.5).max(12.0);
+        let half_h = (cage_rect.height() * 0.5).max(12.0);
+
+        let project_point = |nx: f32, ny: f32, crop: &CropParams| -> Pos2 {
+            let sx = nx * half_w * crop.scale_x;
+            let sy = ny * half_h * crop.scale_y;
+            let shx = sx + crop.shear_x * ny * half_w;
+            let shy = sy + crop.shear_y * nx * half_h;
+            let (sin, cos) = crop.rotation_degrees.to_radians().sin_cos();
+            let rx = shx * cos - shy * sin;
+            let ry = shx * sin + shy * cos;
+            Pos2::new(center.x + rx, center.y + ry)
+        };
+
+        let corners_n = [(-1.0_f32, -1.0_f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        let edges_n = [(0.0_f32, -1.0_f32), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)];
+
+        let corners: [Pos2; 4] = std::array::from_fn(|i| {
+            project_point(corners_n[i].0, corners_n[i].1, &self.doc.crop)
+        });
+        let edges: [Pos2; 4] = std::array::from_fn(|i| {
+            project_point(edges_n[i].0, edges_n[i].1, &self.doc.crop)
+        });
+        let top_dir = (edges[0] - center).normalized();
+        let rot_handle = edges[0]
+            + if top_dir.length_sq() > 0.01 {
+                top_dir * 26.0
+            } else {
+                Vec2::new(0.0, -26.0)
+            };
+
+        let hit_cage = |pos: Pos2| -> Option<CageDragKind> {
+            let tol = 14.0;
+            if pos.distance(rot_handle) <= tol {
+                return Some(CageDragKind::Rotate);
+            }
+            for (i, c) in corners.iter().enumerate() {
+                if pos.distance(*c) <= tol {
+                    return Some(CageDragKind::Corner(i));
+                }
+            }
+            for (i, e) in edges.iter().enumerate() {
+                if pos.distance(*e) <= tol {
+                    return Some(CageDragKind::Edge(i));
+                }
+            }
+            None
+        };
+
+        if let Some(hover_pos) = response.hover_pos() {
+            if let Some(kind) = hit_cage(hover_pos) {
+                let icon = match kind {
+                    CageDragKind::Rotate => egui::CursorIcon::Alias,
+                    CageDragKind::Corner(_) => egui::CursorIcon::ResizeNwSe,
+                    CageDragKind::Edge(0 | 2) => egui::CursorIcon::ResizeHorizontal,
+                    CageDragKind::Edge(_) => egui::CursorIcon::ResizeVertical,
+                };
+                ui.ctx().set_cursor_icon(icon);
+            }
+        }
+
+        if allow_drag && response.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.cage_drag = hit_cage(pos).map(|k| (k, pos, self.doc.crop.clone()));
+            }
+        }
+
+        if allow_drag && response.dragged_by(egui::PointerButton::Primary) {
+            if let (Some((kind, start_pos, start_crop)), Some(cur_pos)) =
+                (self.cage_drag.clone(), response.interact_pointer_pos())
+            {
+                let shift = ui.input(|i| i.modifiers.shift);
+                let (sin, cos) = start_crop.rotation_degrees.to_radians().sin_cos();
+                let to_local = |p: Pos2| -> Vec2 {
+                    let d = p - center;
+                    Vec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos)
+                };
+                match kind {
+                    CageDragKind::Corner(_) => {
+                        let ls = to_local(start_pos);
+                        let lc = to_local(cur_pos);
+                        let rx = if ls.x.abs() > 8.0 {
+                            (lc.x / ls.x).clamp(0.25, 4.0)
+                        } else {
+                            1.0
+                        };
+                        let ry = if ls.y.abs() > 8.0 {
+                            (lc.y / ls.y).clamp(0.25, 4.0)
+                        } else {
+                            1.0
+                        };
+                        if shift {
+                            let r = (rx + ry) * 0.5;
+                            self.doc.crop.scale_x = (start_crop.scale_x * r).clamp(0.5, 2.0);
+                            self.doc.crop.scale_y = (start_crop.scale_y * r).clamp(0.5, 2.0);
+                        } else {
+                            self.doc.crop.scale_x = (start_crop.scale_x * rx).clamp(0.5, 2.0);
+                            self.doc.crop.scale_y = (start_crop.scale_y * ry).clamp(0.5, 2.0);
+                        }
+                    }
+                    CageDragKind::Edge(edge_idx) => {
+                        let delta_local = to_local(cur_pos) - to_local(start_pos);
+                        match edge_idx {
+                            0 => {
+                                self.doc.crop.shear_x =
+                                    (start_crop.shear_x - delta_local.x / half_w).clamp(-0.5, 0.5);
+                            }
+                            2 => {
+                                self.doc.crop.shear_x =
+                                    (start_crop.shear_x + delta_local.x / half_w).clamp(-0.5, 0.5);
+                            }
+                            1 => {
+                                self.doc.crop.shear_y =
+                                    (start_crop.shear_y + delta_local.y / half_h).clamp(-0.5, 0.5);
+                            }
+                            _ => {
+                                self.doc.crop.shear_y =
+                                    (start_crop.shear_y - delta_local.y / half_h).clamp(-0.5, 0.5);
+                            }
+                        }
+                    }
+                    CageDragKind::Rotate => {
+                        let a0 = (start_pos.y - center.y).atan2(start_pos.x - center.x);
+                        let a1 = (cur_pos.y - center.y).atan2(cur_pos.x - center.x);
+                        let mut deg = start_crop.rotation_degrees + (a1 - a0).to_degrees();
+                        while deg > 180.0 {
+                            deg -= 360.0;
+                        }
+                        while deg < -180.0 {
+                            deg += 360.0;
+                        }
+                        self.doc.crop.rotation_degrees = deg;
+                    }
+                }
+                self.mark_dirty_and_push_history(Some("cage_transform"));
+            } else {
+                self.pan += response.drag_delta();
+            }
+        } else if response.drag_stopped() && self.cage_drag.take().is_some() {
+            self.constrain_crop_to_image();
+            self.end_drag_if_any();
+        }
+
+        // Draw 3x3 warped cage grid
+        let grid_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(56, 189, 248, 110));
+        for i in 1..3 {
+            let t = -1.0 + 2.0 * (i as f32 / 3.0);
+            painter.line_segment(
+                [
+                    project_point(t, -1.0, &self.doc.crop),
+                    project_point(t, 1.0, &self.doc.crop),
+                ],
+                grid_stroke,
+            );
+            painter.line_segment(
+                [
+                    project_point(-1.0, t, &self.doc.crop),
+                    project_point(1.0, t, &self.doc.crop),
+                ],
+                grid_stroke,
+            );
+        }
+
+        // Cage outline
+        let outline_stroke = Stroke::new(2.0, Color32::from_rgb(56, 189, 248));
+        for i in 0..4 {
+            painter.line_segment([corners[i], corners[(i + 1) % 4]], outline_stroke);
+        }
+        // Rotation stem & handle
+        painter.line_segment([edges[0], rot_handle], outline_stroke);
+        painter.circle_filled(rot_handle, 6.0, Color32::from_rgb(245, 158, 11));
+        painter.circle_stroke(rot_handle, 6.0, Stroke::new(1.5, Color32::WHITE));
+
+        // Corner handles (scale)
+        for pt in corners {
+            painter.rect_filled(
+                Rect::from_center_size(pt, Vec2::splat(9.0)),
+                1.5,
+                Color32::from_rgb(56, 189, 248),
+            );
+            painter.rect_stroke(
+                Rect::from_center_size(pt, Vec2::splat(9.0)),
+                1.5,
+                Stroke::new(1.2, Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
+        }
+        // Edge midpoint handles (shear)
+        for pt in edges {
+            painter.circle_filled(pt, 5.0, Color32::WHITE);
+            painter.circle_stroke(pt, 5.0, Stroke::new(1.5, Color32::from_rgb(56, 189, 248)));
         }
     }
 }

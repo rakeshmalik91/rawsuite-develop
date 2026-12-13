@@ -1,5 +1,5 @@
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -359,6 +359,13 @@ enum CropDragKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CageDragKind {
+    Corner(usize),
+    Edge(usize),
+    Rotate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExportStatus {
     None,
     Exported,
@@ -430,6 +437,7 @@ impl Default for ExportProgress {
 enum ExportBatchScope {
     #[default]
     CurrentImage,
+    Selected,
     AllVisible,
     EditedOnly,
     PickedOnly,
@@ -631,6 +639,8 @@ pub struct RawSuiteDevelopApp {
     current_folder: Option<PathBuf>,
     filmstrip: Vec<FilmstripItem>,
     selected_idx: Option<usize>,
+    selected_indices: BTreeSet<usize>,
+    selection_anchor: Option<usize>,
 
     // Active image & edit state
     loaded: Option<LoadedImageState>,
@@ -656,6 +666,8 @@ pub struct RawSuiteDevelopApp {
     crop_drag: Option<CropDragKind>,
     crop_drag_aspect: Option<f32>,
     crop_fit_pending: bool,
+    cage_transform_mode: bool,
+    cage_drag: Option<(CageDragKind, Pos2, CropParams)>,
     active_curve_point: Option<usize>,
     selected_layer_id: Option<u64>,
     renaming_layer_id: Option<u64>,
@@ -711,8 +723,11 @@ pub struct RawSuiteDevelopApp {
     export_tx: Sender<ExportResult>,
     export_rx: Receiver<ExportResult>,
     is_exporting: bool,
+    active_exports_count: usize,
     active_export_name: Option<String>,
     active_export_cancel: Option<Arc<AtomicBool>>,
+    active_export_cancels: Vec<Arc<AtomicBool>>,
+    ai_export_mutex: Arc<std::sync::Mutex<()>>,
     export_queue: VecDeque<QueuedExportJob>,
     export_batch_scope: ExportBatchScope,
     export_started_at: Instant,
@@ -748,6 +763,9 @@ pub struct RawSuiteDevelopApp {
     update_status: String,
     update_available: Option<updater::ReleaseInfo>,
     show_export_modal: bool,
+    show_close_during_export_modal: bool,
+    exit_after_export: bool,
+    allow_close_with_active_export: bool,
     pending_export_overwrite: Option<(ExportFormat, PathBuf)>,
     pending_trash_path: Option<PathBuf>,
     pending_delete_mask: Option<(u64, String)>,
@@ -924,6 +942,8 @@ impl RawSuiteDevelopApp {
             current_folder: None,
             filmstrip: Vec::new(),
             selected_idx: None,
+            selected_indices: BTreeSet::new(),
+            selection_anchor: None,
             loaded: None,
             history: HistoryStack::new(dummy_doc.clone()),
             doc: dummy_doc,
@@ -945,6 +965,8 @@ impl RawSuiteDevelopApp {
             crop_drag: None,
             crop_drag_aspect: None,
             crop_fit_pending: false,
+            cage_transform_mode: false,
+            cage_drag: None,
             active_curve_point: None,
             selected_layer_id: None,
             renaming_layer_id: None,
@@ -996,8 +1018,11 @@ impl RawSuiteDevelopApp {
             export_tx,
             export_rx,
             is_exporting: false,
+            active_exports_count: 0,
             active_export_name: None,
             active_export_cancel: None,
+            active_export_cancels: Vec::new(),
+            ai_export_mutex: Arc::new(std::sync::Mutex::new(())),
             export_queue: VecDeque::new(),
             export_batch_scope: ExportBatchScope::CurrentImage,
             export_started_at: Instant::now(),
@@ -1022,6 +1047,9 @@ impl RawSuiteDevelopApp {
             show_about_modal: false,
             show_settings_modal: false,
             show_export_modal: false,
+            show_close_during_export_modal: false,
+            exit_after_export: false,
+            allow_close_with_active_export: false,
             pending_export_overwrite: None,
             pending_trash_path: None,
             pending_delete_mask: None,
@@ -1624,6 +1652,11 @@ impl RawSuiteDevelopApp {
             }
         }
         self.selected_idx = Some(idx);
+        if !self.selected_indices.contains(&idx) {
+            self.selected_indices.clear();
+            self.selected_indices.insert(idx);
+            self.selection_anchor = Some(idx);
+        }
         self.scroll_filmstrip_to_selected = true;
         self.ui_state.active_file = Some(item.path.clone());
         if let Some(folder) = &self.current_folder {
@@ -3266,10 +3299,14 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     )),
                                             );
                                         }
-                                        let active_label = self
-                                            .active_export_name
-                                            .as_deref()
-                                            .unwrap_or("full-resolution");
+                                        let active_label = if self.active_exports_count > 1 {
+                                            format!("{} images", self.active_exports_count)
+                                        } else {
+                                            self.active_export_name
+                                                .as_deref()
+                                                .unwrap_or("full-resolution")
+                                                .to_string()
+                                        };
                                         ui.label(
                                             RichText::new(format!(
                                                 "Exporting {active_label} ({stage})… {total_elapsed:.1}s"
@@ -3303,10 +3340,17 @@ impl eframe::App for RawSuiteDevelopApp {
                                                 self.export_queue.clear();
                                             }
                                         }
-                                        if let Some(cancel) = &self.active_export_cancel
+                                        if (!self.active_export_cancels.is_empty()
+                                            || self.active_export_cancel.is_some())
                                             && ui.small_button("Cancel").clicked()
                                         {
-                                            cancel.store(true, Ordering::Relaxed);
+                                            for c in &self.active_export_cancels {
+                                                c.store(true, Ordering::Relaxed);
+                                            }
+                                            if let Some(cancel) = &self.active_export_cancel {
+                                                cancel.store(true, Ordering::Relaxed);
+                                            }
+                                            self.export_queue.clear();
                                         }
                                     });
                                 });
@@ -3403,11 +3447,65 @@ impl eframe::App for RawSuiteDevelopApp {
             self.render_fullscreen_overlays(&ctx);
         }
 
-        let closing = ctx.input(|i| i.viewport().close_requested());
+        let mut closing = ctx.input(|i| i.viewport().close_requested());
+        if self.exit_after_export && !self.is_exporting && self.export_queue.is_empty() {
+            self.exit_after_export = false;
+            self.allow_close_with_active_export = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            closing = true;
+        }
+        if closing
+            && (self.is_exporting || !self.export_queue.is_empty())
+            && !self.allow_close_with_active_export
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.show_close_during_export_modal = true;
+            closing = false;
+        }
         if closing && self.doc_dirty {
             self.flush_current_doc_to_sidecar(false);
         }
         self.sync_ui_state(&ctx, closing);
+
+        if self.show_close_during_export_modal {
+            let mut open = true;
+            egui::Window::new("Export in Progress")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label("An export is currently in progress. What would you like to do?");
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            self.show_close_during_export_modal = false;
+                            self.exit_after_export = false;
+                        }
+                        if ui.button("Abort & Exit").clicked() {
+                            for c in &self.active_export_cancels {
+                                c.store(true, Ordering::Relaxed);
+                            }
+                            if let Some(cancel) = &self.active_export_cancel {
+                                cancel.store(true, Ordering::Relaxed);
+                            }
+                            self.export_queue.clear();
+                            self.show_close_during_export_modal = false;
+                            self.exit_after_export = false;
+                            self.allow_close_with_active_export = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        if ui.button("Complete & Exit").clicked() {
+                            self.show_close_during_export_modal = false;
+                            self.exit_after_export = true;
+                            self.show_toast("Will exit once export completes.", false);
+                        }
+                    });
+                });
+            if !open {
+                self.show_close_during_export_modal = false;
+            }
+        }
 
         if self.show_help_modal {
             let mut open = self.show_help_modal;
@@ -3934,6 +4032,11 @@ impl eframe::App for RawSuiteDevelopApp {
             let mut trigger_save_as: Option<(ExportFormat, PathBuf)> = None;
             let mut trigger_batch_export: Option<(ExportFormat, Vec<PathBuf>, bool)> = None;
             let visible_indices = self.visible_filmstrip_indices();
+            let selected_paths: Vec<PathBuf> = visible_indices
+                .iter()
+                .filter(|idx| self.selected_indices.contains(idx))
+                .filter_map(|&idx| self.filmstrip.get(idx).map(|i| i.path.clone()))
+                .collect();
             let all_visible_paths: Vec<PathBuf> = visible_indices
                 .iter()
                 .filter_map(|&idx| self.filmstrip.get(idx).map(|i| i.path.clone()))
@@ -4117,6 +4220,13 @@ impl eframe::App for RawSuiteDevelopApp {
                                 ExportBatchScope::CurrentImage,
                                 "Current Image",
                             );
+                            if !selected_paths.is_empty() {
+                                ui.selectable_value(
+                                    &mut self.export_batch_scope,
+                                    ExportBatchScope::Selected,
+                                    format!("Selected ({})", selected_paths.len()),
+                                );
+                            }
                             ui.selectable_value(
                                 &mut self.export_batch_scope,
                                 ExportBatchScope::AllVisible,
@@ -4145,6 +4255,7 @@ impl eframe::App for RawSuiteDevelopApp {
                     ui.add_space(8.0);
                     let batch_paths = match self.export_batch_scope {
                         ExportBatchScope::CurrentImage => None,
+                        ExportBatchScope::Selected => Some(&selected_paths),
                         ExportBatchScope::AllVisible => Some(&all_visible_paths),
                         ExportBatchScope::EditedOnly => Some(&edited_paths),
                         ExportBatchScope::PickedOnly => Some(&picked_paths),

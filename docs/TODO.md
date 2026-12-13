@@ -11,17 +11,17 @@
 
 - [ ] Develop app:
   - [ ] review docs\benchmarks\2026-12-07-ai-models-benchmark.md and improve and implement. then create new benchmarks (organize older benchmarks datewise, keep jpg/arw in lfs)
-  - [ ] batch export (Ctrl+Shift+E & right panel & thumbnail context menu)
-    - [ ] with checkbox for whether to overwrite existing files or add a suffix to resolve conflict
-    - [ ] export in parallel but, do any ai denoise/sharpen sequentially
-    - [ ] requires thumbnail list to support select multiple with Ctrl/Shift & select all (Ctrl+A) 
-  - [ ] Show complete EXIF/metadata above Crop section. collapsed by default.
-  - [ ] Cage transform with interactive visual warp/shear/scale/... (as part of crop)
-- [ ] Pick & Develop app: 
-  - [ ] If app is closed during an export, ask whether to cancel or abort or complete & exit
-  - [ ] make any file replace/overwrite operation to move older file to trash and save the new one
-  - [ ] rewrite the readme.md. keep only overview+logo, key features (make it compact), screenshots, dependencies, build and test, quick start, docs, authors, license
-- [ ] only Pick app: Add open in GIMP button too. (verify these open in buttons dont render in right panel or context menus, when apps are not integrated/found)
+  - [x] batch export (Ctrl+Shift+E & right panel & thumbnail context menu)
+    - [x] with checkbox for whether to overwrite existing files or add a suffix to resolve conflict
+    - [x] export in parallel but, do any ai denoise/sharpen sequentially
+    - [x] requires thumbnail list to support select multiple with Ctrl/Shift & select all (Ctrl+A) 
+  - [x] Show complete EXIF/metadata above Crop section. collapsed by default.
+  - [x] Cage transform with interactive visual warp/shear/scale/... (as part of crop)
+- [x] Pick & Develop app: 
+  - [x] If app is closed during an export, ask whether to cancel or abort or complete & exit
+  - [x] make any file replace/overwrite operation to move older file to trash and save the new one
+  - [x] rewrite the readme.md. keep only overview+logo, key features (make it compact), screenshots, dependencies, build and test, quick start, docs, authors, license
+- [x] only Pick app: Add open in GIMP button too. (verify these open in buttons dont render in right panel or context menus, when apps are not integrated/found)
 - [x] Pick & Starstacker app: replicate run-tests.bat, zip-source.bat from Develop app
 
 - [x] setup and update (all 3 apps Pick, Develop & StarStacker)
@@ -33,7 +33,7 @@
 
 - [ ] image upscale AI in develop app (just one model. to have upper limits for it, to not create too much overhead)
 
-- [ ] create plan doc for linux/macos support
+- [x] create plan doc for linux/macos support
 
 ### 06-12-2026
 - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved - SCUNet-GAN with DirectML (allow_directml = true) and confirmed it crashes inside DirectML (STATUS_ACCESS_VIOLATION / 0xc0000005), so CPU execution remains required - TO CHECK WHY

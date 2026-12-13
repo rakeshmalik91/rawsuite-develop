@@ -56,6 +56,8 @@ pub struct ImageMetadata {
     pub date_taken: Option<DateTime<Utc>>,
     #[serde(default)]
     pub focus_point: Option<FocusPoint>,
+    #[serde(default)]
+    pub exif_fields: Vec<(String, String)>,
 }
 
 /// Decoded linear scene-referred image data ready for the GPU pipeline.
@@ -896,6 +898,7 @@ impl StubDecoder {
                 focal_length: Some(50.0),
                 date_taken: None,
                 focus_point: None,
+                exif_fields: Vec::new(),
             },
         }
     }
@@ -1031,6 +1034,30 @@ pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
         .and_then(|f| f.value.get_uint(0))
         .unwrap_or(1) as u16;
     meta.focus_point = crate::focus_point::extract_focus_point(&exif, orient);
+
+    for f in exif.fields() {
+        if f.ifd_num != exif::In::PRIMARY {
+            continue;
+        }
+        let tag_name = f.tag.to_string();
+        if tag_name == "MakerNote" {
+            continue;
+        }
+        let val = f
+            .display_value()
+            .with_unit(&exif)
+            .to_string()
+            .trim_matches('"')
+            .trim()
+            .to_string();
+        if val.is_empty() || val.len() > 160 {
+            continue;
+        }
+        if !meta.exif_fields.iter().any(|(k, _)| k == &tag_name) {
+            meta.exif_fields.push((tag_name, val));
+        }
+    }
+    meta.exif_fields.sort_by(|a, b| a.0.cmp(&b.0));
 
     meta
 }

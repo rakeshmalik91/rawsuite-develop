@@ -72,6 +72,9 @@ fn move_sidecars(src: &Path, dest: &Path) {
 }
 
 fn move_single_file(src: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() && src != dest {
+        let _ = move_to_os_trash(dest);
+    }
     if std::fs::rename(src, dest).is_ok() {
         return Ok(());
     }
@@ -81,6 +84,9 @@ fn move_single_file(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 pub(super) fn copy_file_with_sidecars(src: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() && src != dest {
+        let _ = move_to_os_trash(dest);
+    }
     std::fs::copy(src, dest).map_err(|e| format!("Failed to copy {}: {e}", src.display()))?;
     copy_sidecars(src, dest);
     Ok(())
@@ -93,7 +99,7 @@ pub(super) fn move_file_with_sidecars(src: &Path, dest: &Path) -> Result<(), Str
 }
 
 #[cfg(windows)]
-fn move_to_os_trash(path: &Path) -> Result<(), String> {
+pub(super) fn move_to_os_trash(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
 
     #[repr(C)]
@@ -152,7 +158,7 @@ fn move_to_os_trash(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn move_to_os_trash(path: &Path) -> Result<(), String> {
+pub(super) fn move_to_os_trash(path: &Path) -> Result<(), String> {
     let status = std::process::Command::new("gio")
         .arg("trash")
         .arg(path)

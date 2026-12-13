@@ -48,6 +48,84 @@ impl RawSuiteDevelopApp {
             }
 
             ui.separator();
+            let hdr_exif = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_exif"),
+                self.ui_state.exif_open,
+            )
+            .show_header(ui, |ui| {
+                section_header_with_indicators(ui, "EXIF / Metadata", None, None, None)
+            });
+            if hdr_exif.is_open() != self.ui_state.exif_open {
+                self.ui_state.exif_open = hdr_exif.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_exif.body(|ui| {
+                if let Some(loaded) = &self.loaded {
+                    let m = &loaded.raw.metadata;
+                    egui::Grid::new("exif_metadata_grid")
+                        .num_columns(2)
+                        .spacing([10.0, 3.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            let mut row = |k: &str, v: String| {
+                                ui.label(RichText::new(k).weak().size(11.0));
+                                ui.label(RichText::new(v).size(11.0));
+                                ui.end_row();
+                            };
+                            if let Some(name) = loaded.path.file_name().and_then(|n| n.to_str()) {
+                                row("File", name.to_string());
+                            }
+                            row(
+                                "Dimensions",
+                                format!("{} × {} px", loaded.raw.width, loaded.raw.height),
+                            );
+                            let cam = format!("{} {}", m.camera_make, m.camera_model)
+                                .trim()
+                                .to_string();
+                            if !cam.is_empty() {
+                                row("Camera", cam);
+                            }
+                            if let Some(lens) = &m.lens {
+                                row("Lens", lens.clone());
+                            }
+                            if let Some(fl) = m.focal_length {
+                                row("Focal Length", format!("{fl:.1} mm"));
+                            }
+                            if let Some(ap) = m.aperture {
+                                row("Aperture", format!("f/{ap:.1}"));
+                            }
+                            if let Some(shutter) = &m.shutter_speed {
+                                row("Shutter", shutter.clone());
+                            }
+                            if let Some(iso) = m.iso {
+                                row("ISO", iso.to_string());
+                            }
+                            if let Some(dt) = m.date_taken {
+                                row("Date Taken", dt.format("%Y-%m-%d %H:%M:%S UTC").to_string());
+                            }
+                            if let Some(fp) = &m.focus_point {
+                                row("Focus Point", format!("({:.3}, {:.3})", fp.norm_x, fp.norm_y));
+                            }
+                            row(
+                                "WB Coeffs",
+                                format!(
+                                    "[{:.3}, {:.3}, {:.3}]",
+                                    loaded.raw.wb_coeffs[0],
+                                    loaded.raw.wb_coeffs[1],
+                                    loaded.raw.wb_coeffs[2]
+                                ),
+                            );
+                            for (k, v) in &m.exif_fields {
+                                row(k, v.clone());
+                            }
+                        });
+                } else {
+                    ui.label(RichText::new("No image loaded").weak().size(11.0));
+                }
+            });
+
+            ui.separator();
             let crop_edited = self.doc.crop != CropParams::default();
             let hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -93,6 +171,10 @@ impl RawSuiteDevelopApp {
                     };
                     if ui.selectable_label(self.crop_mode, label).clicked() {
                         self.crop_mode = !self.crop_mode;
+                        if self.crop_mode {
+                            self.cage_transform_mode = false;
+                            self.cage_drag = None;
+                        }
                         self.crop_drag = None;
                         self.crop_drag_aspect = None;
                         if self.crop_mode && self.doc.crop.region.is_none() {
@@ -102,12 +184,44 @@ impl RawSuiteDevelopApp {
                             loaded.dirty_gpu = true;
                         }
                     }
+                    let cage_label = if self.cage_transform_mode {
+                        "✓ Done Cage"
+                    } else {
+                        "⊞ Cage Transform"
+                    };
+                    if ui
+                        .selectable_label(self.cage_transform_mode, cage_label)
+                        .on_hover_text(
+                            "Interactive visual cage: drag corners to scale, edges to shear/warp, top handle to rotate",
+                        )
+                        .clicked()
+                    {
+                        self.cage_transform_mode = !self.cage_transform_mode;
+                        self.cage_drag = None;
+                        if self.cage_transform_mode {
+                            self.crop_mode = false;
+                            self.crop_drag = None;
+                            self.crop_drag_aspect = None;
+                        }
+                    }
                     if ui.button("Reset Crop").clicked() {
                         self.reset_crop();
                     }
                 });
 
-                ui.label(RichText::new("Transform").strong().size(11.5));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Transform").strong().size(11.5));
+                    if ui.small_button("Reset Transform").clicked() {
+                        self.doc.crop.scale_x = 1.0;
+                        self.doc.crop.scale_y = 1.0;
+                        self.doc.crop.shear_x = 0.0;
+                        self.doc.crop.shear_y = 0.0;
+                        self.doc.crop.rotation_degrees = 0.0;
+                        self.constrain_crop_to_image();
+                        self.crop_fit_pending = true;
+                        self.mark_dirty_and_push_history_labeled(None, Some("Reset Transform"));
+                    }
+                });
                 if ui
                     .checkbox(
                         &mut self.ui_state.constrain_crop_to_image,
@@ -1334,14 +1448,25 @@ impl RawSuiteDevelopApp {
                     });
                     ui.add_space(4.0);
                 }
+                let export_btn_label = if self.selected_indices.len() > 1 {
+                    format!(
+                        "Batch Export ({} selected)... [Ctrl+Shift+E]",
+                        self.selected_indices.len()
+                    )
+                } else {
+                    "Export... [Ctrl+Shift+E]".to_string()
+                };
                 if ui
                     .add_enabled(
                         has_image,
-                        egui::Button::new("Export... [Ctrl+Shift+E]")
+                        egui::Button::new(export_btn_label)
                             .min_size(Vec2::new(ui.available_width(), 28.0)),
                     )
                     .clicked()
                 {
+                    if self.selected_indices.len() > 1 {
+                        self.export_batch_scope = ExportBatchScope::Selected;
+                    }
                     self.show_export_modal = true;
                 }
                 ui.add_space(4.0);
@@ -2826,7 +2951,7 @@ impl RawSuiteDevelopApp {
         });
     }
 
-    fn constrain_crop_to_image(&mut self) {
+    pub(super) fn constrain_crop_to_image(&mut self) {
         if !self.ui_state.constrain_crop_to_image {
             return;
         }

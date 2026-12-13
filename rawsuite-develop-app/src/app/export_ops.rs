@@ -67,7 +67,7 @@ impl RawSuiteDevelopApp {
             tile_size,
             uniforms: Some(uniforms),
         };
-        if self.is_exporting {
+        if self.active_exports_count >= Self::max_parallel_exports() {
             let name = job
                 .out_path_buf
                 .file_name()
@@ -82,6 +82,12 @@ impl RawSuiteDevelopApp {
             return true;
         }
         self.start_export_job(job)
+    }
+
+    fn max_parallel_exports() -> usize {
+        std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2)
     }
 
     pub(super) fn start_export_job(&mut self, job: QueuedExportJob) -> bool {
@@ -113,10 +119,12 @@ impl RawSuiteDevelopApp {
             .unwrap_or("image")
             .to_string();
 
+        self.active_exports_count += 1;
         self.is_exporting = true;
         self.active_export_name = Some(name.clone());
         let cancel = Arc::new(AtomicBool::new(false));
         self.active_export_cancel = Some(Arc::clone(&cancel));
+        self.active_export_cancels.push(Arc::clone(&cancel));
         self.export_started_at = Instant::now();
         if let Ok(mut prog) = self.export_progress.lock() {
             *prog = ExportProgress {
@@ -128,7 +136,10 @@ impl RawSuiteDevelopApp {
         }
         let export_progress = Arc::clone(&self.export_progress);
         let cancel_worker = Arc::clone(&cancel);
-        self.show_toast(format!("Exporting {name} in background..."), false);
+        let ai_mutex = Arc::clone(&self.ai_export_mutex);
+        if self.active_exports_count == 1 {
+            self.show_toast(format!("Exporting {name} in background..."), false);
+        }
 
         let spawn_result = std::thread::Builder::new()
             .name("rawsuite-develop-export".into())
@@ -167,6 +178,9 @@ impl RawSuiteDevelopApp {
                 });
                 let has_ai_stages = !ai_steps.is_empty();
                 let xyz = if has_ai_stages {
+                    // Run AI denoise/sharpen sequentially across parallel export workers
+                    // so GPU/CPU memory and model sessions do not contend.
+                    let _ai_guard = ai_mutex.lock().ok();
                     (|| {
                         let mut linear_rgb = raw.data.clone();
                         for step in &ai_steps {
@@ -380,27 +394,32 @@ impl RawSuiteDevelopApp {
                                 )
                             } else {
                                 match rendered {
-                                    Ok(rendered) => match export_image(
-                                        &rendered.rgba8,
-                                        rendered.width,
-                                        rendered.height,
-                                        format,
-                                        &out_path_buf,
-                                    ) {
-                                        Ok(()) => {
-                                            let _ = write_export_metadata(
-                                                &source_path,
-                                                &out_path_buf,
-                                                Some(&global_develop),
-                                            );
-                                            (rendered.width, rendered.height, None)
+                                    Ok(rendered) => {
+                                        if overwrite_existing && out_path_buf.exists() {
+                                            let _ = file_ops::move_to_os_trash(&out_path_buf);
                                         }
-                                        Err(e) => (
+                                        match export_image(
+                                            &rendered.rgba8,
                                             rendered.width,
                                             rendered.height,
-                                            Some(format!("Export failed: {e}")),
-                                        ),
-                                    },
+                                            format,
+                                            &out_path_buf,
+                                        ) {
+                                            Ok(()) => {
+                                                let _ = write_export_metadata(
+                                                    &source_path,
+                                                    &out_path_buf,
+                                                    Some(&global_develop),
+                                                );
+                                                (rendered.width, rendered.height, None)
+                                            }
+                                            Err(e) => (
+                                                rendered.width,
+                                                rendered.height,
+                                                Some(format!("Export failed: {e}")),
+                                            ),
+                                        }
+                                    }
                                     Err(err) => (
                                         raw.width,
                                         raw.height,
@@ -427,9 +446,13 @@ impl RawSuiteDevelopApp {
                 egui_ctx.request_repaint();
             });
         if let Err(error) = spawn_result {
-            self.is_exporting = false;
-            self.active_export_name = None;
-            self.active_export_cancel = None;
+            self.active_exports_count = self.active_exports_count.saturating_sub(1);
+            self.is_exporting = self.active_exports_count > 0;
+            self.active_export_cancels.pop();
+            if !self.is_exporting {
+                self.active_export_name = None;
+                self.active_export_cancel = None;
+            }
             self.show_toast(format!("Unable to start export worker: {error}"), true);
             return false;
         }
@@ -438,9 +461,13 @@ impl RawSuiteDevelopApp {
 
     pub(super) fn poll_export_responses(&mut self) {
         while let Ok(res) = self.export_rx.try_recv() {
-            self.is_exporting = false;
-            self.active_export_name = None;
-            self.active_export_cancel = None;
+            self.active_exports_count = self.active_exports_count.saturating_sub(1);
+            self.is_exporting = self.active_exports_count > 0;
+            if !self.is_exporting {
+                self.active_export_name = None;
+                self.active_export_cancel = None;
+                self.active_export_cancels.clear();
+            }
             if let Some(err) = res.error {
                 let is_cancel = err == "Export cancelled." || err.contains("cancelled");
                 self.show_toast(err, !is_cancel);
@@ -486,7 +513,7 @@ impl RawSuiteDevelopApp {
                 false,
             );
         }
-        if !self.is_exporting
+        while self.active_exports_count < Self::max_parallel_exports()
             && let Some(next_job) = self.export_queue.pop_front()
         {
             self.start_export_job(next_job);
@@ -696,7 +723,7 @@ impl RawSuiteDevelopApp {
                 tile_size: self.settings.export_tile_size,
                 uniforms,
             };
-            if !self.is_exporting && self.export_queue.is_empty() {
+            if self.active_exports_count < Self::max_parallel_exports() {
                 self.start_export_job(job);
             } else {
                 self.export_queue.push_back(job);

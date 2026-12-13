@@ -67,10 +67,30 @@ impl RawSuiteDevelopApp {
             if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
                 paste_file_req = true;
             }
-            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E)
-                && self.loaded.is_some() {
-                    self.show_export_modal = true;
+            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::A) {
+                let vis = self.visible_filmstrip_indices();
+                if !vis.is_empty() {
+                    self.selected_indices.clear();
+                    for idx in &vis {
+                        self.selected_indices.insert(*idx);
+                    }
+                    if self.selection_anchor.is_none() {
+                        self.selection_anchor = self.selected_idx.or_else(|| vis.first().copied());
+                    }
+                    self.show_toast(
+                        format!("Selected {} image(s)", self.selected_indices.len()),
+                        false,
+                    );
                 }
+            }
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E)
+                && self.loaded.is_some()
+            {
+                if self.selected_indices.len() > 1 {
+                    self.export_batch_scope = ExportBatchScope::Selected;
+                }
+                self.show_export_modal = true;
+            }
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
                 undo_req = true;
             }
@@ -85,10 +105,12 @@ impl RawSuiteDevelopApp {
             if i.key_pressed(egui::Key::Escape) {
                 if self.is_fullscreen {
                     exit_fullscreen = true;
-                } else if self.crop_mode {
+                } else if self.crop_mode || self.cage_transform_mode {
                     self.crop_mode = false;
                     self.crop_drag = None;
                     self.crop_drag_aspect = None;
+                    self.cage_transform_mode = false;
+                    self.cage_drag = None;
                     if let Some(loaded) = &mut self.loaded {
                         loaded.dirty_gpu = true;
                     }
@@ -99,10 +121,12 @@ impl RawSuiteDevelopApp {
                     self.pending_trash_path = None;
                 }
             }
-            if self.crop_mode && i.key_pressed(egui::Key::Enter) {
+            if (self.crop_mode || self.cage_transform_mode) && i.key_pressed(egui::Key::Enter) {
                 self.crop_mode = false;
                 self.crop_drag = None;
                 self.crop_drag_aspect = None;
+                self.cage_transform_mode = false;
+                self.cage_drag = None;
                 if let Some(loaded) = &mut self.loaded {
                     loaded.dirty_gpu = true;
                 }
