@@ -92,23 +92,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$msiPath = Join-Path $dist $msiName;" ^
     "$releaseFiles = @($zipPath, $checksumPath);" ^
     "if ($env:PKG_NO_MSI -ne '1') {" ^
-    "  $light = $null;" ^
-    "  $wixCandidates = @();" ^
-    "  if ($env:WIX) { $wixCandidates += (Join-Path $env:WIX 'bin\light.exe'); $wixCandidates += (Join-Path $env:WIX 'light.exe') };" ^
-    "  $wixCandidates += 'C:\Program Files (x86)\WiX Toolset v3.14\bin\light.exe';" ^
-    "  $wixCandidates += (Join-Path $env:LOCALAPPDATA 'WiX\v3.14\bin\light.exe');" ^
-    "  if (-not $light) { $light = @($wixCandidates + (Get-Command light.exe -EA SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0] };" ^
+    "  $wixCandidates = @('C:\Program Files (x86)\WiX Toolset v3.14\bin\light.exe', (Join-Path $env:LOCALAPPDATA 'WiX\v3.14\bin\light.exe')); if ($env:WIX) { $wixCandidates += (Join-Path $env:WIX 'bin\light.exe'); $wixCandidates += (Join-Path $env:WIX 'light.exe') };" ^
+    "  $light = @($wixCandidates + (Get-Command light.exe -EA SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0];" ^
+    "  if (-not $light) { try { $wixCache = Join-Path $env:LOCALAPPDATA 'RawSuite\tools\wix314'; $wixExe = Join-Path $wixCache 'light.exe'; if (-not (Test-Path $wixExe)) { New-Item -ItemType Directory -Force -Path $wixCache | Out-Null; $wixZip = Join-Path $env:TEMP 'wix314-binaries.zip'; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip; Expand-Archive -LiteralPath $wixZip -DestinationPath $wixCache -Force; Remove-Item $wixZip -Force }; if (Test-Path $wixExe) { $light = $wixExe } } catch { Write-Host ('[WARN] WiX download failed: ' + $_.Exception.Message) } }" ^
     "  if (-not $light) {" ^
-    "    Write-Host '[WARN] WiX v3 not found; skipping MSI (install WiX or pass --no-msi).';" ^
+    "    Write-Host '[WARN] WiX unavailable; skipping MSI.';" ^
     "  } else {" ^
     "    $candle = Join-Path (Split-Path $light -Parent) 'candle.exe';" ^
-    "    $p = @($ver -split '\.' | ForEach-Object { $d = $_ -replace '\D',''; if ($d) { [int]$d } else { 0 } });" ^
-    "    if ($p[0] -ge 2000) { $p[0] -= 2000 };" ^
-    "    while ($p.Count -lt 3) { $p += 0 };" ^
-    "    if ($p[0] -gt 255) { $p[0] = 255 };" ^
+    "    $p = @($ver -split '\.' | ForEach-Object { $d = $_ -replace '\D',''; if ($d) { [int]$d } else { 0 } }); if ($p[0] -ge 2000) { $p[0] -= 2000 }; while ($p.Count -lt 3) { $p += 0 }; if ($p[0] -gt 255) { $p[0] = 255 };" ^
     "    $ver4 = ($p[0..2] -join '.');" ^
-    "    $msiDir = New-Item -ItemType Directory -Force -Path (Join-Path $dist 'msi');" ^
-    "    $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj';" ^
+    "    $msiDir = New-Item -ItemType Directory -Force -Path (Join-Path $dist 'msi'); $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj';" ^
     "    $candleArgs = @('-nologo','-arch','x64',('-dProductVersion=' + $ver4),('-dReleaseVersion=' + $ver),('-dBinDir=' + (Join-Path $repo 'target\release')),('-dAiDir=' + (Join-Path $repo 'rawsuite-develop-app\resources\ai')),('-dRepoDir=' + $repo),('-dLicenseRtf=' + (Join-Path $repo 'installer\license.rtf')));" ^
     "    & $candle @candleArgs -o $wixobj (Join-Path $repo 'installer\rawsuite-develop.wxs'); if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed' };" ^
     "    & $light -nologo -ext WixUIExtension -sice:ICE64 -o $msiPath $wixobj; if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' };" ^
@@ -142,7 +135,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "  if (-not $remoteSkipped) {" ^
     "    $listJson = gh release list --repo rakeshmalik91/rawsuite-develop --limit 100 --json tagName,name 2>$null;" ^
     "    if ($LASTEXITCODE -ne 0) {" ^
-    "      Write-Host '[WARN] Could not list GitHub releases; skipping GitHub cleanup.';" ^
+    "      Write-Host '[WARN] Could not list GitHub releases.';" ^
     "    } elseif ($listJson) {" ^
     "      $remoteOld = @(($listJson | ConvertFrom-Json) | Where-Object { $_ -and $_.tagName -ne $ver });" ^
     "    }" ^
@@ -156,10 +149,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    foreach ($r in $remoteOld) { $rname = if ([string]::IsNullOrWhiteSpace($r.name)) { $r.tagName } else { $r.name }; Write-Host ('  [github] ' + $rname + ' (tag: ' + $r.tagName + ')') };" ^
     "    if ($remoteSkipped) { Write-Host '  (GitHub cleanup skipped: --no-publish was used.)' };" ^
     "    $confirm = '';" ^
-    "    try { $confirm = Read-Host 'Delete the older release(s) listed above? GitHub releases are deleted with their tags. [y/N]' } catch { $confirm = '' };" ^
+    "    try { $confirm = Read-Host 'Delete listed older release(s) (GitHub ones with tags)? [y/N]' } catch { $confirm = '' };" ^
     "    if ($confirm -match '^\s*(y|yes)\s*$') {" ^
-    "      foreach ($f in $localOld) { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; Write-Host ('Deleted local: ' + $f.Name) } catch { Write-Host ('[WARN] Could not delete local ' + $f.Name + ': ' + $_.Exception.Message) } };" ^
-    "      foreach ($r in $remoteOld) { gh release delete $r.tagName --repo rakeshmalik91/rawsuite-develop --yes --cleanup-tag; if ($LASTEXITCODE -eq 0) { Write-Host ('Deleted GitHub release: ' + $r.tagName); git -C $repo tag -d $r.tagName 2>$null | Out-Null } else { Write-Host ('[WARN] Could not delete GitHub release: ' + $r.tagName) } };" ^
+    "      foreach ($f in $localOld) { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; Write-Host ('Deleted local: ' + $f.Name) } catch { Write-Host ('[WARN] delete failed: ' + $f.Name) } };" ^
+    "      foreach ($r in $remoteOld) { gh release delete $r.tagName --repo rakeshmalik91/rawsuite-develop --yes --cleanup-tag; if ($LASTEXITCODE -eq 0) { Write-Host ('Deleted GitHub release: ' + $r.tagName); git -C $repo tag -d $r.tagName 2>$null | Out-Null } else { Write-Host ('[WARN] delete failed: ' + $r.tagName) } };" ^
     "    } else {" ^
     "      Write-Host 'Skipped removing older releases.';" ^
     "    }" ^
