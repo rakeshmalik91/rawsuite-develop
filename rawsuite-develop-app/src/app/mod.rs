@@ -741,8 +741,7 @@ pub struct RawSuiteDevelopApp {
     show_help_modal: bool,
     show_about_modal: bool,
     show_settings_modal: bool,
-    explorer_context_menu_enabled: Option<bool>,
-    file_associations_enabled: Option<bool>,
+
     update_check_started: bool,
     update_busy: bool,
     update_rx: Option<Receiver<updater::UpdateEvent>>,
@@ -911,7 +910,6 @@ impl RawSuiteDevelopApp {
             wgpu_renderer,
             app_paths,
             settings,
-            file_associations_enabled: None,
             update_check_started: false,
             update_busy: false,
             update_rx: None,
@@ -1023,7 +1021,6 @@ impl RawSuiteDevelopApp {
             show_help_modal: false,
             show_about_modal: false,
             show_settings_modal: false,
-            explorer_context_menu_enabled: None,
             show_export_modal: false,
             pending_export_overwrite: None,
             pending_trash_path: None,
@@ -2919,6 +2916,20 @@ impl RawSuiteDevelopApp {
             }
         }
     }
+    fn effective_associated_exts(&self) -> Vec<String> {
+        match &self.settings.associated_extensions {
+            Some(list) => win_shell::all_supported_exts()
+                .into_iter()
+                .filter(|ext| list.iter().any(|selected| selected == ext))
+                .map(|ext| ext.to_string())
+                .collect(),
+            None => win_shell::all_supported_exts()
+                .into_iter()
+                .map(|ext| ext.to_string())
+                .collect(),
+        }
+    }
+
     fn start_update_check(&mut self) {
         let (tx, rx) = unbounded();
         self.update_rx = Some(rx);
@@ -3579,60 +3590,70 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     ui.set_width(ui.available_width());
                                                     ui.label(RichText::new("Windows Explorer Integration").strong().size(13.0));
                                                     ui.add_space(4.0);
-                                                    let mut ctx_menu_enabled = *self
-                                                        .explorer_context_menu_enabled
-                                                        .get_or_insert_with(win_shell::is_image_context_menu_registered);
-                                                    if ui
-                                                        .checkbox(
-                                                            &mut ctx_menu_enabled,
-                                                            "Add \"Edit in RawSuite: Develop\" to image file context menu",
+                                                    ui.label(RichText::new("File Types").strong().size(13.0));
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "Checked types open in RawSuite: Develop by default and show \"Edit in RawSuite: Develop\" in the Explorer context menu. Changes apply immediately.",
                                                         )
-                                                        .on_hover_text(
-                                                            "Registers a Windows Explorer right-click entry on supported RAW and image files (current user, no admin required).",
-                                                        )
-                                                        .changed()
-                                                    {
-                                                        match win_shell::set_image_context_menu_registered(ctx_menu_enabled) {
-                                                            Ok(()) => {
-                                                                self.explorer_context_menu_enabled = Some(ctx_menu_enabled);
-                                                                let msg = if ctx_menu_enabled {
-                                                                    "Added \"Edit in RawSuite: Develop\" to image context menu."
-                                                                } else {
-                                                                    "Removed \"Edit in RawSuite: Develop\" from image context menu."
-                                                                };
-                                                                self.show_toast(msg, false);
+                                                        .size(11.5)
+                                                        .weak(),
+                                                    );
+                                                    let selected_before = self.effective_associated_exts();
+                                                    let mut selected = selected_before.clone();
+                                                    egui::ScrollArea::vertical()
+                                                        .max_height(180.0)
+                                                        .auto_shrink([false, true])
+                                                        .show(ui, |ui| {
+                                                            for &(group_name, exts) in win_shell::FILE_TYPE_GROUPS
+                                                            {
+                                                                let mut group_checked = exts
+                                                                    .iter()
+                                                                    .all(|ext| selected.iter().any(|e| e == ext));
+                                                                if ui.checkbox(&mut group_checked, group_name).changed()
+                                                                {
+                                                                    if group_checked {
+                                                                        for ext in exts {
+                                                                            if !selected.iter().any(|e| e == ext) {
+                                                                                selected.push((*ext).to_string());
+                                                                            }
+                                                                        }
+                                                                    } else {
+                                                                        selected.retain(|e| !exts.contains(&e.as_str()));
+                                                                    }
+                                                                }
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    for ext in exts {
+                                                                        let mut checked =
+                                                                            selected.iter().any(|e| e == ext);
+                                                                        if ui.checkbox(&mut checked, *ext).changed() {
+                                                                            if checked
+                                                                                && !selected.iter().any(|e| e == ext)
+                                                                            {
+                                                                                selected.push((*ext).to_string());
+                                                                            }
+                                                                            if !checked {
+                                                                                selected.retain(|e| e != ext);
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                });
                                                             }
-                                                            Err(err) => {
-                                                                self.show_toast(err, true);
-                                                            }
-                                                        }
-                                                    }
-                                                    let mut file_assoc_enabled = *self
-                                                        .file_associations_enabled
-                                                        .get_or_insert_with(win_shell::is_file_associated);
-                                                    if ui
-                                                        .checkbox(
-                                                            &mut file_assoc_enabled,
-                                                            "Associate supported image files with RawSuite: Develop",
-                                                        )
-                                                        .on_hover_text(
-                                                            "Registers RawSuite: Develop as the default app for supported RAW and image files (current user, no admin required).",
-                                                        )
-                                                        .changed()
-                                                    {
-                                                        match win_shell::set_file_associations_registered(file_assoc_enabled) {
-                                                            Ok(()) => {
-                                                                self.file_associations_enabled = Some(file_assoc_enabled);
-                                                                let msg = if file_assoc_enabled {
-                                                                    "Associated supported files with RawSuite: Develop."
-                                                                } else {
-                                                                    "Removed RawSuite: Develop file associations."
-                                                                };
-                                                                self.show_toast(msg, false);
-                                                            }
-                                                            Err(err) => {
-                                                                self.show_toast(err, true);
-                                                            }
+                                                        });
+                                                    if selected != selected_before {
+                                                        let ordered: Vec<String> = win_shell::all_supported_exts()
+                                                            .into_iter()
+                                                            .filter(|ext| selected.iter().any(|e| e == ext))
+                                                            .map(|ext| ext.to_string())
+                                                            .collect();
+                                                        self.settings.associated_extensions =
+                                                            Some(ordered.clone());
+                                                        changed = true;
+                                                        match win_shell::apply_file_type_selection(&ordered) {
+                                                            Ok(()) => self.show_toast(
+                                                                "Updated file type associations.",
+                                                                false,
+                                                            ),
+                                                            Err(err) => self.show_toast(err, true),
                                                         }
                                                     }
                                                     ui.add_space(8.0);

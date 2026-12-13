@@ -143,107 +143,27 @@ pub(super) fn maybe_start_external_file_drag(_ctx: &egui::Context, _paths: &[Pat
     false
 }
 
-#[cfg(windows)]
-const IMAGE_CONTEXT_MENU_EXTS: &[&str] = &[
+/// File types offered for association with RawSuite: Develop, grouped by
+/// category for the Settings file-type list and the MSI feature tree. A
+/// selected extension both opens in RawSuite: Develop by default and gets
+/// the "Edit in RawSuite: Develop" Explorer context menu.
+pub(super) const RAW_IMAGE_EXTS: &[&str] = &[
     ".arw", ".cr2", ".cr3", ".crw", ".dng", ".erf", ".fff", ".iiq", ".kdc", ".mrw", ".nef", ".nrw",
     ".orf", ".ori", ".pef", ".raf", ".raw", ".rw2", ".rwl", ".sr2", ".srf", ".srw", ".x3f", ".3fr",
+];
+pub(super) const STANDARD_IMAGE_EXTS: &[&str] = &[
     ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp",
 ];
+pub(super) const FILE_TYPE_GROUPS: &[(&str, &[&str])] = &[
+    ("RAW images", RAW_IMAGE_EXTS),
+    ("Standard images", STANDARD_IMAGE_EXTS),
+];
 
-#[cfg(windows)]
-pub(super) fn is_image_context_menu_registered() -> bool {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW};
-    use windows::core::HSTRING;
-
-    let subkey = HSTRING::from(r"Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop\command");
-    let mut hkey = Default::default();
-    let ok = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_READ, &mut hkey) }.is_ok();
-    if ok {
-        unsafe {
-            let _ = RegCloseKey(hkey);
-        }
-    }
-    ok
-}
-
-#[cfg(not(windows))]
-pub(super) fn is_image_context_menu_registered() -> bool {
-    false
-}
-
-#[cfg(windows)]
-pub(super) fn set_image_context_menu_registered(enable: bool) -> Result<(), String> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::System::Registry::{
-        HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
-    };
-    use windows::core::{HSTRING, PCWSTR};
-
-    fn write_sz(subkey: &str, name: Option<&str>, val: &str) -> Result<(), String> {
-        let key_w = HSTRING::from(subkey);
-        let mut hkey = Default::default();
-        let res = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                &key_w,
-                Some(0),
-                None,
-                REG_OPTION_NON_VOLATILE,
-                KEY_WRITE,
-                None,
-                &mut hkey,
-                None,
-            )
-        };
-        if res.is_err() {
-            return Err(format!("Failed to create registry key '{subkey}': {res:?}"));
-        }
-        let wide: Vec<u16> = OsStr::new(val).encode_wide().chain(Some(0)).collect();
-        let bytes: &[u8] =
-            unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
-        let name_h = name.map(HSTRING::from);
-        let name_pcwstr = name_h
-            .as_ref()
-            .map(|h| PCWSTR(h.as_ptr()))
-            .unwrap_or(PCWSTR::null());
-        let set_res = unsafe { RegSetValueExW(hkey, name_pcwstr, Some(0), REG_SZ, Some(bytes)) };
-        unsafe {
-            let _ = RegCloseKey(hkey);
-        }
-        if set_res.is_err() {
-            return Err(format!("Failed to write registry value in '{subkey}': {set_res:?}"));
-        }
-        Ok(())
-    }
-
-    if enable {
-        let exe = std::env::current_exe().map_err(|e| format!("Failed to locate executable: {e}"))?;
-        let exe_str = windows_clean_path(&exe).unwrap_or_else(|| exe.to_string_lossy().replace('/', "\\"));
-        let icon = format!("{exe_str},0");
-        let cmd = format!("\"{exe_str}\" \"%1\"");
-        for ext in IMAGE_CONTEXT_MENU_EXTS {
-            let base = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RawSuiteDevelop");
-            write_sz(&base, None, "Edit in RawSuite: Develop")?;
-            write_sz(&base, Some("Icon"), &icon)?;
-            write_sz(&format!(r"{base}\command"), None, &cmd)?;
-        }
-    } else {
-        for ext in IMAGE_CONTEXT_MENU_EXTS {
-            let base = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RawSuiteDevelop");
-            let kw = HSTRING::from(base);
-            unsafe {
-                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &kw);
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub(super) fn set_image_context_menu_registered(_enable: bool) -> Result<(), String> {
-    Err("Windows Explorer context menu is only supported on Windows.".to_string())
+pub(super) fn all_supported_exts() -> Vec<&'static str> {
+    FILE_TYPE_GROUPS
+        .iter()
+        .flat_map(|(_, exts)| exts.iter().copied())
+        .collect()
 }
 
 #[cfg(windows)]
@@ -406,32 +326,32 @@ fn current_exe_string() -> Result<String, String> {
     Ok(windows_clean_path(&exe).unwrap_or_else(|| exe.to_string_lossy().replace('/', "\\")))
 }
 
+/// Applies the user's file-type selection for the current user (no admin
+/// needed): selected extensions open in RawSuite: Develop by default and
+/// get the "Edit in RawSuite: Develop" context-menu entry; unselected ones
+/// have both removed (extension defaults are only removed when still
+/// pointing at RawSuite: Develop).
 #[cfg(windows)]
-pub(super) fn is_file_associated() -> bool {
-    reg_read_sz(r"Software\Classes\.arw", None).as_deref() == Some(DEV_PROG_ID)
-}
+pub(super) fn apply_file_type_selection(selected: &[String]) -> Result<(), String> {
+    let selected_set: std::collections::HashSet<&str> =
+        selected.iter().map(|ext| ext.as_str()).collect();
+    let exe_str = current_exe_string()?;
+    let icon = format!("{exe_str},0");
+    let cmd = format!("\"{exe_str}\" \"%1\"");
+    let prog_key = format!(r"Software\Classes\{DEV_PROG_ID}");
+    let capabilities = format!(r"Software\{DEV_PROG_ID}\Capabilities");
 
-#[cfg(not(windows))]
-pub(super) fn is_file_associated() -> bool {
-    false
-}
-
-/// Registers (or removes) RawSuite: Develop as the default handler for the
-/// supported image extensions for the current user (no admin needed).
-/// Enabling sets each extension's default program; disabling only removes
-/// extensions still pointing at RawSuite: Develop.
-#[cfg(windows)]
-pub(super) fn set_file_associations_registered(enable: bool) -> Result<(), String> {
-    if enable {
-        let exe_str = current_exe_string()?;
-        let icon = format!("{exe_str},0");
-        let cmd = format!("\"{exe_str}\" \"%1\"");
-        let prog_key = format!(r"Software\Classes\{DEV_PROG_ID}");
+    if selected.is_empty() {
+        for ext in all_supported_exts() {
+            set_ext_integration(ext, false, &icon, &cmd)?;
+        }
+        reg_delete_tree(&prog_key);
+        reg_delete_tree(&format!(r"Software\{DEV_PROG_ID}"));
+        reg_delete_value(r"Software\RegisteredApplications", DEV_PROG_ID);
+    } else {
         reg_write_sz(&prog_key, None, "RawSuite: Develop")?;
         reg_write_sz(&format!(r"{prog_key}\DefaultIcon"), None, &icon)?;
         reg_write_sz(&format!(r"{prog_key}\shell\open\command"), None, &cmd)?;
-
-        let capabilities = format!(r"Software\{DEV_PROG_ID}\Capabilities");
         reg_write_sz(&capabilities, Some("ApplicationName"), "RawSuite: Develop")?;
         reg_write_sz(
             &capabilities,
@@ -443,43 +363,48 @@ pub(super) fn set_file_associations_registered(enable: bool) -> Result<(), Strin
             Some(DEV_PROG_ID),
             &capabilities,
         )?;
-
-        for ext in IMAGE_CONTEXT_MENU_EXTS {
-            reg_write_sz(
-                &format!(r"{capabilities}\FileAssociations"),
-                Some(ext),
-                DEV_PROG_ID,
-            )?;
-            reg_write_sz(&format!(r"Software\Classes\{ext}"), None, DEV_PROG_ID)?;
-            reg_write_sz(
-                &format!(r"Software\Classes\{ext}\OpenWithProgids"),
-                Some(DEV_PROG_ID),
-                "",
-            )?;
+        for ext in all_supported_exts() {
+            set_ext_integration(ext, selected_set.contains(ext), &icon, &cmd)?;
         }
-    } else {
-        for ext in IMAGE_CONTEXT_MENU_EXTS {
-            if reg_read_sz(&format!(r"Software\Classes\{ext}"), None).as_deref()
-                == Some(DEV_PROG_ID)
-            {
-                reg_delete_value(&format!(r"Software\Classes\{ext}"), "");
-            }
-            reg_delete_value(
-                &format!(r"Software\Classes\{ext}\OpenWithProgids"),
-                DEV_PROG_ID,
-            );
-        }
-        reg_delete_tree(&format!(r"Software\Classes\{DEV_PROG_ID}"));
-        reg_delete_tree(&format!(r"Software\{DEV_PROG_ID}"));
-        reg_delete_value(r"Software\RegisteredApplications", DEV_PROG_ID);
     }
     notify_shell_assoc_changed();
     Ok(())
 }
 
 #[cfg(not(windows))]
-pub(super) fn set_file_associations_registered(_enable: bool) -> Result<(), String> {
+pub(super) fn apply_file_type_selection(_selected: &[String]) -> Result<(), String> {
     Err("File associations are only supported on Windows.".to_string())
+}
+
+#[cfg(windows)]
+fn set_ext_integration(ext: &str, enable: bool, icon: &str, cmd: &str) -> Result<(), String> {
+    let capabilities = format!(r"Software\{DEV_PROG_ID}\Capabilities\FileAssociations");
+    let ctx_base =
+        format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\RawSuiteDevelop");
+    if enable {
+        reg_write_sz(&capabilities, Some(ext), DEV_PROG_ID)?;
+        reg_write_sz(&format!(r"Software\Classes\{ext}"), None, DEV_PROG_ID)?;
+        reg_write_sz(
+            &format!(r"Software\Classes\{ext}\OpenWithProgids"),
+            Some(DEV_PROG_ID),
+            "",
+        )?;
+        reg_write_sz(&ctx_base, None, "Edit in RawSuite: Develop")?;
+        reg_write_sz(&ctx_base, Some("Icon"), icon)?;
+        reg_write_sz(&format!(r"{ctx_base}\command"), None, cmd)?;
+    } else {
+        if reg_read_sz(&format!(r"Software\Classes\{ext}"), None).as_deref() == Some(DEV_PROG_ID)
+        {
+            reg_delete_value(&format!(r"Software\Classes\{ext}"), "");
+        }
+        reg_delete_value(
+            &format!(r"Software\Classes\{ext}\OpenWithProgids"),
+            DEV_PROG_ID,
+        );
+        reg_delete_value(&capabilities, ext);
+        reg_delete_tree(&ctx_base);
+    }
+    Ok(())
 }
 
 #[cfg(windows)]

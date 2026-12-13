@@ -16,6 +16,7 @@
     <Condition Message="This installer requires Windows 10 or later.">Installed OR (MsiNTSystemVersion &gt;= 10.0)</Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder" Name="Desktop" />
       <Directory Id="LocalAppDataFolder">
         <Directory Id="APPLICATIONFOLDER" Name="RawSuiteDevelop">
           <Directory Id="ResourcesDir" Name="resources">
@@ -32,10 +33,24 @@
     <Feature Id="MainProgram" Title="RawSuite: Develop" Level="1">
       <ComponentGroupRef Id="MainComponents" />
       <Feature Id="FileAssociations" Title="File type associations" Level="1">
-        <ComponentGroupRef Id="FileAssocComponents" />
+        <ComponentRef Id="FileAssocProgId" />
+        <Feature Id="AssocRaw" Title="RAW images (.arw, .cr2, .cr3, .crw, .dng, .erf, .fff, .iiq, .kdc, .mrw, .nef, .nrw, .orf, .ori, .pef, .raf, .raw, .rw2, .rwl, .sr2, .srf, .srw, .x3f, .3fr)" Level="1">
+          <ComponentRef Id="AssocRawImages" />
+        </Feature>
+        <Feature Id="AssocStandard" Title="Standard images (.jpg, .jpeg, .png, .tif, .tiff, .webp, .bmp)" Level="1">
+          <ComponentRef Id="AssocStandardImages" />
+        </Feature>
       </Feature>
       <Feature Id="ContextMenu" Title="Explorer context menu" Level="1">
-        <ComponentGroupRef Id="ContextMenuComponents" />
+        <Feature Id="CtxRaw" Title="RAW images (.arw, .cr2, .cr3, .crw, .dng, .erf, .fff, .iiq, .kdc, .mrw, .nef, .nrw, .orf, .ori, .pef, .raf, .raw, .rw2, .rwl, .sr2, .srf, .srw, .x3f, .3fr)" Level="1">
+          <ComponentRef Id="CtxRawImages" />
+        </Feature>
+        <Feature Id="CtxStandard" Title="Standard images (.jpg, .jpeg, .png, .tif, .tiff, .webp, .bmp)" Level="1">
+          <ComponentRef Id="CtxStandardImages" />
+        </Feature>
+      </Feature>
+      <Feature Id="DesktopShortcut" Title="Desktop shortcut" Level="1">
+        <ComponentRef Id="DesktopShortcutIcon" />
       </Feature>
     </Feature>
 
@@ -56,6 +71,10 @@
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="DocsInstalled" Type="string" Value="1" KeyPath="yes" />
         <File Id="ReadmeFile" Name="README.md" Source="$(var.RepoDir)\README.md" Checksum="yes" />
         <File Id="LicenseFile" Name="LICENSE" Source="$(var.RepoDir)\LICENSE" Checksum="yes" />
+      </Component>
+      <Component Id="DesktopShortcutIcon" Guid="{FF014DE7-9AB5-4D4A-A90C-7AC5E80F9C2B}" Win64="yes">
+        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="RawSuiteDevelop" Target="[APPLICATIONFOLDER]rawsuite-develop.exe" WorkingDirectory="APPLICATIONFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="DesktopShortcutInstalled" Type="string" Value="1" KeyPath="yes" />
       </Component>
     </DirectoryRef>
 
@@ -104,7 +123,9 @@
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities" Name="ApplicationName" Type="string" Value="RawSuite: Develop" />
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities" Name="ApplicationDescription" Type="string" Value="Non-destructive RAW photo development" />
         <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="RawSuiteDevelop" Type="string" Value="Software\RawSuiteDevelop\Capabilities" />
-        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".arw" Type="string" Value="RawSuiteDevelop" />
+      </Component>
+      <Component Id="AssocRawImages" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".arw" Type="string" Value="RawSuiteDevelop" KeyPath="yes" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.arw" Type="string" Value="RawSuiteDevelop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.arw\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".cr2" Type="string" Value="RawSuiteDevelop" />
@@ -176,7 +197,9 @@
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".3fr" Type="string" Value="RawSuiteDevelop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.3fr" Type="string" Value="RawSuiteDevelop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.3fr\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
-        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".jpg" Type="string" Value="RawSuiteDevelop" />
+      </Component>
+      <Component Id="AssocStandardImages" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".jpg" Type="string" Value="RawSuiteDevelop" KeyPath="yes" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.jpg" Type="string" Value="RawSuiteDevelop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\.jpg\OpenWithProgids" Name="RawSuiteDevelop" Type="string" Value="" />
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop\Capabilities\FileAssociations" Name=".jpeg" Type="string" Value="RawSuiteDevelop" />
@@ -201,7 +224,7 @@
     </ComponentGroup>
 
     <ComponentGroup Id="ContextMenuComponents">
-      <Component Id="FileContextMenu" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
+      <Component Id="CtxRawImages" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" KeyPath="yes" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.arw\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
@@ -274,7 +297,9 @@
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.3fr\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.3fr\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.3fr\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
-        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />
+      </Component>
+      <Component Id="CtxStandardImages" Directory="APPLICATIONFOLDER" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" KeyPath="yes" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop" Name="Icon" Type="string" Value="[APPLICATIONFOLDER]rawsuite-develop.exe,0" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpg\shell\RawSuiteDevelop\command" Type="string" Value="&quot;[APPLICATIONFOLDER]rawsuite-develop.exe&quot; &quot;%1&quot;" />
         <RegistryValue Root="HKCU" Key="Software\Classes\SystemFileAssociations\.jpeg\shell\RawSuiteDevelop" Type="string" Value="Edit in RawSuite: Develop" />

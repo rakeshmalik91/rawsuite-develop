@@ -718,6 +718,11 @@ pub struct AppSettings {
     /// Unix timestamp (seconds) of the last update check, for throttling automatic checks.
     #[serde(default)]
     pub last_update_check_unix: u64,
+    /// File extensions (with leading dot) the user selected for opening in
+    /// RawSuite: Develop and for the "Edit in RawSuite: Develop" context menu.
+    /// `None` (never customized) means all supported extensions.
+    #[serde(default)]
+    pub associated_extensions: Option<Vec<String>>,
 }
 
 fn default_ai_denoise_model_id() -> String {
@@ -746,6 +751,7 @@ impl Default for AppSettings {
             ai_sharpen_model_id: default_ai_sharpen_model_id(),
             auto_check_updates: true,
             last_update_check_unix: 0,
+            associated_extensions: None,
         }
     }
 }
