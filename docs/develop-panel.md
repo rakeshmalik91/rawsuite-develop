@@ -98,12 +98,16 @@ Each slider includes double-click reset and a `↺` reset button:
 
 Interactive Catmull-Rom spline editor rendered over a luminance histogram backdrop with under/overexposure clipping indicators (`▼` / `▲`). Click/drag to add or move control points, right-click or double-click a point to remove it, or click **Reset** to restore the linear identity curve.
 
+## 10.5. EXIF / Metadata
+
+- Collapsible **EXIF / Metadata** section directly above **Crop & Rotate** (collapsed by default), displaying camera, lens, exposure, dimensions, focus point, WB coefficients, and all primary EXIF tags.
+
 ## 11. Crop & Rotate
 
-- Toggle interactive crop mode (`C` or button), aspect ratio presets (`Free`, `Original`, `1:1`, `4:3`, `3:2`, `16:9`, etc.), and **Constrain crop to image**.
-- **Straighten (°)** (`-45°..=+45°`), **Scale X / Scale Y**, and **Shear X / Shear Y** sliders, each with a `↺` reset button, plus **Reset Crop**.
+- Toggle interactive crop mode (`C` or button), **⊞ Cage Transform** (interactive visual corner scale, edge shear, and top-handle rotation), aspect ratio presets (`Free`, `Original`, `1:1`, `4:3`, `3:2`, `16:9`, etc.), and **Constrain crop to image**.
+- **Straighten (°)** (`-45°..=+45°`), **Scale X / Scale Y**, and **Shear X / Shear Y** sliders, each with a `↺` reset button, plus **Reset Transform** and **Reset Crop**.
 
 ## 12. Export
 
-- Configure **Format** (`JPEG`, `PNG`, `TIFF 16-bit`), **Quality**, **Output Folder** (same folder or custom), and **Filename Suffix**.
-- Export settings are persisted across sessions, and exported files preserve original EXIF metadata and apply all whole-image, mask, AI Denoise, and crop/transform edits at full resolution.
+- Configure **Format** (`JPEG`, `PNG`, `TIFF 16-bit`, `DNG`), **Quality**, **Destination & Naming** (source folder, subfolder, or specific folder with template variables), **AI Upscale 2x (Swin2SR)** (limited to `4096 px` / `12 MP` input; disabled for DNG), and **Batch Export** (`Current Image`, `Selected (N)`, `All Visible`, `Edited`, `Picked`) with overwrite vs `_1`/`_2` suffix conflict handling.
+- Export settings are persisted across sessions, and exported files move any replaced target to the OS Trash/Recycle Bin, preserve original EXIF metadata, and apply all whole-image, mask, AI Denoise/Sharpen, and crop/transform edits at full resolution.

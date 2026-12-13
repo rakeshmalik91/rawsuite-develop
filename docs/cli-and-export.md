@@ -69,3 +69,10 @@ Measures and prints:
 | `ExportFormat::Png` | RGBA 8-bit PNG via `image::codecs::png::PngEncoder`. |
 | `ExportFormat::Tiff16` | RGB 16-bit uncompressed/standard TIFF via `image::codecs::tiff::TiffEncoder` (`ExtendedColorType::Rgb16`). |
 | `ExportFormat::Dng` | Uncompressed 16-bit linear DNG (`DNG v1.4`) via `rawler::dng::writer::DngWriter`. |
+
+## Batch Export, AI Upscale 2x & Overwrite Safety
+
+- **Batch Export (`Ctrl+Shift+E`, right panel, or thumbnail context menu)**: Supports exporting `Current Image`, `Selected` (via `Ctrl+Click`, `Shift+Click`, `Ctrl+A`), `All Visible`, `Edited`, or `Picked` images in parallel (`2..=4` workers) while serializing AI Denoise, AI Sharpen, and AI Upscale stages.
+- **Conflict Handling & Trash Safety**: Toggle between overwriting existing files or adding `_1`, `_2`, ... suffixes. Any overwrite/replace operation moves the previous file to the OS Trash/Recycle Bin before writing the new file.
+- **AI Upscale 2x (`Swin2SR`)**: Optional `2x` super-resolution (`swin2sr-lightweight-x2.onnx`) for JPEG, PNG, and 16-bit TIFF exports, capped at `4096 px` longest edge / `12.0 MP` input (crop larger RAWs first).
+- **Close During Export**: Closing the app while exports are running prompts to **Cancel**, **Abort & Exit**, or **Complete & Exit**.

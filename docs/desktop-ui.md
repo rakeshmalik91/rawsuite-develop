@@ -41,10 +41,10 @@ Source: [rawsuite-develop-app/src/main.rs](../rawsuite-develop-app/src/main.rs),
    - **Presence & Detail:** `Texture` (fine detail), `Structure` (broader local contrast), `Grain`, `Vignette`, plus `Clarity`, `Dehaze`, `Sharpen`, and `Denoise`.
    - **AI Denoise & AI Sharpen:** Opt-in AI layers (CPU or DirectML GPU toggle in **Settings → AI Models**, automatically disabled and switched to CPU fallback when no hardware GPU is present) supporting both RAW and raster images, multi-layer stacking, per-layer masks, Auto Mode, viewport-region preview generation, and cancellation. See the [implementation notes](ai-denoise-implementation.md) and [layers guide](layers-pipeline.md).
    - **Color & Tone Mapping:** `Saturation`, `Vibrance`, `Tone Mapper` (`AgX`, `Sigmoid`, `Neutral`), and `Working Space` (`Linear Rec.2020`, `ACEScg`).
-   - **Crop & Straighten:** Interactive crop (including `Original` aspect preset), `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
+   - **Crop, Cage Transform & Straighten:** Interactive crop (including `Original` aspect preset), **Cage Transform** visual handles (scale, shear, rotate), `Straighten °`, normalized crop bounds, and independent `Scale X/Y` and `Shear X/Y` controls around the crop center. Transforms can constrain the crop to the image boundary (enabled by default); crop edits and resets refit the cropped area with a margin. Reset operations have explicit labels in History.
 5. **Bottom Filmstrip:**
-   - Horizontal scrollable strip showing filename, pick shape (`✓`/`✕`/`○`), star rating (`N★`), and edited indicator dot (`●`).
-   - An export footer displays a spinner and elapsed time while full-resolution export is running.
+   - Horizontal scrollable strip showing filename, pick shape (`✓`/`✕`/`○`), star rating (`N★`), and edited indicator dot (`●`). Supports multi-select (`Ctrl+Click`, `Shift+Click`, `Ctrl+A`) and a context menu **Export...** / **Batch Export...** entry (`Ctrl+Shift+E`).
+   - An export footer displays active/queued jobs, spinner, and elapsed time while parallel full-resolution export is running (with AI denoise/sharpen/upscale stages serialized). Closing the window during an active export prompts to **Cancel**, **Abort & Exit**, or **Complete & Exit**.
 6. **Fullscreen (`F11`):** Hides the fixed workspace chrome and expands the viewport to the full screen. Large touch controls provide image navigation, Fit/1:1, Develop/Before-After, crop, and toggles for movable, resizable floating Folders, Inspector, Filmstrip, and Workspaces windows. The Inspector opens by default. Press `Esc` or use `Exit` to return to the regular layout.
 
 ## Keyboard & Mouse Shortcuts
@@ -54,6 +54,8 @@ Source: [rawsuite-develop-app/src/main.rs](../rawsuite-develop-app/src/main.rs),
 | `Ctrl+Z` | Undo last edit (coalesced per slider drag) |
 | `Ctrl+Y` / `Ctrl+R` | Redo |
 | `Ctrl+S` | Save `.RawSuite: Develop.json` and `.xmp` sidecars |
+| `Ctrl+A` | Select all visible thumbnails in filmstrip |
+| `Ctrl+Shift+E` | Open Export / Batch Export dialog |
 | `J` | Toggle highlight/shadow clipping overlay |
 | `\` | Toggle `Develop` / `Before / After` split view |
 | `Z` or Double-click viewport | Toggle `Fit` / `1:1` zoom |
