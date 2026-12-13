@@ -1390,4 +1390,70 @@ mod real_raw_benchmarks {
             }
         }
     }
+
+    #[test]
+    #[ignore = "2026-12-13 full-size RAW denoise & sharpen comparison vs 2026-12-07"]
+    fn bench_2026_12_13_full_size_comparison() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let out_dir = root.join("docs").join("benchmarks").join("2026-12-13").join("assets");
+        std::fs::create_dir_all(&out_dir).expect("create docs/benchmarks/2026-12-13/assets");
+        let ctx = GpuContext::new_blocking().expect("gpu context");
+        let pipe = ProxyPipeline::new(&ctx);
+        let cancel = AtomicBool::new(false);
+
+        // 1. Full-size Denoise: DSC03465.ARW (6000x4000, 24.00 MP)
+        {
+            let arw = root.join("resources").join("denoise-test").join("DSC03465.ARW");
+            let raw = RawlerDecoder.decode(&arw).expect("decode DSC03465");
+            let doc = load_edit_document(&arw).ok().flatten();
+            let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+            let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+            let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+            eprintln!("Denoise: DSC03465.ARW ({}x{}, {mp:.2} MP)", raw.width, raw.height);
+            for (slug, id) in [
+                ("ivme", rawsuite_develop_core::AI_DENOISE_MODEL_ID),
+                ("nafnet_sidd", rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID),
+                ("scunet_gan", rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID),
+            ] {
+                let t0 = Instant::now();
+                let out = run_ai_denoise(id, true, &raw.data, raw.width, raw.height, 1.0, &cancel, &mut |_, _| {})
+                    .expect(slug);
+                let dt = t0.elapsed().as_secs_f64();
+                let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                render_and_save_full(
+                    &ctx, &pipe, &raw, &out, &develop, tm,
+                    &out_dir.join(format!("DSC03465_{slug}.jpg")),
+                );
+                eprintln!("  [DSC03465] {slug:<14} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+            }
+        }
+
+        // 2. Full-size Sharpen: DSC01686.ARW (9504x6336, 60.22 MP)
+        {
+            let arw = root.join("resources").join("sharpen-test").join("DSC01686.ARW");
+            let raw = RawlerDecoder.decode(&arw).expect("decode DSC01686");
+            let doc = load_edit_document(&arw).ok().flatten();
+            let develop = doc.as_ref().map(|d| d.develop.clone()).unwrap_or_default();
+            let tm = doc.as_ref().map(|d| d.tone_mapper).unwrap_or(ToneMapperChoice::AgX);
+            let mp = (raw.width as f64 * raw.height as f64) / 1_000_000.0;
+            eprintln!("Sharpen: DSC01686.ARW ({}x{}, {mp:.2} MP)", raw.width, raw.height);
+            for (slug, id) in [
+                ("fast_deconv", rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID),
+                ("nafnet_deblur", rawsuite_develop_core::AI_SHARPEN_MODEL_ID),
+                ("nafnet_reds", rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID),
+                ("restormer_motion", rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID),
+            ] {
+                let t0 = Instant::now();
+                let out = run_ai_sharpen(id, true, &raw.data, raw.width, raw.height, 1.0, &cancel, &mut |_, _| {})
+                    .expect(slug);
+                let dt = t0.elapsed().as_secs_f64();
+                let g = mean_luma_grad(&out, raw.width as usize, raw.height as usize);
+                render_and_save_full(
+                    &ctx, &pipe, &raw, &out, &develop, tm,
+                    &out_dir.join(format!("DSC01686_{slug}.jpg")),
+                );
+                eprintln!("  [DSC01686] {slug:<17} | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+            }
+        }
+    }
 }

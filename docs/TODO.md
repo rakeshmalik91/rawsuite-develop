@@ -7,6 +7,13 @@
 
 ---
 
+### 13-12-2026
+
+- [ ] EXIF data section is too long for RAW images, try grouping things into collapsable area in it
+- [ ] if export modal is open and upscale is already on, show some red note to highlight it
+- [ ] disable the button if the image is already over allow upscale limit instead of showing error after all denoise/sharpen etc
+- [ ] when a ai denoise is newly added, add it above Base Develop layer by default
+
 ### 11-12-2026
 
 - [x] Develop app:
