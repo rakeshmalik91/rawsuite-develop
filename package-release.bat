@@ -92,9 +92,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "$msiPath = Join-Path $dist $msiName;" ^
     "$releaseFiles = @($zipPath, $checksumPath);" ^
     "if ($env:PKG_NO_MSI -ne '1') {" ^
-    "  $wixCandidates = @('C:\Program Files (x86)\WiX Toolset v3.14\bin\light.exe', (Join-Path $env:LOCALAPPDATA 'WiX\v3.14\bin\light.exe')); if ($env:WIX) { $wixCandidates += (Join-Path $env:WIX 'bin\light.exe'); $wixCandidates += (Join-Path $env:WIX 'light.exe') };" ^
+    "  $wixCandidates = @('C:\Program Files (x86)\WiX Toolset v3.14\bin\light.exe'); if ($env:WIX) { $wixCandidates += (Join-Path $env:WIX 'bin\light.exe') };" ^
     "  $light = @($wixCandidates + (Get-Command light.exe -EA SilentlyContinue).Source | Where-Object { $_ -and (Test-Path $_) })[0];" ^
-    "  if (-not $light) { try { $wixCache = Join-Path $env:LOCALAPPDATA 'RawSuite\tools\wix314'; $wixExe = Join-Path $wixCache 'light.exe'; if (-not (Test-Path $wixExe)) { New-Item -ItemType Directory -Force -Path $wixCache | Out-Null; $wixZip = Join-Path $env:TEMP 'wix314-binaries.zip'; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip; Expand-Archive -LiteralPath $wixZip -DestinationPath $wixCache -Force; Remove-Item $wixZip -Force }; if (Test-Path $wixExe) { $light = $wixExe } } catch { Write-Host ('[WARN] WiX download failed: ' + $_.Exception.Message) } }" ^
+    "  if (-not $light) { try { $wixCache = Join-Path $env:LOCALAPPDATA 'RawSuite\tools\wix314'; $wixExe = Join-Path $wixCache 'light.exe'; if (-not (Test-Path $wixExe)) { New-Item -ItemType Directory -Force -Path $wixCache | Out-Null; $wixZip = Join-Path $env:TEMP 'wix314-binaries.zip'; Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip; Expand-Archive -LiteralPath $wixZip -DestinationPath $wixCache -Force }; if (Test-Path $wixExe) { $light = $wixExe } } catch { Write-Host ('[WARN] WiX download failed: ' + $_.Exception.Message) } }" ^
     "  if (-not $light) {" ^
     "    Write-Host '[WARN] WiX unavailable; skipping MSI.';" ^
     "  } else {" ^
@@ -104,7 +104,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    $msiDir = New-Item -ItemType Directory -Force -Path (Join-Path $dist 'msi'); $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj';" ^
     "    $candleArgs = @('-nologo','-arch','x64',('-dProductVersion=' + $ver4),('-dReleaseVersion=' + $ver),('-dBinDir=' + (Join-Path $repo 'target\release')),('-dAiDir=' + (Join-Path $repo 'rawsuite-develop-app\resources\ai')),('-dRepoDir=' + $repo),('-dLicenseRtf=' + (Join-Path $repo 'installer\license.rtf')));" ^
     "    & $candle @candleArgs -o $wixobj (Join-Path $repo 'installer\rawsuite-develop.wxs'); if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed' };" ^
-    "    & $light -nologo -ext WixUIExtension -sice:ICE64 -o $msiPath $wixobj; if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' };" ^
+    "    & $light -nologo -ext WixUIExtension -sice:ICE64 -sice:ICE03 -o $msiPath $wixobj; if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' };" ^
+    "    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer\sign-msi.ps1') -MsiPath $msiPath; if ($LASTEXITCODE -ne 0) { throw 'MSI signing failed' };" ^
     "    Add-Content -Path $checksumPath -Value ((Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLower() + '  ' + $msiName);" ^
     "    $releaseFiles += $msiPath;" ^
     "    Write-Host ('Packaged MSI: ' + $msiPath);" ^
@@ -147,7 +148,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
     "    Write-Host 'Older releases to remove:';" ^
     "    foreach ($f in $localOld) { Write-Host ('  [local]  ' + $f.Name + ' (' + [math]::Round($f.Length / 1MB, 1) + ' MB)') };" ^
     "    foreach ($r in $remoteOld) { $rname = if ([string]::IsNullOrWhiteSpace($r.name)) { $r.tagName } else { $r.name }; Write-Host ('  [github] ' + $rname + ' (tag: ' + $r.tagName + ')') };" ^
-    "    if ($remoteSkipped) { Write-Host '  (GitHub cleanup skipped: --no-publish was used.)' };" ^
+    "    if ($remoteSkipped) { Write-Host '  (GitHub cleanup skipped: --no-publish.)' };" ^
     "    $confirm = '';" ^
     "    try { $confirm = Read-Host 'Delete listed older release(s) (GitHub ones with tags)? [y/N]' } catch { $confirm = '' };" ^
     "    if ($confirm -match '^\s*(y|yes)\s*$') {" ^
