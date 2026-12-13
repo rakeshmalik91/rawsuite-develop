@@ -4133,16 +4133,10 @@ impl eframe::App for RawSuiteDevelopApp {
                                 );
                             }
                         }
-                        if self.export_dialog.format_kind != ExportFormatKind::Dng {
-                            ui.add_space(4.0);
-                            ui.checkbox(
-                                &mut self.export_dialog.ai_upscale_2x,
-                                "AI Upscale 2x (Swin2SR — max 4096px / 12 MP input)",
-                            );
-                            if self.export_dialog.ai_upscale_2x
-                                && self.export_batch_scope == ExportBatchScope::CurrentImage
-                                && let Some(loaded) = &self.loaded
-                            {
+                        let current_upscale_limit_err = if self.export_batch_scope
+                            == ExportBatchScope::CurrentImage
+                        {
+                            self.loaded.as_ref().and_then(|loaded| {
                                 let (cw, ch) = match &self.doc.crop.region {
                                     Some(r) => (
                                         ((loaded.raw.width as f32 * r.width).round() as u32).max(1),
@@ -4150,13 +4144,39 @@ impl eframe::App for RawSuiteDevelopApp {
                                     ),
                                     None => (loaded.raw.width, loaded.raw.height),
                                 };
-                                if let Err(msg) = rawsuite_develop_ai::validate_upscale_dimensions(cw, ch) {
-                                    ui.label(
-                                        RichText::new(msg)
-                                            .size(11.0)
-                                            .color(Color32::from_rgb(251, 191, 36)),
-                                    );
+                                rawsuite_develop_ai::validate_upscale_dimensions(cw, ch).err()
+                            })
+                        } else {
+                            None
+                        };
+                        if self.export_dialog.format_kind != ExportFormatKind::Dng {
+                            ui.add_space(4.0);
+                            let allow_upscale_toggle = current_upscale_limit_err.is_none();
+                            ui.add_enabled_ui(allow_upscale_toggle, |ui| {
+                                let resp = ui.checkbox(
+                                    &mut self.export_dialog.ai_upscale_2x,
+                                    "AI Upscale 2x (Swin2SR — max 4096px / 12 MP input)",
+                                );
+                                if let Some(msg) = &current_upscale_limit_err {
+                                    resp.on_disabled_hover_text(msg);
                                 }
+                            });
+                            if self.export_dialog.ai_upscale_2x {
+                                ui.label(
+                                    RichText::new(
+                                        "⚠ AI Upscale 2× is enabled — output dimensions will be doubled (max 4096px / 12.0 MP input).",
+                                    )
+                                    .size(11.0)
+                                    .strong()
+                                    .color(Color32::from_rgb(248, 113, 113)),
+                                );
+                            }
+                            if let Some(msg) = &current_upscale_limit_err {
+                                ui.label(
+                                    RichText::new(msg)
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(248, 113, 113)),
+                                );
                             }
                         }
                     });
@@ -4356,12 +4376,25 @@ impl eframe::App for RawSuiteDevelopApp {
                                 ExportFormatKind::Tiff16 => ExportFormat::Tiff16,
                                 ExportFormatKind::Dng => ExportFormat::Dng,
                             };
-                            let enter_pressed =
-                                ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                            let blocked_by_upscale_limit = self.export_dialog.ai_upscale_2x
+                                && self.export_dialog.format_kind != ExportFormatKind::Dng
+                                && self.loaded.as_ref().is_some_and(|loaded| {
+                                    let (cw, ch) = match &self.doc.crop.region {
+                                        Some(r) => (
+                                            ((loaded.raw.width as f32 * r.width).round() as u32).max(1),
+                                            ((loaded.raw.height as f32 * r.height).round() as u32).max(1),
+                                        ),
+                                        None => (loaded.raw.width, loaded.raw.height),
+                                    };
+                                    rawsuite_develop_ai::validate_upscale_dimensions(cw, ch).is_err()
+                                });
+                            let enter_pressed = !blocked_by_upscale_limit
+                                && ctx.input(|i| i.key_pressed(egui::Key::Enter));
                             if ui
-                                .add_sized(
-                                    Vec2::new(110.0, 28.0),
-                                    egui::Button::new(RichText::new("Export").strong()),
+                                .add_enabled(
+                                    !blocked_by_upscale_limit,
+                                    egui::Button::new(RichText::new("Export").strong())
+                                        .min_size(Vec2::new(110.0, 28.0)),
                                 )
                                 .clicked()
                                 || enter_pressed
@@ -4369,7 +4402,11 @@ impl eframe::App for RawSuiteDevelopApp {
                                 trigger_export = Some((current_fmt(), resolved.clone()));
                             }
                             if ui
-                                .add_sized(Vec2::new(105.0, 28.0), egui::Button::new("Save As..."))
+                                .add_enabled(
+                                    !blocked_by_upscale_limit,
+                                    egui::Button::new("Save As...")
+                                        .min_size(Vec2::new(105.0, 28.0)),
+                                )
                                 .on_hover_text("Choose destination in File Explorer without changing saved export settings")
                                 .clicked()
                             {

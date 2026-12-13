@@ -63,63 +63,150 @@ impl RawSuiteDevelopApp {
             hdr_exif.body(|ui| {
                 if let Some(loaded) = &self.loaded {
                     let m = &loaded.raw.metadata;
-                    egui::Grid::new("exif_metadata_grid")
-                        .num_columns(2)
-                        .spacing([10.0, 3.0])
-                        .striped(true)
+                    egui::CollapsingHeader::new(RichText::new("Summary").strong().size(11.5))
+                        .id_salt("exif_grp_summary")
+                        .default_open(true)
                         .show(ui, |ui| {
-                            let mut row = |k: &str, v: String| {
-                                ui.label(RichText::new(k).weak().size(11.0));
-                                ui.label(RichText::new(v).size(11.0));
-                                ui.end_row();
-                            };
-                            if let Some(name) = loaded.path.file_name().and_then(|n| n.to_str()) {
-                                row("File", name.to_string());
-                            }
-                            row(
-                                "Dimensions",
-                                format!("{} × {} px", loaded.raw.width, loaded.raw.height),
-                            );
-                            let cam = format!("{} {}", m.camera_make, m.camera_model)
-                                .trim()
-                                .to_string();
-                            if !cam.is_empty() {
-                                row("Camera", cam);
-                            }
-                            if let Some(lens) = &m.lens {
-                                row("Lens", lens.clone());
-                            }
-                            if let Some(fl) = m.focal_length {
-                                row("Focal Length", format!("{fl:.1} mm"));
-                            }
-                            if let Some(ap) = m.aperture {
-                                row("Aperture", format!("f/{ap:.1}"));
-                            }
-                            if let Some(shutter) = &m.shutter_speed {
-                                row("Shutter", shutter.clone());
-                            }
-                            if let Some(iso) = m.iso {
-                                row("ISO", iso.to_string());
-                            }
-                            if let Some(dt) = m.date_taken {
-                                row("Date Taken", dt.format("%Y-%m-%d %H:%M:%S UTC").to_string());
-                            }
-                            if let Some(fp) = &m.focus_point {
-                                row("Focus Point", format!("({:.3}, {:.3})", fp.norm_x, fp.norm_y));
-                            }
-                            row(
-                                "WB Coeffs",
-                                format!(
-                                    "[{:.3}, {:.3}, {:.3}]",
-                                    loaded.raw.wb_coeffs[0],
-                                    loaded.raw.wb_coeffs[1],
-                                    loaded.raw.wb_coeffs[2]
-                                ),
-                            );
-                            for (k, v) in &m.exif_fields {
-                                row(k, v.clone());
-                            }
+                            egui::Grid::new("exif_metadata_summary_grid")
+                                .num_columns(2)
+                                .spacing([10.0, 3.0])
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    let mut row = |k: &str, v: String| {
+                                        ui.label(RichText::new(k).weak().size(11.0));
+                                        ui.label(RichText::new(v).size(11.0));
+                                        ui.end_row();
+                                    };
+                                    if let Some(name) = loaded.path.file_name().and_then(|n| n.to_str()) {
+                                        row("File", name.to_string());
+                                    }
+                                    row(
+                                        "Dimensions",
+                                        format!("{} × {} px", loaded.raw.width, loaded.raw.height),
+                                    );
+                                    let cam = format!("{} {}", m.camera_make, m.camera_model)
+                                        .trim()
+                                        .to_string();
+                                    if !cam.is_empty() {
+                                        row("Camera", cam);
+                                    }
+                                    if let Some(lens) = &m.lens {
+                                        row("Lens", lens.clone());
+                                    }
+                                    if let Some(fl) = m.focal_length {
+                                        row("Focal Length", format!("{fl:.1} mm"));
+                                    }
+                                    if let Some(ap) = m.aperture {
+                                        row("Aperture", format!("f/{ap:.1}"));
+                                    }
+                                    if let Some(shutter) = &m.shutter_speed {
+                                        row("Shutter", shutter.clone());
+                                    }
+                                    if let Some(iso) = m.iso {
+                                        row("ISO", iso.to_string());
+                                    }
+                                    if let Some(dt) = m.date_taken {
+                                        row("Date Taken", dt.format("%Y-%m-%d %H:%M:%S UTC").to_string());
+                                    }
+                                    if let Some(fp) = &m.focus_point {
+                                        row("Focus Point", format!("({:.3}, {:.3})", fp.norm_x, fp.norm_y));
+                                    }
+                                    row(
+                                        "WB Coeffs",
+                                        format!(
+                                            "[{:.3}, {:.3}, {:.3}]",
+                                            loaded.raw.wb_coeffs[0],
+                                            loaded.raw.wb_coeffs[1],
+                                            loaded.raw.wb_coeffs[2]
+                                        ),
+                                    );
+                                });
                         });
+
+                    let mut camera_tags = Vec::new();
+                    let mut exposure_tags = Vec::new();
+                    let mut image_tags = Vec::new();
+                    let mut other_tags = Vec::new();
+                    for (k, v) in &m.exif_fields {
+                        let kl = k.to_ascii_lowercase();
+                        if kl.contains("make")
+                            || kl.contains("model")
+                            || kl.contains("lens")
+                            || kl.contains("focal")
+                            || kl.contains("software")
+                            || kl.contains("serial")
+                            || kl.contains("firmware")
+                            || kl.contains("body")
+                        {
+                            camera_tags.push((k.as_str(), v.as_str()));
+                        } else if kl.contains("exposure")
+                            || kl.contains("fnumber")
+                            || kl.contains("aperture")
+                            || kl.contains("shutter")
+                            || kl.contains("iso")
+                            || kl.contains("sensitivity")
+                            || kl.contains("metering")
+                            || kl.contains("whitebalance")
+                            || kl.contains("flash")
+                            || kl.contains("gain")
+                            || kl.contains("contrast")
+                            || kl.contains("saturation")
+                            || kl.contains("sharpness")
+                            || kl.contains("lightsource")
+                            || kl.contains("scene")
+                            || kl.contains("brightness")
+                        {
+                            exposure_tags.push((k.as_str(), v.as_str()));
+                        } else if kl.contains("width")
+                            || kl.contains("length")
+                            || kl.contains("bits")
+                            || kl.contains("compression")
+                            || kl.contains("color")
+                            || kl.contains("photometric")
+                            || kl.contains("orientation")
+                            || kl.contains("resolution")
+                            || kl.contains("samples")
+                            || kl.contains("planar")
+                            || kl.contains("cfa")
+                            || kl.contains("tile")
+                            || kl.contains("strip")
+                        {
+                            image_tags.push((k.as_str(), v.as_str()));
+                        } else {
+                            other_tags.push((k.as_str(), v.as_str()));
+                        }
+                    }
+
+                    for (group_id, title, rows) in [
+                        ("exif_grp_camera", "Camera & Lens", camera_tags),
+                        ("exif_grp_exposure", "Exposure & Metering", exposure_tags),
+                        ("exif_grp_image", "Image & Color", image_tags),
+                        ("exif_grp_other", "Date, GPS & Other", other_tags),
+                    ] {
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!("{title} ({})", rows.len()))
+                                .strong()
+                                .size(11.5),
+                        )
+                        .id_salt(group_id)
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            egui::Grid::new(format!("{group_id}_grid"))
+                                .num_columns(2)
+                                .spacing([10.0, 3.0])
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    for (k, v) in rows {
+                                        ui.label(RichText::new(k).weak().size(11.0));
+                                        ui.label(RichText::new(v).size(11.0));
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                    }
                 } else {
                     ui.label(RichText::new("No image loaded").weak().size(11.0));
                 }
@@ -1448,15 +1535,37 @@ impl RawSuiteDevelopApp {
                     });
                     ui.add_space(4.0);
                 }
-                ui.add_enabled_ui(has_image, |ui| {
+                let upscale_limit_err = self.loaded.as_ref().and_then(|loaded| {
+                    let (cw, ch) = match &self.doc.crop.region {
+                        Some(r) => (
+                            ((loaded.raw.width as f32 * r.width).round() as u32).max(1),
+                            ((loaded.raw.height as f32 * r.height).round() as u32).max(1),
+                        ),
+                        None => (loaded.raw.width, loaded.raw.height),
+                    };
+                    rawsuite_develop_ai::validate_upscale_dimensions(cw, ch).err()
+                });
+                let upscale_cb_enabled = has_image && upscale_limit_err.is_none();
+                ui.add_enabled_ui(upscale_cb_enabled, |ui| {
+                    let hover = upscale_limit_err.as_deref().unwrap_or(
+                        "Upscale exported JPEG/PNG/TIFF by 2x (max 4096px / 12 MP input; crop large RAWs first)",
+                    );
                     ui.checkbox(
                         &mut self.export_dialog.ai_upscale_2x,
                         "AI Upscale 2x (Swin2SR)",
                     )
-                    .on_hover_text(
-                        "Upscale exported JPEG/PNG/TIFF by 2x (max 4096px / 12 MP input; crop large RAWs first)",
-                    );
+                    .on_disabled_hover_text(hover)
+                    .on_hover_text(hover);
                 });
+                if let Some(err) = &upscale_limit_err
+                    && self.export_dialog.ai_upscale_2x
+                {
+                    ui.label(
+                        RichText::new(err)
+                            .size(10.5)
+                            .color(Color32::from_rgb(248, 113, 113)),
+                    );
+                }
                 ui.add_space(4.0);
                 let export_btn_label = if self.selected_indices.len() > 1 {
                     format!(
@@ -1639,20 +1748,29 @@ impl RawSuiteDevelopApp {
             ..Default::default()
         };
         ai.mask_id = None;
-        self.doc.layers.push(EditLayer {
-            id,
-            label: if count == 1 {
-                "AI Denoise".to_string()
-            } else {
-                format!("AI Denoise {count}")
+        let insert_idx = self
+            .doc
+            .layers
+            .iter()
+            .position(|l| matches!(l.kind, EditLayerKind::Develop(_)))
+            .unwrap_or(self.doc.layers.len());
+        self.doc.layers.insert(
+            insert_idx,
+            EditLayer {
+                id,
+                label: if count == 1 {
+                    "AI Denoise".to_string()
+                } else {
+                    format!("AI Denoise {count}")
+                },
+                enabled,
+                mask_ids: masks,
+                mask_opacities: std::collections::HashMap::new(),
+                kind: EditLayerKind::AiDenoise(ai),
             },
-            enabled,
-            mask_ids: masks,
-            mask_opacities: std::collections::HashMap::new(),
-            kind: EditLayerKind::AiDenoise(ai),
-        });
+        );
         self.selected_layer_id = Some(id);
-        self.doc.layers.len() - 1
+        insert_idx
     }
 
     fn add_ai_sharpen_layer(&mut self, mask_ids: Option<Vec<u64>>, enabled: bool) -> usize {
@@ -1673,20 +1791,29 @@ impl RawSuiteDevelopApp {
             ..Default::default()
         };
         ai.mask_id = None;
-        self.doc.layers.push(EditLayer {
-            id,
-            label: if count == 1 {
-                "AI Sharpen".to_string()
-            } else {
-                format!("AI Sharpen {count}")
+        let insert_idx = self
+            .doc
+            .layers
+            .iter()
+            .position(|l| matches!(l.kind, EditLayerKind::Develop(_)))
+            .unwrap_or(self.doc.layers.len());
+        self.doc.layers.insert(
+            insert_idx,
+            EditLayer {
+                id,
+                label: if count == 1 {
+                    "AI Sharpen".to_string()
+                } else {
+                    format!("AI Sharpen {count}")
+                },
+                enabled,
+                mask_ids: masks,
+                mask_opacities: std::collections::HashMap::new(),
+                kind: EditLayerKind::AiSharpen(ai),
             },
-            enabled,
-            mask_ids: masks,
-            mask_opacities: std::collections::HashMap::new(),
-            kind: EditLayerKind::AiSharpen(ai),
-        });
+        );
         self.selected_layer_id = Some(id);
-        self.doc.layers.len() - 1
+        insert_idx
     }
 
     fn render_layers_editor(&mut self, ui: &mut egui::Ui) {

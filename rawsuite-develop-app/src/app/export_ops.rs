@@ -180,6 +180,28 @@ impl RawSuiteDevelopApp {
                         raw.height,
                     )
                 });
+                if ai_upscale_2x {
+                    let (cw, ch) = match &crop.region {
+                        Some(r) => (
+                            ((raw.width as f32 * r.width).round() as u32).max(1),
+                            ((raw.height as f32 * r.height).round() as u32).max(1),
+                        ),
+                        None => (raw.width, raw.height),
+                    };
+                    if let Err(err) = rawsuite_develop_ai::validate_upscale_dimensions(cw, ch) {
+                        let _ = tx.send(ExportResult {
+                            source_path,
+                            out_path: out_path_buf,
+                            width: raw.width,
+                            height: raw.height,
+                            elapsed_ms: t0.elapsed().as_secs_f32() * 1000.0,
+                            error: Some(err),
+                            exported_at: Utc::now(),
+                        });
+                        egui_ctx.request_repaint();
+                        return;
+                    }
+                }
                 let has_ai_stages = !ai_steps.is_empty();
                 let xyz = if has_ai_stages {
                     // Run AI denoise/sharpen sequentially across parallel export workers
