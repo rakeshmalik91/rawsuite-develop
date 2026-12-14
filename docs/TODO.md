@@ -42,7 +42,7 @@
 
 - [ ] linux/macos support
   - [x] create plan doc 
-  - [ ] implement & add ci
+  - [x] implement & add ci
   - [ ] create linux/macos release
 
 ### 06-12-2026

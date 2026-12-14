@@ -67,7 +67,7 @@ impl Sharpener {
             ));
         }
 
-        let runtime_path = model_path.with_file_name("onnxruntime.dll");
+        let runtime_path = crate::onnxruntime_lib_path(model_path);
         let environment = ort_environment(&runtime_path)?;
         let session =
             create_ort_session_with_ep(environment, model_path, label, allow_directml)?;

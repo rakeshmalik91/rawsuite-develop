@@ -1196,22 +1196,23 @@ impl RawSuiteDevelopApp {
             None
         };
 
-        if let Some(hover_pos) = response.hover_pos() {
-            if let Some(kind) = hit_cage(hover_pos) {
-                let icon = match kind {
-                    CageDragKind::Rotate => egui::CursorIcon::Alias,
-                    CageDragKind::Corner(_) => egui::CursorIcon::ResizeNwSe,
-                    CageDragKind::Edge(0 | 2) => egui::CursorIcon::ResizeHorizontal,
-                    CageDragKind::Edge(_) => egui::CursorIcon::ResizeVertical,
-                };
-                ui.ctx().set_cursor_icon(icon);
-            }
+        if let Some(hover_pos) = response.hover_pos()
+            && let Some(kind) = hit_cage(hover_pos)
+        {
+            let icon = match kind {
+                CageDragKind::Rotate => egui::CursorIcon::Alias,
+                CageDragKind::Corner(_) => egui::CursorIcon::ResizeNwSe,
+                CageDragKind::Edge(0 | 2) => egui::CursorIcon::ResizeHorizontal,
+                CageDragKind::Edge(_) => egui::CursorIcon::ResizeVertical,
+            };
+            ui.ctx().set_cursor_icon(icon);
         }
 
-        if allow_drag && response.drag_started_by(egui::PointerButton::Primary) {
-            if let Some(pos) = response.interact_pointer_pos() {
-                self.cage_drag = hit_cage(pos).map(|k| (k, pos, self.doc.crop.clone()));
-            }
+        if allow_drag
+            && response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            self.cage_drag = hit_cage(pos).map(|k| (k, pos, self.doc.crop.clone()));
         }
 
         if allow_drag && response.dragged_by(egui::PointerButton::Primary) {

@@ -1,8 +1,14 @@
 # Linux & macOS Support Plan — RawSuite: Develop
 
-Status: **planning only** (no implementation yet). Scope: RawSuite: Develop
+Status: **in progress (CI + core cross-platform portability implemented 2026-12-14; packaging/release pending)**. Scope: RawSuite: Develop
 only (StarStacker is out of scope). Windows remains the primary platform;
 nothing in this plan may regress Windows behavior.
+
+Implemented so far:
+- Cross-platform GitHub Actions CI (`.github/workflows/ci.yml`) for `windows-latest`, `ubuntu-latest`, and `macos-latest` (clippy, workspace tests, CLI smoke check).
+- OS-aware ONNX Runtime dynamic library loading (`onnxruntime.dll` / `libonnxruntime.dylib` / `libonnxruntime.so`) in `rawsuite-develop-ai`.
+- `modifiers.command` shortcuts for macOS `Cmd` + Windows/Linux `Ctrl` parity.
+- Cross-platform sibling `rawsuite-pick` autodetect (`/Applications/RawSuitePick.app`, `~/.local/bin`, `/usr/local/bin`, `/usr/bin`) and OS-aware updater asset selection/launch (`.dmg` / `.AppImage` / `.tar.gz`).
 
 ## Goals
 

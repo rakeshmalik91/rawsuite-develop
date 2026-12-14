@@ -159,15 +159,7 @@ pub(super) fn move_to_os_trash(path: &Path) -> Result<(), String> {
 
 #[cfg(not(windows))]
 pub(super) fn move_to_os_trash(path: &Path) -> Result<(), String> {
-    let status = std::process::Command::new("gio")
-        .arg("trash")
-        .arg(path)
-        .status()
-        .map_err(|e| format!("Failed to move {} to Trash: {e}", path.display()))?;
-    if !status.success() {
-        return Err(format!("Failed to move {} to Trash", path.display()));
-    }
-    Ok(())
+    trash::delete(path).map_err(|e| format!("Failed to move {} to Trash: {e}", path.display()))
 }
 
 pub(super) fn trash_file_with_sidecars(path: &Path) -> Result<(), String> {

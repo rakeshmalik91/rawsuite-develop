@@ -578,5 +578,29 @@ fn find_rawsuite_pick_exe() -> Option<PathBuf> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        let candidate = PathBuf::from("/Applications/RawSuitePick.app/Contents/MacOS").join(exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let candidate = PathBuf::from(home).join(".local/bin").join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        for dir in ["/usr/local/bin", "/usr/bin"] {
+            let candidate = PathBuf::from(dir).join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
     None
 }

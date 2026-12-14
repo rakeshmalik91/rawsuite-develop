@@ -98,6 +98,25 @@ pub(crate) fn create_ort_session_with_ep(
         .map_err(|error| format!("Unable to load {label} model: {error}"))
 }
 
+pub(crate) fn onnxruntime_lib_filename() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "onnxruntime.dll"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "libonnxruntime.dylib"
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "libonnxruntime.so"
+    }
+}
+
+pub(crate) fn onnxruntime_lib_path(model_path: &Path) -> PathBuf {
+    model_path.with_file_name(onnxruntime_lib_filename())
+}
+
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
     SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
@@ -141,7 +160,7 @@ impl Denoiser {
             ));
         }
 
-        let runtime_path = model_path.with_file_name("onnxruntime.dll");
+        let runtime_path = onnxruntime_lib_path(model_path);
         let environment = ort_environment(&runtime_path)?;
         let session =
             create_ort_session_with_ep(environment, model_path, "AI denoise", allow_directml)?;
@@ -864,5 +883,17 @@ mod tests {
         for c in 0..3 {
             assert!((m_in[c] - m_out[c]).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn onnxruntime_lib_path_matches_target_os() {
+        let model = Path::new("models/ivme-denoise-v1.onnx");
+        let runtime = onnxruntime_lib_path(model);
+        #[cfg(target_os = "windows")]
+        assert_eq!(runtime, Path::new("models/onnxruntime.dll"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(runtime, Path::new("models/libonnxruntime.dylib"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(runtime, Path::new("models/libonnxruntime.so"));
     }
 }

@@ -60,14 +60,14 @@ impl RawSuiteDevelopApp {
                 toggle_fullscreen = true;
             }
             if i.events.iter().any(|e| matches!(e, egui::Event::Copy))
-                || (i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C))
+                || (i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::C))
             {
                 copy_file_req = true;
             }
-            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
+            if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
                 paste_file_req = true;
             }
-            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::A) {
+            if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::A) {
                 let vis = self.visible_filmstrip_indices();
                 if !vis.is_empty() {
                     self.selected_indices.clear();
@@ -83,7 +83,7 @@ impl RawSuiteDevelopApp {
                     );
                 }
             }
-            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E)
+            if i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::E)
                 && self.loaded.is_some()
             {
                 if self.selected_indices.len() > 1 {
@@ -91,10 +91,10 @@ impl RawSuiteDevelopApp {
                 }
                 self.show_export_modal = true;
             }
-            if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
+            if i.modifiers.command && i.key_pressed(egui::Key::Z) {
                 undo_req = true;
             }
-            if i.modifiers.ctrl && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
+            if i.modifiers.command && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
                 redo_req = true;
             }
             if i.key_pressed(egui::Key::F1)
@@ -132,7 +132,7 @@ impl RawSuiteDevelopApp {
                 }
             }
             if i.key_pressed(egui::Key::C)
-                && !i.modifiers.ctrl
+                && !i.modifiers.command
                 && !i.modifiers.alt
                 && !i.modifiers.shift
             {
@@ -153,14 +153,14 @@ impl RawSuiteDevelopApp {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::K) && !i.modifiers.ctrl {
+            if i.key_pressed(egui::Key::K) && !i.modifiers.command {
                 self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
                 self.ui_state_dirty = true;
                 if let Some(loaded) = &mut self.loaded {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::F) && !i.modifiers.ctrl {
+            if i.key_pressed(egui::Key::F) && !i.modifiers.command {
                 self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
                 self.ui_state_dirty = true;
             }
@@ -174,7 +174,7 @@ impl RawSuiteDevelopApp {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::Z) && !i.modifiers.ctrl {
+            if i.key_pressed(egui::Key::Z) && !i.modifiers.command {
                 self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;
                 if !self.ui_state.fit_to_screen {
                     self.ui_state.zoom = 1.0;

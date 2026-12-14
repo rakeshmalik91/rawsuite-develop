@@ -3057,11 +3057,15 @@ impl RawSuiteDevelopApp {
                 }
                 updater::UpdateEvent::Downloaded(path) => {
                     self.update_busy = false;
-                    let is_msi = path
+                    let is_installer = path
                         .extension()
                         .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("msi"));
-                    if is_msi {
+                        .is_some_and(|ext| {
+                            ext.eq_ignore_ascii_case("msi")
+                                || ext.eq_ignore_ascii_case("dmg")
+                                || ext.eq_ignore_ascii_case("appimage")
+                        });
+                    if is_installer {
                         match updater::launch_msi(&path) {
                             Ok(()) => {
                                 self.update_status =
@@ -5159,7 +5163,7 @@ mod tests {
 
     #[test]
     fn empty_doc_sets_filename_and_default_params() {
-        let doc = empty_doc(PathBuf::from(r"P:\Photos\DSC01234.ARW"));
+        let doc = empty_doc(PathBuf::from("Photos").join("DSC01234.ARW"));
         assert_eq!(doc.source_fingerprint.filename, "DSC01234.ARW");
         assert_eq!(doc.develop, DevelopParams::default());
         assert!(doc.masks.is_empty());
@@ -5170,8 +5174,8 @@ mod tests {
         let items = build_filmstrip_items(
             None,
             vec![
-                PathBuf::from(r"P:\NonExistent\A.ARW"),
-                PathBuf::from(r"P:\NonExistent\B.DNG"),
+                PathBuf::from("NonExistent").join("A.ARW"),
+                PathBuf::from("NonExistent").join("B.DNG"),
             ],
         );
         assert_eq!(items.len(), 2);
@@ -5183,6 +5187,7 @@ mod tests {
         assert_eq!(items[0].export_status, ExportStatus::None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn windows_explorer_path_normalizes_slashes_and_unc_prefix() {
         let win = windows_explorer_path(Path::new(r"\\?\D:/Photos/Trip/DSC00001.ARW"));

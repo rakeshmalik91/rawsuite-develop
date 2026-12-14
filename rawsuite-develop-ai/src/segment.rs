@@ -88,7 +88,7 @@ struct SemanticSegmenter {
 impl SemanticSegmenter {
     fn load(model_path: &Path, allow_directml: bool) -> Result<Self, String> {
         verify_model(model_path, SEMANTIC_MODEL_SHA256)?;
-        let runtime_path = model_path.with_file_name("onnxruntime.dll");
+        let runtime_path = crate::onnxruntime_lib_path(model_path);
         let environment = ort_environment(&runtime_path)?;
         let session = create_ort_session_with_ep(
             environment,
@@ -232,7 +232,7 @@ impl Segmenter {
     ) -> Result<Self, String> {
         verify_model(encoder_path, SEGMENTATION_ENCODER_SHA256)?;
         verify_model(decoder_path, SEGMENTATION_DECODER_SHA256)?;
-        let runtime_path = encoder_path.with_file_name("onnxruntime.dll");
+        let runtime_path = crate::onnxruntime_lib_path(encoder_path);
         let environment = ort_environment(&runtime_path)?;
 
         let encoder = create_ort_session_with_ep(

@@ -24,18 +24,11 @@ pub(super) fn default_tone_mapper_for_path(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(windows, test))]
 pub(super) fn windows_explorer_path(path: &Path) -> String {
-    #[cfg(windows)]
-    {
-        let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        super::win_shell::windows_clean_path(&resolved)
-            .unwrap_or_else(|| resolved.to_string_lossy().replace('/', "\\"))
-    }
-    #[cfg(not(windows))]
-    {
-        path.to_string_lossy().into_owned()
-    }
+    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    super::win_shell::windows_clean_path(&resolved)
+        .unwrap_or_else(|| resolved.to_string_lossy().replace('/', "\\"))
 }
 
 pub(super) fn open_folder_in_explorer(dir: &Path) {

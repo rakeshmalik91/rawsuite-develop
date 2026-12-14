@@ -36,7 +36,7 @@ impl Upscaler {
                 "AI Upscale model checksum mismatch (expected {UPSCALE_MODEL_SHA256}, got {digest})"
             ));
         }
-        let runtime_path = model_path.with_file_name("onnxruntime.dll");
+        let runtime_path = crate::onnxruntime_lib_path(model_path);
         let environment = ort_environment(&runtime_path)?;
         let session = create_ort_session_with_ep(
             environment,
@@ -212,18 +212,17 @@ where
                 let ox0 = x0 * UPSCALE_FACTOR as usize;
                 let oy0 = y0 * UPSCALE_FACTOR as usize;
 
-                for ty in 0..out_raw_th {
+                for (ty, &wy_v) in wy.iter().enumerate().take(out_raw_th) {
                     let oy = oy0 + ty;
                     if oy >= out_h {
                         continue;
                     }
-                    let wy_v = wy[ty];
-                    for tx in 0..out_raw_tw {
+                    for (tx, &wx_v) in wx.iter().enumerate().take(out_raw_tw) {
                         let ox = ox0 + tx;
                         if ox >= out_w {
                             continue;
                         }
-                        let weight = (wx[tx] * wy_v).max(1e-4);
+                        let weight = (wx_v * wy_v).max(1e-4);
                         let src_px = ty * out_pad_tw + tx;
                         let dst_px = oy * out_w + ox;
                         let dst3 = dst_px * 3;
@@ -244,8 +243,8 @@ where
     })?;
 
     let mut out_rgba8 = vec![255u8; out_w * out_h * 4];
-    for i in 0..(out_w * out_h) {
-        let wsum = accum_w[i].max(1e-6);
+    for (i, &w_val) in accum_w.iter().enumerate().take(out_w * out_h) {
+        let wsum = w_val.max(1e-6);
         let i3 = i * 3;
         let i4 = i * 4;
         out_rgba8[i4] = ((accum_rgb[i3] / wsum).clamp(0.0, 1.0) * 255.0).round() as u8;
