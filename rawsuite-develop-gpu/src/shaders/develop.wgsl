@@ -137,9 +137,9 @@ fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
         rgb *= max(1.0 + u.blacks * 0.85 * black_weight, 0.0);
     }
 
-    // Shadows taper off by +0.85 EV (~0.324 linear) so well-lit areas and bright sky stay untouched.
+    // Shadows taper off by -0.05 EV (~0.174 linear) so midtones and bright sky stay completely untouched.
     // Positive Shadows reaches +2.25 EV (~4.76x) in deep shadows to match LRC-style backlit recovery.
-    let shadow_weight = 1.0 - smoothstep(-2.5, 0.85, ev);
+    let shadow_weight = 1.0 - smoothstep(-3.0, -0.05, ev);
     let highlight_weight = smoothstep(0.25, 2.8, ev);
     let shadow_ev = select(u.shadows * 0.75, u.shadows * 2.25, u.shadows >= 0.0);
     rgb *= exp2(shadow_ev * shadow_weight);

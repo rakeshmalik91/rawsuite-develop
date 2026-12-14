@@ -321,7 +321,7 @@ pub fn apply_develop_to_linear_rgb(
             w[2] *= mul;
         }
 
-        let shadow_weight = 1.0 - smoothstep(-2.5, 0.85, ev);
+        let shadow_weight = 1.0 - smoothstep(-3.0, -0.05, ev);
         let highlight_weight = smoothstep(0.25, 2.8, ev);
         let shadow_ev = if shadows >= 0.0 {
             shadows * 2.25

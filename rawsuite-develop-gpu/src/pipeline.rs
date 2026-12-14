@@ -1358,7 +1358,8 @@ mod tests {
             ..DevelopParams::default()
         };
         let lifted_shadows = render(&shadow_develop);
-        assert!(lifted_shadows[4] > neutral[4]);
+        assert!(lifted_shadows[0] > neutral[0]);
+        assert_eq!(&lifted_shadows[4..8], &neutral[4..8]);
         assert_eq!(&lifted_shadows[12..16], &neutral[12..16]);
     }
 
