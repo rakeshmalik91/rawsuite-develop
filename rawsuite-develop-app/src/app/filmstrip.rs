@@ -501,7 +501,7 @@ impl RawSuiteDevelopApp {
             });
     }
 
-    fn open_in_rawsuite_pick(&mut self, path: &Path) {
+    pub(super) fn open_in_rawsuite_pick(&mut self, path: &Path) {
         let Some(exe) = find_rawsuite_pick_exe() else {
             self.show_toast("RawSuite: Pick executable not found", true);
             return;

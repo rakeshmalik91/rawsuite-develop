@@ -39,6 +39,13 @@ impl RawSuiteDevelopApp {
                 visuals.faint_bg_color = with_alpha(visuals.faint_bg_color, overlay_alpha);
                 visuals.extreme_bg_color = with_alpha(visuals.extreme_bg_color, overlay_alpha);
                 ui.horizontal_wrapped(|ui| {
+                            if let Some(icon_tex) = &self.splash_logo {
+                                ui.add(
+                                    egui::Image::new((icon_tex.id(), Vec2::splat(48.0)))
+                                        .corner_radius(CornerRadius::same(8)),
+                                )
+                                .on_hover_text("RawSuite: Develop");
+                            }
                             let selected_idx = self.selected_idx;
                             if touch_button(ui, "‹ Prev", selected_idx.is_some_and(|idx| idx > 0))
                                 .clicked()
@@ -55,16 +62,16 @@ impl RawSuiteDevelopApp {
                                 self.step_selection(1);
                             }
 
-                            if touch_button(ui, "Fit", true).clicked() {
-                                self.ui_state.fit_to_screen = true;
-                                self.pan = Vec2::ZERO;
-                                self.ui_state_dirty = true;
-                            }
-                            if touch_button(ui, "1:1", true).clicked() {
-                                self.ui_state.fit_to_screen = false;
-                                self.ui_state.zoom = 1.0;
-                                self.pan = Vec2::ZERO;
-                                self.ui_state_dirty = true;
+                            let pick_path = selected_idx
+                                .and_then(|idx| self.filmstrip.get(idx))
+                                .map(|item| item.path.clone())
+                                .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
+                            if touch_button(ui, "Pick", pick_path.is_some())
+                                .on_hover_text("Open current image in RawSuite: Pick")
+                                .clicked()
+                                && let Some(path) = pick_path
+                            {
+                                self.open_in_rawsuite_pick(&path);
                             }
 
                             let mode_label = match self.ui_state.view_mode {
@@ -174,7 +181,15 @@ impl RawSuiteDevelopApp {
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::symmetric(8, 4))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(active_name).size(13.0).strong());
+                                ui.horizontal(|ui| {
+                                    if let Some(icon_tex) = &self.splash_logo {
+                                        ui.add(
+                                            egui::Image::new((icon_tex.id(), Vec2::splat(24.0)))
+                                                .corner_radius(CornerRadius::same(4)),
+                                        );
+                                    }
+                                    ui.label(RichText::new(active_name).size(13.0).strong());
+                                });
                             });
                     });
             }
