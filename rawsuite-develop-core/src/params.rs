@@ -927,6 +927,8 @@ pub struct FocusPoint {
 #[serde(default)]
 pub struct FullscreenPanelGeometry {
     pub open: bool,
+    #[serde(default)]
+    pub collapsed: bool,
     pub pos: Option<[f32; 2]>,
     pub size: Option<[f32; 2]>,
 }
@@ -934,6 +936,7 @@ pub struct FullscreenPanelGeometry {
 fn default_open_fullscreen_panel() -> FullscreenPanelGeometry {
     FullscreenPanelGeometry {
         open: true,
+        collapsed: false,
         pos: None,
         size: None,
     }
@@ -949,6 +952,8 @@ pub struct FullscreenPanelsState {
     pub filmstrip: FullscreenPanelGeometry,
     pub tabs: FullscreenPanelGeometry,
     pub controls_pos: Option<[f32; 2]>,
+    #[serde(default)]
+    pub controls_collapsed: bool,
 }
 
 impl Default for FullscreenPanelsState {
@@ -959,6 +964,7 @@ impl Default for FullscreenPanelsState {
             filmstrip: FullscreenPanelGeometry::default(),
             tabs: FullscreenPanelGeometry::default(),
             controls_pos: None,
+            controls_collapsed: false,
         }
     }
 }
@@ -973,6 +979,8 @@ pub struct UiState {
     pub window_pos: Option<[f32; 2]>,
     #[serde(default = "default_true")]
     pub maximized: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
 
     // Panel visibility & dimensions
     #[serde(default = "default_true")]
@@ -1069,6 +1077,7 @@ impl Default for UiState {
             window_size: default_window_size(),
             window_pos: None,
             maximized: true,
+            fullscreen: false,
             show_left_drawer: true,
             left_drawer_width: default_left_drawer_width(),
             show_right_inspector: true,

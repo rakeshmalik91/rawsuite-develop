@@ -665,6 +665,7 @@ pub struct RawSuiteDevelopApp {
     swipe_triggered: bool,
     last_wheel_swipe_at: Instant,
     is_fullscreen: bool,
+    pending_startup_fullscreen: bool,
     fullscreen_changed_this_frame: bool,
     crop_mode: bool,
     crop_drag: Option<CropDragKind>,
@@ -921,6 +922,7 @@ impl RawSuiteDevelopApp {
         let (folder_tx, folder_rx) = unbounded::<FolderMsg>();
 
         let export_dialog = ui_state.export_params.clone();
+        let start_fullscreen = ui_state.fullscreen;
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
 
         Self {
@@ -963,7 +965,8 @@ impl RawSuiteDevelopApp {
             swipe_accum_x: 0.0,
             swipe_triggered: false,
             last_wheel_swipe_at: Instant::now(),
-            is_fullscreen: false,
+            is_fullscreen: start_fullscreen,
+            pending_startup_fullscreen: start_fullscreen,
             fullscreen_changed_this_frame: false,
             crop_mode: false,
             crop_drag: None,
@@ -3103,6 +3106,12 @@ impl RawSuiteDevelopApp {
 impl eframe::App for RawSuiteDevelopApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.pending_startup_fullscreen {
+            self.pending_startup_fullscreen = false;
+            if self.is_fullscreen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
         if let Some(tray) = &mut self.system_tray {
             tray.update(&ctx);
         }
@@ -4888,10 +4897,13 @@ impl RawSuiteDevelopApp {
     }
 
     fn set_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
+        self.pending_startup_fullscreen = false;
         if self.is_fullscreen == fullscreen {
             return;
         }
         self.is_fullscreen = fullscreen;
+        self.ui_state.fullscreen = fullscreen;
+        self.ui_state_dirty = true;
         self.fullscreen_changed_this_frame = true;
         self.scroll_filmstrip_to_selected = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));

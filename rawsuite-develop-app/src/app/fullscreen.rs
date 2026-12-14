@@ -27,6 +27,7 @@ impl RawSuiteDevelopApp {
             .frame(fullscreen_window_frame(ctx, opacity))
             .default_pos(init_pos)
             .max_width((screen.width() - 20.0).max(280.0))
+            .default_open(!self.ui_state.fullscreen_panels.controls_collapsed)
             .collapsible(true)
             .movable(true)
             .resizable(false)
@@ -147,6 +148,11 @@ impl RawSuiteDevelopApp {
             let new_pos = [rect.min.x, rect.min.y];
             if self.ui_state.fullscreen_panels.controls_pos != Some(new_pos) {
                 self.ui_state.fullscreen_panels.controls_pos = Some(new_pos);
+                self.ui_state_dirty = true;
+            }
+            let new_collapsed = ir.inner.is_none();
+            if self.ui_state.fullscreen_panels.controls_collapsed != new_collapsed {
+                self.ui_state.fullscreen_panels.controls_collapsed = new_collapsed;
                 self.ui_state_dirty = true;
             }
         }
@@ -287,6 +293,7 @@ fn show_persisted_fullscreen_window(
         .frame(fullscreen_window_frame(ctx, opacity))
         .default_pos(init_pos)
         .default_size(init_size)
+        .default_open(!state.collapsed)
         .resizable(true)
         .movable(true)
         .open(&mut open)
@@ -305,7 +312,12 @@ fn show_persisted_fullscreen_window(
             state.pos = Some(new_pos);
             changed = true;
         }
-        if ir.inner.is_some() {
+        let new_collapsed = ir.inner.is_none();
+        if state.collapsed != new_collapsed {
+            state.collapsed = new_collapsed;
+            changed = true;
+        }
+        if !new_collapsed && rect.height() >= 80.0 {
             let new_size = [rect.width(), rect.height()];
             if state.size != Some(new_size) {
                 state.size = Some(new_size);
@@ -386,5 +398,38 @@ mod tests {
         assert_eq!(fullscreen_overlay_alpha(0.50), 128);
         assert_eq!(fullscreen_overlay_alpha(1.0), 255);
         assert_eq!(fullscreen_overlay_alpha(1.5), 255);
+    }
+
+    #[test]
+    fn collapsed_fullscreen_panel_launches_collapsed_and_keeps_expanded_size() {
+        let ctx = egui::Context::default();
+        let mut state = FullscreenPanelGeometry {
+            open: true,
+            collapsed: true,
+            pos: Some([20.0, 40.0]),
+            size: Some([340.0, 800.0]),
+        };
+        let mut body_ran = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            show_persisted_fullscreen_window(
+                ui.ctx(),
+                FullscreenWindowSpec {
+                    id: "develop_test_collapsed_panel",
+                    title: "Develop",
+                    screen: Rect::from_min_max(Pos2::ZERO, Pos2::new(1920.0, 1080.0)),
+                    default_pos: Pos2::new(20.0, 40.0),
+                    default_size: Vec2::new(340.0, 800.0),
+                },
+                &mut state,
+                0.5,
+                |_ui| {
+                    body_ran = true;
+                },
+            );
+        });
+        out.textures_delta.clear();
+        assert!(!body_ran, "collapsed window must launch collapsed");
+        assert!(state.collapsed);
+        assert_eq!(state.size, Some([340.0, 800.0]));
     }
 }
