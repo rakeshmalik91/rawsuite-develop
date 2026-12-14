@@ -8,7 +8,7 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 
 ## Key Features
 
-- **Scene-Referred GPU Pipeline (`wgpu`)**: Fused CAT16 white balance & Linear Rec.2020 / ACEScg color math, exposure, contrast, highlights/shadows/whites/blacks, clarity, dehaze, texture, structure, grain, vignette, tone curve, and AgX / Sigmoid / Neutral tone mapping.
+- **Scene-Referred GPU Pipeline (`wgpu`)**: Fused CAT16 white balance & Linear Rec.2020 / ACEScg color math, exposure, contrast, highlights/shadows/whites/blacks, clarity, dehaze, halo-free edge-aware texture, sharpen (with configurable radii), grain, vignette, tone curve, and AgX / Sigmoid / Neutral tone mapping.
 - **Layers & AI Masking**: Reorderable `Develop`, `AI Denoise`, and `AI Sharpen` layers with brush masks, point-prompted `AI Select` (MobileSAM), and semantic `Detect Subject` / `Detect Sky` / `Detect Background` (UPerNet ADE20K).
 - **AI Denoise & AI Sharpen**: Local ONNX Runtime (DirectML GPU with automatic CPU fallback) with Auto Mode, `SCUNet GAN` / `SCUNet PSNR` / `NAFNet SIDD` / `Ivme-Denoise-v1` denoise, and `Fast Deconvolution` / `NAFNet` / `Restormer` sharpen.
 - **Crop, Cage Transform & Viewport**: Interactive crop, visual Cage Transform (scale/shear/rotate), minimap, before/after split compare, focus peaking (`K`), clipping (`J`), EXIF/metadata inspector, and fullscreen (`F11`).

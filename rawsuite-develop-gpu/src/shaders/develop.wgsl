@@ -317,58 +317,77 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Stage 7: Exposure
     working *= u.exposure_mul;
 
-    // Texture: edge-aware (bilateral-weighted in log-luma) surface detail contrast without halos.
+    // Texture: multi-ring Gaussian bilateral local contrast in log-EV space (fine surface detail, zero edge outlines).
     if (abs(u.texture) > 0.001) {
         let luma_w = vec3<f32>(0.2627, 0.6780, 0.0593);
         let luma_c = dot(working, luma_w);
         if (luma_c > 1e-5) {
+            let ev_c = log2(luma_c / 0.18);
             let r = clamp(u.texture_radius, 0.5, 6.0);
-            let d = r * 0.7071;
-            let inv_2sig2 = 1.0 / (2.0 * 0.65 * 0.65);
-            let offsets = array<vec2<f32>, 8>(
-                vec2<f32>(-r, 0.0), vec2<f32>(r, 0.0), vec2<f32>(0.0, -r), vec2<f32>(0.0, r),
-                vec2<f32>(-d, -d),  vec2<f32>(d, -d),  vec2<f32>(-d, d),   vec2<f32>(d, d)
+            let inv_2sig2 = 1.0 / (2.0 * 0.55 * 0.55);
+            let dirs = array<vec2<f32>, 8>(
+                vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(0.0, 1.0),
+                vec2<f32>(-0.7071, -0.7071), vec2<f32>(0.7071, -0.7071), vec2<f32>(-0.7071, 0.7071), vec2<f32>(0.7071, 0.7071)
             );
-            let spatial_w = array<f32, 8>(0.15, 0.15, 0.15, 0.15, 0.10, 0.10, 0.10, 0.10);
-            var sum_l = 0.0;
-            var sum_w = 0.0;
-            for (var i = 0; i < 8; i = i + 1) {
-                let off = offsets[i];
-                let n_l = max(dot(wb_mat * sample_xyz_offset(gid.x, gid.y, off.x, off.y) * u.exposure_mul, luma_w), 1e-5);
-                let diff_ev = log2(n_l / luma_c);
-                let w = spatial_w[i] * exp(-(diff_ev * diff_ev) * inv_2sig2);
-                sum_l += n_l * w;
-                sum_w += w;
+            let ring_r = array<f32, 2>(r * 0.5, r);
+            let ring_w = array<f32, 2>(0.55, 0.30);
+            var sum_ev = ev_c * 0.15;
+            var sum_w = 0.15;
+            for (var ri = 0; ri < 2; ri = ri + 1) {
+                let rad = ring_r[ri];
+                let rw = ring_w[ri] * 0.125;
+                for (var di = 0; di < 8; di = di + 1) {
+                    let off = dirs[di] * rad;
+                    let n_l = max(dot(wb_mat * sample_xyz_offset(gid.x, gid.y, off.x, off.y) * u.exposure_mul, luma_w), 1e-5);
+                    let n_ev = log2(n_l / 0.18);
+                    let diff = n_ev - ev_c;
+                    let w = rw * exp(-(diff * diff) * inv_2sig2);
+                    sum_ev += n_ev * w;
+                    sum_w += w;
+                }
             }
-            if (sum_w > 1e-5) {
-                let fine_avg = sum_l / sum_w;
-                let delta = (luma_c - fine_avg) * u.texture * 1.25;
-                working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
-            }
+            let base_ev = sum_ev / max(sum_w, 1e-5);
+            let detail_ev = (ev_c - base_ev) * u.texture * 1.85;
+            let delta_ev = tanh(detail_ev / 0.9) * 0.9;
+            working = max(working * exp2(delta_ev), vec3<f32>(0.0));
         }
     }
 
-    // Clarity: local midtone contrast via 8-tap isotropic neighborhood luminance
+    // Clarity: broad multi-ring Gaussian bilateral midtone local contrast in log-EV space (per clarity.md).
     if (abs(u.clarity) > 0.001) {
-        let r = clamp(u.clarity_radius, 1.5, 12.0);
-        let d = r * 0.7071;
-        let local_avg = (
-            (wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul
-           + wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul
-           + wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -r) * u.exposure_mul
-           + wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0,  r) * u.exposure_mul) * 0.15
-          + (wb_mat * sample_xyz_offset(gid.x, gid.y, -d, -d) * u.exposure_mul
-           + wb_mat * sample_xyz_offset(gid.x, gid.y,  d, -d) * u.exposure_mul
-           + wb_mat * sample_xyz_offset(gid.x, gid.y, -d,  d) * u.exposure_mul
-           + wb_mat * sample_xyz_offset(gid.x, gid.y,  d,  d) * u.exposure_mul) * 0.10
-        );
-        let luma_c = dot(working, vec3<f32>(0.2627, 0.6780, 0.0593));
-        let luma_avg = dot(local_avg, vec3<f32>(0.2627, 0.6780, 0.0593));
-        let mid_weight = 4.0 * clamp(luma_c / (luma_c + 0.25), 0.0, 1.0)
-            * (1.0 - clamp(luma_c / (luma_c + 0.25), 0.0, 1.0));
-        let delta = (luma_c - luma_avg) * u.clarity * (0.85 + mid_weight);
-        let ratio = max((luma_c + delta) / max(luma_c, 1e-5), 0.0);
-        working = max(working * ratio, vec3<f32>(0.0));
+        let luma_w = vec3<f32>(0.2627, 0.6780, 0.0593);
+        let luma_c = dot(working, luma_w);
+        if (luma_c > 1e-5) {
+            let ev_c = log2(luma_c / 0.18);
+            let r = clamp(u.clarity_radius, 1.5, 12.0) * 2.5;
+            let inv_2sig2 = 1.0 / (2.0 * 1.35 * 1.35);
+            let dirs = array<vec2<f32>, 8>(
+                vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(0.0, 1.0),
+                vec2<f32>(-0.7071, -0.7071), vec2<f32>(0.7071, -0.7071), vec2<f32>(-0.7071, 0.7071), vec2<f32>(0.7071, 0.7071)
+            );
+            let ring_r = array<f32, 3>(r * 0.4, r * 0.85, r * 1.45);
+            let ring_w = array<f32, 3>(0.42, 0.30, 0.16);
+            var sum_ev = ev_c * 0.12;
+            var sum_w = 0.12;
+            for (var ri = 0; ri < 3; ri = ri + 1) {
+                let rad = ring_r[ri];
+                let rw = ring_w[ri] * 0.125;
+                for (var di = 0; di < 8; di = di + 1) {
+                    let off = dirs[di] * rad;
+                    let n_l = max(dot(wb_mat * sample_xyz_offset(gid.x, gid.y, off.x, off.y) * u.exposure_mul, luma_w), 1e-5);
+                    let n_ev = log2(n_l / 0.18);
+                    let diff = n_ev - ev_c;
+                    let w = rw * exp(-(diff * diff) * inv_2sig2);
+                    sum_ev += n_ev * w;
+                    sum_w += w;
+                }
+            }
+            let base_ev = sum_ev / max(sum_w, 1e-5);
+            let mid_weight = exp(-(ev_c * ev_c) / (2.0 * 1.8 * 1.8));
+            let detail_ev = (ev_c - base_ev) * u.clarity * (0.45 + 0.95 * mid_weight);
+            let delta_ev = tanh(detail_ev / 1.1) * 1.1;
+            working = max(working * exp2(delta_ev), vec3<f32>(0.0));
+        }
     }
 
     // Dehaze: dark-channel atmospheric veil removal/addition

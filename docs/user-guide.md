@@ -18,7 +18,7 @@ For deeper technical references, see:
 - **Center Viewport:** Live GPU-rendered preview with scroll-wheel/pinch zoom, drag/middle-mouse pan, collapsible bottom-right zoom **minimap** (`▾` / `<zoom>% ▴`), and a bottom-center progress overlay during exports, AI previews, and mask segmentation.
 - **Right Develop Panel:** Histogram, camera/EXIF timing summary, pick/star ratings, **Crop & Rotate**, **Layers**, **Masks**, **Presets**, **White Balance**, **Light**, **Color & Tone Mapping**, **Tone Curve**, **AI Denoise**, **AI Sharpen**, **Presence & Detail**, and **Export**.
 - **Bottom Filmstrip:** Scrollable thumbnails showing filename, pick badge (`✓` / `✕` / `○`), star rating (`N★`), and edited indicator (`●`).
-- **Fullscreen Mode (`F11`):** Expands the viewport to full screen with touch-friendly navigation and floating movable **Folders**, **Inspector**, **Filmstrip**, and **Workspaces** windows (`Esc` to exit).
+- **Fullscreen Mode (`F11`):** Expands the viewport to full screen with a collapsible, movable **Controls** bar and floating movable **Folders**, **Inspector**, **Filmstrip**, and **Workspaces** windows (`Esc` to exit). Floating panel opacity defaults to 50% and is configurable in **Settings → General** (with dedicated **Settings → File Associations** and **Settings → Updates** tabs).
 
 ---
 

@@ -17,7 +17,7 @@ flowchart LR
         G1["Sample XYZ + Crop/Rotate<br/>(Rgba16Float Bilinear)"]
         G2["Fused 3x3 WB + Working Space<br/>(CAT16 -> Rec.2020 / ACEScg)"]
         G3["Exposure (2^EV) +<br/>Range-Weighted Tone Controls"]
-        G4["Texture / Structure / Clarity<br/>+ Contrast, Vibrance & Saturation"]
+        G4["Texture / Clarity<br/>+ Contrast, Vibrance & Saturation"]
         G5["Working Space -> Linear sRGB"]
         G6["Tone Mapper<br/>(AgX / Sigmoid / Neutral)"]
         G7["Clipping Overlay + sRGB OETF<br/>-> Rgba8Unorm"]
@@ -55,9 +55,9 @@ Implemented in [rawsuite-develop-gpu/src/shaders/develop.wgsl](../rawsuite-devel
 3. **EV Exposure:** Multiplies linear RGB by `2.0^exposure`.
 4. **Tone Shaping (`apply_tone_shaping`):**
    - `blacks`: localized toe lift/crush; `whites`: highlight-weighted gain.
-   - `shadows` / `highlights`: smooth, separately weighted low-mid and highlight gains, distinct from global EV exposure.
+   - `shadows` / `highlights`: smooth, separately weighted low-mid and highlight gains (`+2.25 EV` positive shadow recovery, `-0.75 EV` negative), distinct from global EV exposure.
    - `contrast`: log-domain power curve pivoted around `0.18` mid-grey.
-   - `texture` / `structure` / `clarity`: fine, broad, and midtone-local contrast scales.
+   - `sharpen` / `texture` / `clarity`: fine sharpening (`sharpen_radius`), multi-ring Gaussian bilateral log-EV surface detail (`texture_radius`, `sigma = 0.55 EV`), and broad 3-ring Gaussian bilateral log-EV midtone local contrast (`clarity_radius * 2.5`, `sigma = 1.35 EV`, Gaussian midtone weighting, `tanh`-bounded EV scaling).
    - `saturation` & `vibrance`: saturation-adaptive chroma scaling around Rec.2020 luminance.
    - `vignette` and deterministic monochromatic `grain` are applied to the display output with image-global coordinates across tiles.
    - Crop-centered scale and shear are inverse-mapped with crop/rotation for interactive preview; full-resolution export applies the geometry in linear XYZ before tiled development.
