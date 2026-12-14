@@ -30,12 +30,14 @@ fn detects_all_supported_formats_in_test_corpus() {
     ];
     let expected_raster = [
         "2025.06.15.perf.png",
-        "20261121_142930.jpeg",
         "DSC00224.JPEG",
         "DSC09830-Enhanced-NR.jpg",
         "IMG_0504.HEIC",
         "IMG_6961.PNG",
         "PXL_20250924_070901136.PANO.jpg",
+        "sample.heif",
+        "sample.tif",
+        "sample.tiff",
     ];
 
     for name in expected_raw {
