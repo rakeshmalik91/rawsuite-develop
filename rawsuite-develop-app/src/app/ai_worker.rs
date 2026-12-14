@@ -883,6 +883,8 @@ mod tests {
             local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: Some(compress_mask_raster(2, 1, &cov).expect("mask raster")),
             segmentation_model_id: None,
             segmentation_feather: 0.0,

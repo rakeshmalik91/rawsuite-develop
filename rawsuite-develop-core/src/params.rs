@@ -597,6 +597,45 @@ pub enum MaskKind {
     HueRange,
 }
 
+/// Geometry for a linear gradient mask in normalized source-image coordinates (`0.0..=1.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearGradientMask {
+    /// Point where coverage is `1.0`.
+    pub start: [f32; 2],
+    /// Point where coverage reaches `0.0`.
+    pub end: [f32; 2],
+}
+
+impl Default for LinearGradientMask {
+    fn default() -> Self {
+        Self {
+            start: [0.5, 0.25],
+            end: [0.5, 0.75],
+        }
+    }
+}
+
+/// Geometry for a radial gradient mask in normalized source-image coordinates (`0.0..=1.0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RadialGradientMask {
+    /// Ellipse center in normalized `[0..1]` coordinates.
+    pub center: [f32; 2],
+    /// Normalized `[rx, ry]` radii.
+    pub radius: [f32; 2],
+    /// Feather fraction (`0.0..=1.0`) from inner solid core to outer edge.
+    pub feather: f32,
+}
+
+impl Default for RadialGradientMask {
+    fn default() -> Self {
+        Self {
+            center: [0.5, 0.5],
+            radius: [0.25, 0.25],
+            feather: 0.5,
+        }
+    }
+}
+
 /// A local-adjustment mask layer with its own develop overrides.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaskLayer {
@@ -612,6 +651,12 @@ pub struct MaskLayer {
     /// Manual strokes in normalized source-image coordinates.
     #[serde(default)]
     pub brush_strokes: Vec<BrushStroke>,
+    /// Optional linear gradient parameters when `kind == MaskKind::LinearGradient`.
+    #[serde(default)]
+    pub linear_gradient: Option<LinearGradientMask>,
+    /// Optional radial gradient parameters when `kind == MaskKind::RadialGradient`.
+    #[serde(default)]
+    pub radial_gradient: Option<RadialGradientMask>,
     /// Optional source-aligned segmentation coverage, stored as compressed 8-bit pixels.
     #[serde(default)]
     pub segmentation: Option<MaskRaster>,

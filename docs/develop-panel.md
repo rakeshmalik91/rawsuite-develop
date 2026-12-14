@@ -29,22 +29,24 @@ Source-aligned masks bound to the **currently selected layer** in **Layers** (se
   - **Detect Sky** — masks sky regions.
   - **Detect Background** — masks background classes.
   - Reports `"No <Target> detected in this image."` and skips creation if no pixels pass detection.
-- **Manual & Point-Prompted Masks:**
+- **Manual, Gradient & Prompted Masks:**
   - **New Brush Mask** — creates a new brush mask and enters paint mode.
-  - **AI Select** — turns blue when active; click any object/region in the viewport to generate a MobileSAM mask (reuses cached encoder embeddings on repeat clicks and auto-exits when complete). Non-brush mask creation does not enable brush mode and turns it off if active.
+  - **AI Select** — turns blue and switches the canvas cursor to a crosshair; click a point or drag a path across an object/region in the viewport to generate a MobileSAM mask (reuses cached encoder embeddings on repeat prompts).
+  - **Linear Gradient** / **Radial Gradient** — creates editable gradient masks with draggable canvas handles and Start/End or Feather sliders.
 - **Brush Mask Controls (Collapsible):**
-  - Shared `Brush size` (with `↺` reset), `Brush feather` `0–300%` (with `↺` reset), `Brush` / `Eraser` mode toggle, and `Paint mask` / `Stop painting` toggle (disabled for non-brush masks; automatically turns off when switching to a non-brush mask).
+  - Shared `Brush size` (with `↺` reset), `Brush feather` `0–300%` (with `↺` reset), `Brush` / `Eraser` mode toggle, and `Paint mask` / `Stop painting` toggle (works on **any** selected mask kind; shows both outer size and inner feather ring on the canvas cursor).
   - Displays a green `● Brush ON` / `● Eraser ON` indicator in the header when collapsed while active.
-- **Overlay & Selection Controls:**
-  - **Show Overlays** — toggles mask overlays on the viewport.
-  - **Outline only** — renders only mask boundary outlines instead of filled translucent overlays.
+- **Selection & Combine Controls:**
   - **Unselect All Masks** — unchecks all masks on the selected layer.
-  - **Merge Checked** — combines 2+ checked masks into a single unified mask.
+  - **Merge Checked** / **Intersect Checked** — combines 2+ checked masks via union (`"A + B"`) or intersection (`"A & B"`) after confirmation.
 - **Mask List:**
-  - **Checkbox (`enabled` on selected layer):** Toggles whether the mask applies to the selected layer (`green` overlay).
-  - **Mask Name Button:** Clicking selects a mask and highlights it in **red**.
+  - **Checkbox (`enabled` on selected layer):** Toggles whether the mask applies to the selected layer.
+  - **Mask Name Button:** Clicking selects a mask and highlights it in **red**; checked masks are highlighted in **green**.
   - **Delete (`🗑`):** Opens a **Delete Mask** confirmation modal (`Enter` to confirm, `Esc` to cancel).
-  - **Expanded Mask Controls:** Rename field, `Invert mask`, `Mask Opacity (%)`, `Clear mask strokes` (brush masks only), and `Feather` slider.
+  - **Expanded Mask Controls:** Rename field, `Invert mask`, `Mask Opacity (%)`, `Clear brush strokes` (when strokes exist), and `Feather` slider.
+- **Overlay Controls (below Mask List):**
+  - **Show Overlays** — toggles mask overlays on the viewport for **checked masks only**.
+  - **Outline only** — renders only mask boundary outlines instead of filled translucent overlays.
 - **Section Indicators:**
   - Edit section headers (**Presets**, **White Balance**, **Light**, **Color & Tone Mapping**, **Tone Curve**, **Presence & Detail**) display `• Edited` when modified and `• <Mask>` / `• <Mask> +N` when the active Develop layer targets masks.
 
@@ -104,8 +106,8 @@ Interactive Catmull-Rom spline editor rendered over a luminance histogram backdr
 
 ## 11. Crop & Rotate
 
-- Toggle interactive crop mode (`C` or button), **⊞ Cage Transform** (interactive visual corner scale, edge shear, and top-handle rotation), aspect ratio presets (`Free`, `Original`, `1:1`, `4:3`, `3:2`, `16:9`, etc.), and **Constrain crop to image**.
-- **Straighten (°)** (`-45°..=+45°`), **Scale X / Scale Y**, and **Shear X / Shear Y** sliders, each with a `↺` reset button, plus **Reset Transform** and **Reset Crop**.
+- Toggle interactive crop mode (`C` or button, with corner/edge resize handles and top-center orange rotate handle), **⊞ Cage Transform** (interactive visual corner scale, edge shear, and top-handle rotation), **📐 Level** (draw a line along a horizon or vertical edge to level the image), aspect ratio presets (`Free`, `Original`, `1:1`, `4:3`, `3:2`, `16:9`, etc.), and **Constrain crop to image**.
+- **Angle °** (`-180°..=+180°` with `↺ -90°` / `↻ +90°` buttons), **Scale X / Scale Y**, and **Shear X / Shear Y** sliders, each with a `↺` reset button, plus **Reset Transform** and **Reset Crop**.
 
 ## 12. Export
 

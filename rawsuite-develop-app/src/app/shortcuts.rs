@@ -119,6 +119,7 @@ impl RawSuiteDevelopApp {
                     self.show_settings_modal = false;
                     self.show_about_modal = false;
                     self.pending_trash_path = None;
+                    self.pending_mask_combine = None;
                 }
             }
             if (self.crop_mode || self.cage_transform_mode) && i.key_pressed(egui::Key::Enter) {

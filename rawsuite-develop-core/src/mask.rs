@@ -168,7 +168,21 @@ pub fn rasterize_mask_layer(
             height as usize,
         )
     } else {
-        vec![0.0; output_len]
+        let mut base = vec![0.0; output_len];
+        match mask.kind {
+            crate::MaskKind::LinearGradient => {
+                if let Some(grad) = &mask.linear_gradient {
+                    apply_linear_gradient(&mut base, width as usize, height as usize, grad);
+                }
+            }
+            crate::MaskKind::RadialGradient => {
+                if let Some(rad) = &mask.radial_gradient {
+                    apply_radial_gradient(&mut base, width as usize, height as usize, rad);
+                }
+            }
+            _ => {}
+        }
+        base
     };
 
     apply_brush_strokes(
@@ -205,12 +219,64 @@ pub fn rasterize_mask_layer(
         .collect())
 }
 
-/// Merges multiple masks into a single rasterized union (`max` coverage) `MaskLayer`.
-pub fn merge_mask_layers(
+fn apply_linear_gradient(
+    coverage: &mut [f32],
+    width: usize,
+    height: usize,
+    grad: &crate::LinearGradientMask,
+) {
+    let dx = grad.end[0] - grad.start[0];
+    let dy = grad.end[1] - grad.start[1];
+    let len_sq = dx * dx + dy * dy;
+    let inv_w = 1.0 / width.max(1) as f32;
+    let inv_h = 1.0 / height.max(1) as f32;
+    for y in 0..height {
+        let ny = (y as f32 + 0.5) * inv_h;
+        let row = y * width;
+        for x in 0..width {
+            let nx = (x as f32 + 0.5) * inv_w;
+            let t = if len_sq <= 1e-8 {
+                if ny <= grad.start[1] { 0.0 } else { 1.0 }
+            } else {
+                (((nx - grad.start[0]) * dx + (ny - grad.start[1]) * dy) / len_sq).clamp(0.0, 1.0)
+            };
+            let s = 1.0 - t * t * (3.0 - 2.0 * t);
+            coverage[row + x] = s;
+        }
+    }
+}
+
+fn apply_radial_gradient(
+    coverage: &mut [f32],
+    width: usize,
+    height: usize,
+    rad: &crate::RadialGradientMask,
+) {
+    let rx = rad.radius[0].abs().max(1e-4);
+    let ry = rad.radius[1].abs().max(1e-4);
+    let inner = (1.0_f32 - rad.feather.clamp(0.0, 1.0)).clamp(0.0, 0.999);
+    let inv_span = 1.0 / (1.0 - inner);
+    let inv_w = 1.0 / width.max(1) as f32;
+    let inv_h = 1.0 / height.max(1) as f32;
+    for y in 0..height {
+        let dy = ((y as f32 + 0.5) * inv_h - rad.center[1]) / ry;
+        let row = y * width;
+        for x in 0..width {
+            let dx = ((x as f32 + 0.5) * inv_w - rad.center[0]) / rx;
+            let d = (dx * dx + dy * dy).sqrt();
+            let t = ((d - inner) * inv_span).clamp(0.0, 1.0);
+            let s = 1.0 - t * t * (3.0 - 2.0 * t);
+            coverage[row + x] = s;
+        }
+    }
+}
+
+fn combine_mask_layers(
     masks: &[MaskLayer],
     new_id: u64,
     width: u32,
     height: u32,
+    union: bool,
 ) -> Result<MaskLayer, MaskError> {
     if masks.is_empty() || width == 0 || height == 0 {
         return Err(MaskError::InvalidDimensions);
@@ -221,23 +287,39 @@ pub fn merge_mask_layers(
     if output_len > MAX_MASK_RASTER_PIXELS {
         return Err(MaskError::InvalidDimensions);
     }
-    let mut merged = vec![0u8; output_len];
+    let mut combined = vec![if union { 0u8 } else { 255u8 }; output_len];
     for mask in masks {
         let layer = rasterize_mask_layer(mask, width, height)?;
-        for (dst, &src) in merged.iter_mut().zip(layer.iter()) {
-            if src > *dst {
-                *dst = src;
-            }
+        for (dst, &src) in combined.iter_mut().zip(layer.iter()) {
+            *dst = if union { (*dst).max(src) } else { (*dst).min(src) };
         }
     }
-    let raster = compress_mask_raster(width, height, &merged)?;
+    let raster = compress_mask_raster(width, height, &combined)?;
     let first = &masks[0];
+    let sep = if union { " + " } else { " & " };
+    let joined = masks
+        .iter()
+        .map(|m| m.label.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(sep);
+    let label = if joined.is_empty() {
+        format!(
+            "{} ({})",
+            if union { "Merged" } else { "Intersected" },
+            masks.len()
+        )
+    } else {
+        joined
+    };
     Ok(MaskLayer {
         id: new_id,
-        label: format!("Merged ({})", masks.len()),
+        label,
         kind: crate::MaskKind::AiSelection,
         enabled: true,
         brush_strokes: Vec::new(),
+        linear_gradient: None,
+        radial_gradient: None,
         segmentation: Some(raster),
         segmentation_model_id: None,
         segmentation_feather: 0.0,
@@ -246,6 +328,26 @@ pub fn merge_mask_layers(
         local_adjustments_enabled: first.local_adjustments_enabled,
         opacity: 1.0,
     })
+}
+
+/// Merges multiple masks into a single rasterized union (`max` coverage) `MaskLayer`.
+pub fn merge_mask_layers(
+    masks: &[MaskLayer],
+    new_id: u64,
+    width: u32,
+    height: u32,
+) -> Result<MaskLayer, MaskError> {
+    combine_mask_layers(masks, new_id, width, height, true)
+}
+
+/// Intersects multiple masks into a single rasterized intersection (`min` coverage) `MaskLayer`.
+pub fn intersect_mask_layers(
+    masks: &[MaskLayer],
+    new_id: u64,
+    width: u32,
+    height: u32,
+) -> Result<MaskLayer, MaskError> {
+    combine_mask_layers(masks, new_id, width, height, false)
 }
 
 pub fn rasterize_mask_layer_for_output(
@@ -683,6 +785,8 @@ mod tests {
             local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: Some(raster),
             segmentation_model_id: Some("test-model".into()),
             segmentation_feather: 0.0,
@@ -714,6 +818,8 @@ mod tests {
             local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: Some(raster),
             segmentation_model_id: Some("test-model".into()),
             segmentation_feather: 0.1,
@@ -748,6 +854,8 @@ mod tests {
             local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: Some(raster),
             segmentation_model_id: Some("test-model".into()),
             segmentation_feather: 0.0,
@@ -843,6 +951,8 @@ mod tests {
             local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             segmentation_feather: 0.0,
@@ -881,6 +991,8 @@ mod tests {
             kind: crate::MaskKind::AiSelection,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: Some(compress_mask_raster(4, 2, &[255, 255, 0, 0, 255, 255, 0, 0]).unwrap()),
             segmentation_model_id: None,
             segmentation_feather: 0.0,
@@ -901,6 +1013,8 @@ mod tests {
                 hardness: 1.0,
                 subtract: false,
             }],
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             segmentation_feather: 0.0,
@@ -911,10 +1025,100 @@ mod tests {
         };
         let merged = merge_mask_layers(&[m1, m2], 99, 4, 2).unwrap();
         assert_eq!(merged.id, 99);
+        assert_eq!(merged.label, "Left + Right");
         assert_eq!(merged.kind, crate::MaskKind::AiSelection);
         assert!((merged.develop_override.exposure - 0.5).abs() < 1e-5);
         let cov = rasterize_mask_layer(&merged, 4, 2).unwrap();
         assert_eq!(cov[0], 255);
         assert!(cov[3] > 200);
+    }
+
+    #[test]
+    fn intersect_mask_layers_takes_minimum_coverage() {
+        let m1 = MaskLayer {
+            id: 1,
+            label: "Left".into(),
+            kind: crate::MaskKind::AiSelection,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
+            segmentation: Some(compress_mask_raster(4, 1, &[255, 255, 0, 0]).unwrap()),
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            opacity: 1.0,
+        };
+        let m2 = MaskLayer {
+            id: 2,
+            label: "Middle".into(),
+            kind: crate::MaskKind::AiSelection,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
+            segmentation: Some(compress_mask_raster(4, 1, &[0, 255, 255, 0]).unwrap()),
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            opacity: 1.0,
+        };
+        let intersected = intersect_mask_layers(&[m1, m2], 100, 4, 1).unwrap();
+        assert_eq!(intersected.label, "Left & Middle");
+        let cov = rasterize_mask_layer(&intersected, 4, 1).unwrap();
+        assert_eq!(cov, vec![0, 255, 0, 0]);
+    }
+
+    #[test]
+    fn linear_and_radial_gradient_masks_rasterize_smoothly() {
+        let lin = MaskLayer {
+            id: 1,
+            label: "Linear".into(),
+            kind: MaskKind::LinearGradient,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            linear_gradient: Some(crate::LinearGradientMask {
+                start: [0.0, 0.0],
+                end: [1.0, 0.0],
+            }),
+            radial_gradient: None,
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            opacity: 1.0,
+        };
+        let lin_cov = rasterize_mask_layer(&lin, 4, 1).unwrap();
+        assert!(lin_cov[0] > lin_cov[1] && lin_cov[1] > lin_cov[2] && lin_cov[2] > lin_cov[3]);
+
+        let rad = MaskLayer {
+            id: 2,
+            label: "Radial".into(),
+            kind: MaskKind::RadialGradient,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: Some(crate::RadialGradientMask {
+                center: [0.5, 0.5],
+                radius: [0.25, 0.25],
+                feather: 0.5,
+            }),
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            opacity: 1.0,
+        };
+        let rad_cov = rasterize_mask_layer(&rad, 5, 5).unwrap();
+        assert_eq!(rad_cov[2 * 5 + 2], 255);
+        assert_eq!(rad_cov[0], 0);
     }
 }

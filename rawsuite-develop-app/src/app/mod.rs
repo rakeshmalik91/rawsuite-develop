@@ -342,6 +342,16 @@ fn mask_layer_revision(mask: Option<&MaskLayer>) -> u64 {
             point[1].to_bits().hash(&mut hasher);
         }
     }
+    if let Some(grad) = &mask.linear_gradient {
+        for v in [grad.start[0], grad.start[1], grad.end[0], grad.end[1]] {
+            v.to_bits().hash(&mut hasher);
+        }
+    }
+    if let Some(rad) = &mask.radial_gradient {
+        for v in [rad.center[0], rad.center[1], rad.radius[0], rad.radius[1], rad.feather] {
+            v.to_bits().hash(&mut hasher);
+        }
+    }
     hasher.finish()
 }
 
@@ -356,6 +366,16 @@ enum CropDragKind {
     Bottom,
     Left,
     Right,
+    Rotate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GradientHandleKind {
+    LinearStart,
+    LinearEnd,
+    RadialCenter,
+    RadialRadiusX,
+    RadialRadiusY,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -673,12 +693,18 @@ pub struct RawSuiteDevelopApp {
     crop_fit_pending: bool,
     cage_transform_mode: bool,
     cage_drag: Option<(CageDragKind, Pos2, CropParams)>,
+    crop_rotate_start: Option<(Pos2, f32)>,
+    straighten_mode: bool,
+    straighten_drag: Option<(Pos2, Pos2)>,
+    gradient_drag: Option<(u64, GradientHandleKind)>,
+    pending_mask_combine: Option<(Vec<u64>, bool)>,
     active_curve_point: Option<usize>,
     selected_layer_id: Option<u64>,
     renaming_layer_id: Option<u64>,
     mask_editor_selected: Option<u64>,
     mask_paint_mode: bool,
     mask_segment_mode: bool,
+    mask_segment_path: Vec<[f32; 2]>,
     mask_stroke_active: bool,
     mask_brush_radius: f32,
     mask_brush_feather: f32,
@@ -974,12 +1000,18 @@ impl RawSuiteDevelopApp {
             crop_fit_pending: false,
             cage_transform_mode: false,
             cage_drag: None,
+            crop_rotate_start: None,
+            straighten_mode: false,
+            straighten_drag: None,
+            gradient_drag: None,
+            pending_mask_combine: None,
             active_curve_point: None,
             selected_layer_id: None,
             renaming_layer_id: None,
             mask_editor_selected: None,
             mask_paint_mode: false,
             mask_segment_mode: false,
+            mask_segment_path: Vec::new(),
             mask_stroke_active: false,
             mask_brush_radius: 0.015,
             mask_brush_feather: 0.25,
@@ -1996,7 +2028,10 @@ impl RawSuiteDevelopApp {
         }
     }
 
-    fn start_mask_detection(&mut self, point_uv: [f32; 2]) {
+    fn start_mask_detection(&mut self, points_uv: Vec<[f32; 2]>) {
+        if points_uv.is_empty() {
+            return;
+        }
         let Some((path, raw)) = self
             .loaded
             .as_ref()
@@ -2011,12 +2046,12 @@ impl RawSuiteDevelopApp {
         self.mask_detection_processing = true;
         self.mask_detection_error = None;
         self.last_mask_detection_ms = None;
-        let request = mask_worker::Request::SegmentPoint {
+        let request = mask_worker::Request::SegmentPoints {
             generation,
             path,
             raw,
             proxy_max_edge: 1024,
-            point_uv,
+            points_uv,
             allow_directml: self.has_hardware_gpu,
             cancel,
         };
@@ -2128,13 +2163,15 @@ impl RawSuiteDevelopApp {
                         local_adjustments_enabled: false,
                         enabled: true,
                         brush_strokes: Vec::new(),
+                        linear_gradient: None,
+                        radial_gradient: None,
                         segmentation: Some(raster),
                         segmentation_model_id: Some(model_id),
                         segmentation_feather: 4.0 / 1024.0,
                         invert: false,
                         opacity: 1.0,
                     });
-                    self.mask_editor_selected = Some(id);
+                    self.check_and_select_mask(id);
                     self.mask_paint_mode = false;
                     self.mask_segment_mode = false;
                     self.mask_stroke_active = false;
@@ -2799,10 +2836,37 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    pub(super) fn check_and_select_mask(&mut self, id: u64) {
+        self.mask_editor_selected = Some(id);
+        if let Some(lidx) = self.selected_layer_index() {
+            let layer = &mut self.doc.layers[lidx];
+            if !layer.mask_ids.contains(&id) {
+                layer.mask_ids.push(id);
+            }
+            if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                ai.mask_ids = layer.mask_ids.clone();
+                ai.mask_id = None;
+            } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                ai.mask_ids = layer.mask_ids.clone();
+                ai.mask_id = None;
+            }
+            self.sync_legacy_from_layers();
+        }
+    }
+
     fn undo(&mut self) {
         self.end_drag_if_any();
+        self.crop_drag = None;
+        self.crop_rotate_start = None;
+        self.cage_drag = None;
+        self.straighten_drag = None;
+        self.gradient_drag = None;
         if self.history.undo() {
+            let prev_crop = self.doc.crop.clone();
             self.doc = self.history.current_state().clone();
+            if self.doc.crop != prev_crop {
+                self.crop_fit_pending = true;
+            }
             self.doc.ensure_layers();
             self.ensure_selected_layer();
             self.doc_dirty = true;
@@ -2815,8 +2879,17 @@ impl RawSuiteDevelopApp {
 
     fn redo(&mut self) {
         self.end_drag_if_any();
+        self.crop_drag = None;
+        self.crop_rotate_start = None;
+        self.cage_drag = None;
+        self.straighten_drag = None;
+        self.gradient_drag = None;
         if self.history.redo() {
+            let prev_crop = self.doc.crop.clone();
             self.doc = self.history.current_state().clone();
+            if self.doc.crop != prev_crop {
+                self.crop_fit_pending = true;
+            }
             self.doc.ensure_layers();
             self.ensure_selected_layer();
             self.doc_dirty = true;
@@ -4640,6 +4713,61 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
+        if let Some((mask_ids, union)) = self.pending_mask_combine.clone() {
+            let mut open = true;
+            let mut confirm = false;
+            let mut cancel = false;
+            let action = if union { "Merge" } else { "Intersect" };
+            let sep = if union { " + " } else { " & " };
+            let names: Vec<&str> = self
+                .doc
+                .masks
+                .iter()
+                .filter(|m| mask_ids.contains(&m.id))
+                .map(|m| m.label.as_str())
+                .collect();
+            let combined_name = names.join(sep);
+            egui::Window::new(format!("{action} Checked Masks"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label(format!(
+                        "{action} {} checked masks into \"{combined_name}\"?",
+                        names.len()
+                    ));
+                    ui.label(
+                        RichText::new("This replaces the checked masks with a single rasterized mask.")
+                            .weak()
+                            .size(11.0),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .button(RichText::new(action).strong().color(Color32::WHITE))
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                    });
+                });
+            if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                confirm = true;
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+            if confirm {
+                self.pending_mask_combine = None;
+                self.combine_checked_masks(&mask_ids, union);
+            } else if cancel || !open {
+                self.pending_mask_combine = None;
+            }
+        }
+
         if let Some((_mask_id, mask_label)) = self.pending_delete_mask.clone() {
             let mut open = true;
             let mut confirm = false;
@@ -4950,6 +5078,8 @@ mod tests {
             local_adjustments_enabled: true,
             enabled: false,
             brush_strokes: vec![],
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             invert: false,
@@ -4980,6 +5110,8 @@ mod tests {
                 radius: 0.1,
                 hardness: 0.75,
             }],
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             segmentation_feather: 0.0,
@@ -5092,6 +5224,8 @@ mod tests {
             local_adjustments_enabled: false,
             enabled: true,
             brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: Some(raster),
             segmentation_model_id: Some("model".into()),
             segmentation_feather: 0.02,
@@ -5137,6 +5271,8 @@ mod tests {
                 radius: 0.1,
                 hardness: 0.5,
             }],
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             segmentation_feather: 0.0,
@@ -5162,6 +5298,8 @@ mod tests {
                 radius: 0.05,
                 hardness: 0.8,
             }],
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             segmentation_feather: 0.0,

@@ -190,7 +190,23 @@ impl RawSuiteDevelopApp {
             }
         }
 
-        if is_middle_panning || is_pinching || mask_painting || mask_segmenting {
+        let gradient_handle_active = self.gradient_drag.is_some()
+            || (!self.crop_mode
+                && !self.cage_transform_mode
+                && !self.straighten_mode
+                && !mask_painting
+                && !mask_segmenting
+                && ui
+                    .input(|i| i.pointer.press_origin().or_else(|| i.pointer.hover_pos()))
+                    .is_some_and(|p| self.is_near_gradient_handle(p, avail, disp_w, disp_h)));
+        if is_middle_panning
+            || is_pinching
+            || mask_painting
+            || mask_segmenting
+            || self.straighten_mode
+            || self.cage_transform_mode
+            || gradient_handle_active
+        {
             self.dragging_split = false;
         } else if !self.crop_mode {
             let split_x = avail.left() + avail.width() * self.ui_state.split_pos;
@@ -461,6 +477,26 @@ impl RawSuiteDevelopApp {
                 &response,
                 !is_pinching && !is_middle_panning,
             );
+        } else if self.straighten_mode {
+            self.render_straighten_overlay(
+                ui,
+                &painter,
+                &response,
+                !is_pinching && !is_middle_panning,
+            );
+        } else if !mask_painting && !mask_segmenting {
+            self.render_gradient_handles_overlay(
+                ui,
+                &painter,
+                img_rect,
+                &response,
+                !is_pinching && !is_middle_panning,
+            );
+        }
+        if mask_painting {
+            self.render_brush_cursor_overlay(ui, &painter, img_rect, after_clip_rect, &response);
+        } else if mask_segmenting {
+            self.render_mask_segment_path_overlay(&painter, img_rect, after_clip_rect);
         }
     }
 
@@ -481,9 +517,6 @@ impl RawSuiteDevelopApp {
         else {
             return;
         };
-        if self.doc.masks[mask_index].kind != MaskKind::Brush {
-            return;
-        }
         let to_source_uv = |position: Pos2| {
             let output_uv = [
                 (position.x - img_rect.left()) / img_rect.width().max(1.0),
@@ -554,6 +587,58 @@ impl RawSuiteDevelopApp {
         image_width: u32,
         image_height: u32,
     ) {
+        let primary_down = ui.input(|i| i.pointer.primary_down());
+        if (response.drag_started_by(egui::PointerButton::Primary)
+            || response.dragged_by(egui::PointerButton::Primary)
+            || (primary_down && !self.mask_segment_path.is_empty()))
+            && let Some(position) = response
+                .interact_pointer_pos()
+                .or_else(|| ui.input(|i| i.pointer.latest_pos()))
+            && interaction_clip.contains(position)
+            && img_rect.contains(position)
+        {
+            let output_uv = [
+                ((position.x - img_rect.left()) / img_rect.width().max(1.0)).clamp(0.0, 1.0),
+                ((position.y - img_rect.top()) / img_rect.height().max(1.0)).clamp(0.0, 1.0),
+            ];
+            let should_push = self.mask_segment_path.last().is_none_or(|prev| {
+                let dx = prev[0] - output_uv[0];
+                let dy = prev[1] - output_uv[1];
+                (dx * dx + dy * dy).sqrt() >= 0.008
+            });
+            if should_push {
+                self.mask_segment_path.push(output_uv);
+            }
+        }
+
+        if !self.mask_segment_path.is_empty() {
+            ui.ctx().request_repaint();
+        }
+        if response
+            .hover_pos()
+            .is_some_and(|pos| interaction_clip.contains(pos) && img_rect.contains(pos))
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+
+        if !primary_down && !self.mask_segment_path.is_empty() {
+            let sampled = downsample_segment_path(&self.mask_segment_path, 16);
+            self.mask_segment_path.clear();
+            let points_uv: Vec<[f32; 2]> = sampled
+                .into_iter()
+                .map(|uv| output_uv_to_source_uv(uv, image_width, image_height, &self.doc.crop))
+                .filter(|pt| {
+                    pt.iter()
+                        .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+                })
+                .collect();
+            if !points_uv.is_empty() {
+                self.start_mask_detection(points_uv);
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
+
         if !response.clicked_by(egui::PointerButton::Primary) {
             return;
         }
@@ -572,7 +657,7 @@ impl RawSuiteDevelopApp {
             .iter()
             .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
         {
-            self.start_mask_detection(point_uv);
+            self.start_mask_detection(vec![point_uv]);
             ui.ctx().request_repaint();
         }
     }
@@ -586,11 +671,12 @@ impl RawSuiteDevelopApp {
         image_width: u32,
         image_height: u32,
     ) {
+        let checked_mask_ids = self.selected_layer_mask_ids();
         let visible_masks = self
             .doc
             .masks
             .iter()
-            .filter(|mask| mask_visible_in_overlay(mask))
+            .filter(|mask| checked_mask_ids.contains(&mask.id) && mask_visible_in_overlay(mask))
             .collect::<Vec<_>>();
         if visible_masks.is_empty() {
             self.mask_overlay_texture = None;
@@ -814,6 +900,10 @@ impl RawSuiteDevelopApp {
 
         let hit_kind = |pos: Pos2, cr: Rect| -> Option<CropDragKind> {
             let tol = 14.0;
+            let rot_handle = Pos2::new(cr.center().x, cr.top() - 26.0);
+            if pos.distance(rot_handle) <= tol {
+                return Some(CropDragKind::Rotate);
+            }
             let near_l = (pos.x - cr.left()).abs() < tol;
             let near_r = (pos.x - cr.right()).abs() < tol;
             let near_t = (pos.y - cr.top()).abs() < tol;
@@ -855,6 +945,7 @@ impl RawSuiteDevelopApp {
                 Some(CropDragKind::Top | CropDragKind::Bottom) => {
                     Some(egui::CursorIcon::ResizeVertical)
                 }
+                Some(CropDragKind::Rotate) => Some(egui::CursorIcon::Alias),
                 Some(CropDragKind::Move) => Some(egui::CursorIcon::Grab),
                 None => None,
             };
@@ -872,6 +963,11 @@ impl RawSuiteDevelopApp {
         } else if response.drag_started_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 self.crop_drag = hit_kind(pos, crop_rect);
+                self.crop_rotate_start = if self.crop_drag == Some(CropDragKind::Rotate) {
+                    Some((pos, self.doc.crop.rotation_degrees))
+                } else {
+                    None
+                };
                 let img_aspect = img_rect.width() / img_rect.height().max(1.0);
                 self.crop_drag_aspect = if let Some((rw, rh)) = self.doc.crop.aspect_ratio {
                     Some((rw as f32 / rh as f32) / img_aspect)
@@ -899,6 +995,23 @@ impl RawSuiteDevelopApp {
                 let bottom_edge = r.y + r.height;
 
                 match kind {
+                    CropDragKind::Rotate => {
+                        if let (Some((start_pos, start_rot)), Some(cur_pos)) =
+                            (self.crop_rotate_start, response.interact_pointer_pos())
+                        {
+                            let c = crop_rect.center();
+                            let a0 = (start_pos.y - c.y).atan2(start_pos.x - c.x);
+                            let a1 = (cur_pos.y - c.y).atan2(cur_pos.x - c.x);
+                            let mut deg = start_rot + (a1 - a0).to_degrees();
+                            while deg > 180.0 {
+                                deg -= 360.0;
+                            }
+                            while deg < -180.0 {
+                                deg += 360.0;
+                            }
+                            self.doc.crop.rotation_degrees = deg;
+                        }
+                    }
                     CropDragKind::Move => {
                         r.x = (r.x + dx).clamp(0.0, 1.0 - r.width);
                         r.y = (r.y + dy).clamp(0.0, 1.0 - r.height);
@@ -1029,18 +1142,31 @@ impl RawSuiteDevelopApp {
                     }
                 }
 
-                self.doc.crop.region = Some(r.clone());
-                self.mark_dirty_and_push_history(Some("crop"));
+                if kind == CropDragKind::Rotate {
+                    self.mark_dirty_and_push_history(Some("crop_rotate"));
+                } else {
+                    self.doc.crop.region = Some(r.clone());
+                    self.mark_dirty_and_push_history(Some("crop"));
+                }
             } else {
                 // Dragging outside the crop box pans the view cleanly
                 self.pan += response.drag_delta();
             }
-        } else if response.drag_stopped()
-            && self.crop_drag.take().is_some() {
-                self.crop_drag_aspect = None;
-                self.crop_fit_pending = true;
-                self.end_drag_if_any();
+        } else if (response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()))
+            && let Some(kind) = self.crop_drag.take()
+        {
+            self.crop_drag_aspect = None;
+            self.crop_rotate_start = None;
+            if kind == CropDragKind::Rotate {
+                let before_clamp = self.doc.crop.clone();
+                self.constrain_crop_to_image();
+                if self.doc.crop != before_clamp {
+                    self.mark_dirty_and_push_history(Some("crop_rotate"));
+                }
             }
+            self.crop_fit_pending = true;
+            self.end_drag_if_any();
+        }
 
         // Recompute rect after drag
         let crop_rect = Rect::from_min_size(
@@ -1124,6 +1250,331 @@ impl RawSuiteDevelopApp {
                 1.0,
                 Color32::WHITE,
             );
+        }
+        let top_mid = Pos2::new(crop_rect.center().x, crop_rect.top());
+        let rot_handle = Pos2::new(crop_rect.center().x, crop_rect.top() - 26.0);
+        painter.line_segment([top_mid, rot_handle], Stroke::new(1.5, Color32::WHITE));
+        painter.circle_filled(rot_handle, 6.0, Color32::from_rgb(245, 158, 11));
+        painter.circle_stroke(rot_handle, 6.0, Stroke::new(1.5, Color32::WHITE));
+    }
+
+    fn render_straighten_overlay(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        response: &egui::Response,
+        allow_drag: bool,
+    ) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        if allow_drag
+            && response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            self.straighten_drag = Some((pos, pos));
+        }
+        if allow_drag
+            && response.dragged_by(egui::PointerButton::Primary)
+            && let (Some((start, _)), Some(cur)) =
+                (self.straighten_drag, response.interact_pointer_pos())
+        {
+            self.straighten_drag = Some((start, cur));
+        }
+        if let Some((p0, p1)) = self.straighten_drag {
+            let stroke = Stroke::new(2.0, Color32::from_rgb(56, 189, 248));
+            painter.line_segment([p0, p1], stroke);
+            painter.circle_filled(p0, 4.0, Color32::from_rgb(56, 189, 248));
+            painter.circle_filled(p1, 4.0, Color32::from_rgb(56, 189, 248));
+            if p0.distance(p1) >= 8.0 {
+                let delta = straighten_delta_degrees(p0, p1);
+                painter.text(
+                    p1 + Vec2::new(12.0, -12.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{delta:+.1}°"),
+                    egui::FontId::proportional(13.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+        if response.drag_stopped()
+            && let Some((p0, p1)) = self.straighten_drag.take()
+        {
+            if p0.distance(p1) >= 8.0 {
+                let mut deg = self.doc.crop.rotation_degrees + straighten_delta_degrees(p0, p1);
+                while deg > 180.0 {
+                    deg -= 360.0;
+                }
+                while deg < -180.0 {
+                    deg += 360.0;
+                }
+                self.doc.crop.rotation_degrees = deg;
+                self.constrain_crop_to_image();
+                self.crop_fit_pending = true;
+                self.mark_dirty_and_push_history_labeled(None, Some("Straighten"));
+            }
+            self.straighten_mode = false;
+        }
+    }
+
+    fn render_brush_cursor_overlay(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        clip_rect: Rect,
+        response: &egui::Response,
+    ) {
+        let Some(pos) = response.hover_pos() else {
+            return;
+        };
+        if !clip_rect.contains(pos) || !img_rect.contains(pos) {
+            return;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        let radius_px = (self.mask_brush_radius * img_rect.width().min(img_rect.height())).max(3.0);
+        let ring_color = if self.mask_brush_subtract || ui.input(|i| i.modifiers.alt) {
+            Color32::from_rgb(248, 113, 113)
+        } else {
+            Color32::WHITE
+        };
+        painter.circle_stroke(
+            pos,
+            radius_px + 1.0,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 180)),
+        );
+        painter.circle_stroke(pos, radius_px, Stroke::new(1.5, ring_color));
+        if self.mask_brush_feather > 0.01 {
+            let inner_radius_px = radius_px * (1.0 - self.mask_brush_feather).clamp(0.0, 1.0);
+            if inner_radius_px >= 2.0 {
+                painter.circle_stroke(
+                    pos,
+                    inner_radius_px,
+                    Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(
+                            ring_color.r(),
+                            ring_color.g(),
+                            ring_color.b(),
+                            150,
+                        ),
+                    ),
+                );
+            }
+        }
+        painter.circle_filled(pos, 1.8, ring_color);
+    }
+
+    fn render_mask_segment_path_overlay(
+        &self,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        clip_rect: Rect,
+    ) {
+        if self.mask_segment_path.is_empty() {
+            return;
+        }
+        let clipped = painter.with_clip_rect(clip_rect);
+        let stroke = Stroke::new(2.5, Color32::from_rgb(56, 189, 248));
+        let points: Vec<Pos2> = self
+            .mask_segment_path
+            .iter()
+            .map(|uv| {
+                Pos2::new(
+                    img_rect.left() + uv[0] * img_rect.width(),
+                    img_rect.top() + uv[1] * img_rect.height(),
+                )
+            })
+            .collect();
+        for win in points.windows(2) {
+            clipped.line_segment([win[0], win[1]], stroke);
+        }
+        if let Some(&first) = points.first() {
+            clipped.circle_filled(first, 3.5, Color32::from_rgb(56, 189, 248));
+        }
+        if let Some(&last) = points.last() {
+            clipped.circle_filled(last, 3.5, Color32::from_rgb(56, 189, 248));
+        }
+    }
+
+    fn is_near_gradient_handle(&self, pos: Pos2, avail: Rect, disp_w: u32, disp_h: u32) -> bool {
+        let Some(selected_id) = self.mask_editor_selected else {
+            return false;
+        };
+        let Some(mask) = self.doc.masks.iter().find(|m| m.id == selected_id) else {
+            return false;
+        };
+        let effective_zoom = if self.ui_state.fit_to_screen {
+            compute_fit_zoom(avail.size(), disp_w, disp_h)
+        } else {
+            self.ui_state.zoom
+        };
+        let img_rect = Rect::from_center_size(
+            avail.center() + self.pan,
+            Vec2::new(disp_w as f32 * effective_zoom, disp_h as f32 * effective_zoom),
+        );
+        let to_screen = |uv: [f32; 2]| -> Pos2 {
+            Pos2::new(
+                img_rect.left() + uv[0] * img_rect.width(),
+                img_rect.top() + uv[1] * img_rect.height(),
+            )
+        };
+        if let Some(grad) = &mask.linear_gradient {
+            return pos.distance(to_screen(grad.start)) <= 16.0
+                || pos.distance(to_screen(grad.end)) <= 16.0;
+        }
+        if let Some(rad) = &mask.radial_gradient {
+            let p_c = to_screen(rad.center);
+            let p_rx = to_screen([(rad.center[0] + rad.radius[0]).clamp(0.0, 1.0), rad.center[1]]);
+            let p_ry = to_screen([rad.center[0], (rad.center[1] + rad.radius[1]).clamp(0.0, 1.0)]);
+            return pos.distance(p_c) <= 16.0
+                || pos.distance(p_rx) <= 16.0
+                || pos.distance(p_ry) <= 16.0;
+        }
+        false
+    }
+
+    fn render_gradient_handles_overlay(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        img_rect: Rect,
+        response: &egui::Response,
+        allow_drag: bool,
+    ) {
+        let Some(selected_id) = self.mask_editor_selected else {
+            self.gradient_drag = None;
+            return;
+        };
+        let Some(mask_idx) = self.doc.masks.iter().position(|m| m.id == selected_id) else {
+            self.gradient_drag = None;
+            return;
+        };
+        let to_screen = |uv: [f32; 2]| -> Pos2 {
+            Pos2::new(
+                img_rect.left() + uv[0] * img_rect.width(),
+                img_rect.top() + uv[1] * img_rect.height(),
+            )
+        };
+        let to_uv = |pos: Pos2| -> [f32; 2] {
+            [
+                ((pos.x - img_rect.left()) / img_rect.width().max(1.0)).clamp(0.0, 1.0),
+                ((pos.y - img_rect.top()) / img_rect.height().max(1.0)).clamp(0.0, 1.0),
+            ]
+        };
+
+        if let Some(grad) = self.doc.masks[mask_idx].linear_gradient.clone() {
+            let p_start = to_screen(grad.start);
+            let p_end = to_screen(grad.end);
+            painter.line_segment(
+                [p_start, p_end],
+                Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 200)),
+            );
+            for (pt, fill) in [
+                (p_start, Color32::from_rgb(16, 185, 129)),
+                (p_end, Color32::from_rgb(239, 68, 68)),
+            ] {
+                painter.circle_filled(pt, 7.0, fill);
+                painter.circle_stroke(pt, 7.0, Stroke::new(1.5, Color32::WHITE));
+            }
+            if allow_drag && (response.drag_started_by(egui::PointerButton::Primary) || ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
+                && let Some(pos) = response.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.press_origin()))
+            {
+                if pos.distance(p_start) <= 16.0 {
+                    self.gradient_drag = Some((selected_id, GradientHandleKind::LinearStart));
+                } else if pos.distance(p_end) <= 16.0 {
+                    self.gradient_drag = Some((selected_id, GradientHandleKind::LinearEnd));
+                }
+            }
+            if self.gradient_drag.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if response.hover_pos().is_some_and(|p| p.distance(p_start) <= 16.0 || p.distance(p_end) <= 16.0) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if allow_drag
+                && response.dragged_by(egui::PointerButton::Primary)
+                && let (Some((drag_id, kind)), Some(pos)) =
+                    (self.gradient_drag, response.interact_pointer_pos())
+                && drag_id == selected_id
+                && let Some(g) = self.doc.masks[mask_idx].linear_gradient.as_mut()
+            {
+                let uv = to_uv(pos);
+                match kind {
+                    GradientHandleKind::LinearStart => g.start = uv,
+                    GradientHandleKind::LinearEnd => g.end = uv,
+                    _ => {}
+                }
+                self.mark_dirty_and_push_history(Some("linear_gradient"));
+            }
+        } else if let Some(rad) = self.doc.masks[mask_idx].radial_gradient.clone() {
+            let p_center = to_screen(rad.center);
+            let p_rx = to_screen([
+                (rad.center[0] + rad.radius[0]).clamp(0.0, 1.0),
+                rad.center[1],
+            ]);
+            let p_ry = to_screen([
+                rad.center[0],
+                (rad.center[1] + rad.radius[1]).clamp(0.0, 1.0),
+            ]);
+            let rx_px = rad.radius[0] * img_rect.width();
+            let ry_px = rad.radius[1] * img_rect.height();
+            let pts: Vec<Pos2> = (0..=48)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / 48.0;
+                    Pos2::new(p_center.x + rx_px * a.cos(), p_center.y + ry_px * a.sin())
+                })
+                .collect();
+            for win in pts.windows(2) {
+                painter.line_segment(
+                    [win[0], win[1]],
+                    Stroke::new(1.5, Color32::from_rgba_unmultiplied(56, 189, 248, 210)),
+                );
+            }
+            for (pt, fill) in [
+                (p_center, Color32::from_rgb(56, 189, 248)),
+                (p_rx, Color32::from_rgb(245, 158, 11)),
+                (p_ry, Color32::from_rgb(245, 158, 11)),
+            ] {
+                painter.circle_filled(pt, 6.5, fill);
+                painter.circle_stroke(pt, 6.5, Stroke::new(1.5, Color32::WHITE));
+            }
+            if allow_drag && (response.drag_started_by(egui::PointerButton::Primary) || ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)))
+                && let Some(pos) = response.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.press_origin()))
+            {
+                if pos.distance(p_center) <= 16.0 {
+                    self.gradient_drag = Some((selected_id, GradientHandleKind::RadialCenter));
+                } else if pos.distance(p_rx) <= 16.0 {
+                    self.gradient_drag = Some((selected_id, GradientHandleKind::RadialRadiusX));
+                } else if pos.distance(p_ry) <= 16.0 {
+                    self.gradient_drag = Some((selected_id, GradientHandleKind::RadialRadiusY));
+                }
+            }
+            if self.gradient_drag.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if response.hover_pos().is_some_and(|p| p.distance(p_center) <= 16.0 || p.distance(p_rx) <= 16.0 || p.distance(p_ry) <= 16.0) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if allow_drag
+                && response.dragged_by(egui::PointerButton::Primary)
+                && let (Some((drag_id, kind)), Some(pos)) =
+                    (self.gradient_drag, response.interact_pointer_pos())
+                && drag_id == selected_id
+                && let Some(r) = self.doc.masks[mask_idx].radial_gradient.as_mut()
+            {
+                let uv = to_uv(pos);
+                match kind {
+                    GradientHandleKind::RadialCenter => r.center = uv,
+                    GradientHandleKind::RadialRadiusX => {
+                        r.radius[0] = (uv[0] - r.center[0]).abs().clamp(0.02, 1.0);
+                    }
+                    GradientHandleKind::RadialRadiusY => {
+                        r.radius[1] = (uv[1] - r.center[1]).abs().clamp(0.02, 1.0);
+                    }
+                    _ => {}
+                }
+                self.mark_dirty_and_push_history(Some("radial_gradient"));
+            }
+        }
+        if response.drag_stopped() && self.gradient_drag.take().is_some() {
+            self.end_drag_if_any();
         }
     }
 
@@ -1286,8 +1737,14 @@ impl RawSuiteDevelopApp {
             } else {
                 self.pan += response.drag_delta();
             }
-        } else if response.drag_stopped() && self.cage_drag.take().is_some() {
+        } else if (response.drag_stopped() || !ui.input(|i| i.pointer.primary_down()))
+            && self.cage_drag.take().is_some()
+        {
+            let before_clamp = self.doc.crop.clone();
             self.constrain_crop_to_image();
+            if self.doc.crop != before_clamp {
+                self.mark_dirty_and_push_history(Some("cage_transform"));
+            }
             self.end_drag_if_any();
         }
 
@@ -1634,8 +2091,41 @@ fn is_near_compare_split(pos: Pos2, split_x: f32, center_y: f32) -> bool {
 
 fn mask_visible_in_overlay(mask: &MaskLayer) -> bool {
     mask.enabled
-        && matches!(&mask.kind, MaskKind::Brush | MaskKind::AiSelection)
-        && (mask.segmentation.is_some() || !mask.brush_strokes.is_empty())
+        && (mask.segmentation.is_some()
+            || !mask.brush_strokes.is_empty()
+            || mask.linear_gradient.is_some()
+            || mask.radial_gradient.is_some())
+}
+
+fn straighten_delta_degrees(p0: Pos2, p1: Pos2) -> f32 {
+    let mut dx = p1.x - p0.x;
+    let mut dy = p1.y - p0.y;
+    if dx.abs() >= dy.abs() {
+        if dx < 0.0 {
+            dx = -dx;
+            dy = -dy;
+        }
+        dy.atan2(dx).to_degrees()
+    } else {
+        if dy < 0.0 {
+            dx = -dx;
+            dy = -dy;
+        }
+        (-dx).atan2(dy).to_degrees()
+    }
+}
+
+fn downsample_segment_path(path: &[[f32; 2]], max_points: usize) -> Vec<[f32; 2]> {
+    if path.len() <= max_points || max_points <= 2 {
+        return path.to_vec();
+    }
+    let last = path.len() - 1;
+    (0..max_points)
+        .map(|i| {
+            let idx = (i * last) / (max_points - 1);
+            path[idx]
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1823,6 +2313,8 @@ mod tests {
                 hardness: 0.75,
                 subtract: false,
             }],
+            linear_gradient: None,
+            radial_gradient: None,
             segmentation: None,
             segmentation_model_id: None,
             invert: false,
@@ -1855,5 +2347,28 @@ mod tests {
         let (card, inner) = compute_minimap_geometry(big, 6000, 4000, 14.0).unwrap();
         assert!(big.contains_rect(card));
         assert!(card.contains_rect(inner));
+    }
+
+    #[test]
+    fn downsample_segment_path_preserves_endpoints_and_caps_length() {
+        let short = vec![[0.1, 0.2], [0.5, 0.5]];
+        assert_eq!(downsample_segment_path(&short, 16), short);
+
+        let long: Vec<[f32; 2]> = (0..50).map(|i| [i as f32 / 49.0, 0.5]).collect();
+        let sampled = downsample_segment_path(&long, 16);
+        assert_eq!(sampled.len(), 16);
+        assert_eq!(sampled.first(), long.first());
+        assert_eq!(sampled.last(), long.last());
+    }
+
+    #[test]
+    fn straighten_delta_degrees_levels_near_horizontal_and_vertical_lines() {
+        let h_delta = straighten_delta_degrees(Pos2::new(0.0, 0.0), Pos2::new(100.0, 10.0));
+        assert!(h_delta > 5.0 && h_delta < 6.0);
+        let h_rev = straighten_delta_degrees(Pos2::new(100.0, 10.0), Pos2::new(0.0, 0.0));
+        assert!((h_delta - h_rev).abs() < 1e-4);
+
+        let v_delta = straighten_delta_degrees(Pos2::new(10.0, 0.0), Pos2::new(0.0, 100.0));
+        assert!(v_delta > 5.0 && v_delta < 6.0);
     }
 }

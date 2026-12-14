@@ -120,7 +120,8 @@ pub(crate) fn onnxruntime_lib_path(model_path: &Path) -> PathBuf {
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
     SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
-    segment_point_linear_rgb_with_ep, segment_semantic_linear_rgb,
+    segment_point_linear_rgb_with_ep, segment_points_linear_rgb,
+    segment_points_linear_rgb_with_ep, segment_semantic_linear_rgb,
     segment_semantic_linear_rgb_with_ep,
 };
 pub use sharpen::{

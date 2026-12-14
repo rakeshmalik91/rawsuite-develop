@@ -7,12 +7,12 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use rawsuite_develop_io::RawImage;
 
 pub(super) enum Request {
-    SegmentPoint {
+    SegmentPoints {
         generation: u64,
         path: PathBuf,
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
-        point_uv: [f32; 2],
+        points_uv: Vec<[f32; 2]>,
         allow_directml: bool,
         cancel: Arc<AtomicBool>,
     },
@@ -56,12 +56,12 @@ pub(super) fn spawn_worker(
         .spawn(move || {
             while let Ok(request) = request_rx.recv() {
                 let (generation, path, raw, proxy_max_edge, target, allow_directml, cancel) = match request {
-                    Request::SegmentPoint {
+                    Request::SegmentPoints {
                         generation,
                         path,
                         raw,
                         proxy_max_edge,
-                        point_uv,
+                        points_uv,
                         allow_directml,
                         cancel,
                     } => (
@@ -69,7 +69,7 @@ pub(super) fn spawn_worker(
                         path,
                         raw,
                         proxy_max_edge,
-                        SegmentationTarget::Point(point_uv),
+                        SegmentationTarget::Points(points_uv),
                         allow_directml,
                         cancel,
                     ),
@@ -99,18 +99,18 @@ pub(super) fn spawn_worker(
                 let result = (|| {
                     let (width, height, rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
                     match target {
-                        SegmentationTarget::Point(point_uv) => {
+                        SegmentationTarget::Points(points_uv) => {
                             let encoder =
                                 model_path(rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE)?;
                             let decoder =
                                 model_path(rawsuite_develop_ai::SEGMENTATION_DECODER_FILE)?;
-                            let coverage = rawsuite_develop_ai::segment_point_linear_rgb_with_ep(
+                            let coverage = rawsuite_develop_ai::segment_points_linear_rgb_with_ep(
                                 &encoder,
                                 &decoder,
                                 &rgb,
                                 width,
                                 height,
-                                point_uv,
+                                &points_uv,
                                 allow_directml,
                                 &cancel,
                             )?;
@@ -172,7 +172,7 @@ pub(super) fn spawn_worker(
 }
 
 enum SegmentationTarget {
-    Point([f32; 2]),
+    Points(Vec<[f32; 2]>),
     Semantic(rawsuite_develop_ai::SemanticMaskTarget),
 }
 

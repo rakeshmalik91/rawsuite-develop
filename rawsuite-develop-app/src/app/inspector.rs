@@ -270,6 +270,8 @@ impl RawSuiteDevelopApp {
                         if self.crop_mode {
                             self.cage_transform_mode = false;
                             self.cage_drag = None;
+                            self.straighten_mode = false;
+                            self.straighten_drag = None;
                         }
                         self.crop_drag = None;
                         self.crop_drag_aspect = None;
@@ -298,6 +300,8 @@ impl RawSuiteDevelopApp {
                             self.crop_mode = false;
                             self.crop_drag = None;
                             self.crop_drag_aspect = None;
+                            self.straighten_mode = false;
+                            self.straighten_drag = None;
                         }
                     }
                     if ui.button("Reset Crop").clicked() {
@@ -356,6 +360,25 @@ impl RawSuiteDevelopApp {
                         self.constrain_crop_to_image();
                         self.crop_fit_pending = true;
                         self.mark_dirty_and_push_history(None);
+                    }
+                    let level_label = if self.straighten_mode {
+                        "✓ Cancel Level"
+                    } else {
+                        "📐 Level"
+                    };
+                    if ui
+                        .selectable_label(self.straighten_mode, level_label)
+                        .on_hover_text("Draw a line along a horizon or vertical edge to level the image")
+                        .clicked()
+                    {
+                        self.straighten_mode = !self.straighten_mode;
+                        self.straighten_drag = None;
+                        if self.straighten_mode {
+                            self.crop_mode = false;
+                            self.crop_drag = None;
+                            self.cage_transform_mode = false;
+                            self.cage_drag = None;
+                        }
                     }
                 });
 
@@ -2093,13 +2116,15 @@ impl RawSuiteDevelopApp {
                         local_adjustments_enabled: false,
                         enabled: true,
                         brush_strokes: Vec::new(),
+                        linear_gradient: None,
+                        radial_gradient: None,
                         segmentation: None,
                         segmentation_model_id: None,
                         segmentation_feather: 4.0 / 1024.0,
                         invert: false,
                         opacity: 1.0,
                     });
-                    self.mask_editor_selected = Some(id);
+                    self.check_and_select_mask(id);
                     self.mask_paint_mode = true;
                     self.mask_segment_mode = false;
                     self.mark_dirty_and_push_history_labeled(None, Some("Create Brush Mask"));
@@ -2123,23 +2148,34 @@ impl RawSuiteDevelopApp {
                 self.mask_stroke_active = false;
                 self.mask_detection_error = None;
             }
+            if ui
+                .add_enabled(has_image, egui::Button::new("Linear Gradient"))
+                .on_hover_text("Create a linear gradient mask and drag its handles on the photo")
+                .clicked()
+            {
+                self.create_gradient_mask(MaskKind::LinearGradient);
+            }
+            if ui
+                .add_enabled(has_image, egui::Button::new("Radial Gradient"))
+                .on_hover_text("Create a radial gradient mask and drag its handles on the photo")
+                .clicked()
+            {
+                self.create_gradient_mask(MaskKind::RadialGradient);
+            }
         });
 
         // Row 3: Shared Brush Mask Sliders & buttons in a collapsible section
-        let is_brush_mask = self.mask_editor_selected.is_some_and(|sel| {
-            self.doc
-                .masks
-                .iter()
-                .any(|m| m.id == sel && matches!(&m.kind, MaskKind::Brush))
-        });
-        if !is_brush_mask && self.mask_paint_mode {
+        let has_selected_mask = self
+            .mask_editor_selected
+            .is_some_and(|sel| self.doc.masks.iter().any(|m| m.id == sel));
+        if !has_selected_mask && self.mask_paint_mode {
             self.mask_paint_mode = false;
             self.mask_stroke_active = false;
         }
         let brush_state = egui::collapsing_header::CollapsingState::load_with_default_open(
             ui.ctx(),
             ui.make_persistent_id("brush_mask_controls"),
-            false,
+            true,
         );
         let brush_collapsed = !brush_state.is_open();
         let brush_header = brush_state.show_header(ui, |ui| {
@@ -2205,8 +2241,8 @@ impl RawSuiteDevelopApp {
                         "Paint mask"
                     };
                     if ui
-                        .add_enabled(is_brush_mask, egui::Button::new(paint_label))
-                        .on_disabled_hover_text("Select a Brush Mask to paint")
+                        .add_enabled(has_selected_mask, egui::Button::new(paint_label))
+                        .on_disabled_hover_text("Select any mask to paint or erase")
                         .clicked()
                     {
                         self.mask_paint_mode = !self.mask_paint_mode;
@@ -2224,14 +2260,8 @@ impl RawSuiteDevelopApp {
             }
         });
 
-        // Row 4: Show Overlays Checkbox, Outline only, & Unselect All Masks button
+        // Row 4: Unselect All, Merge, & Intersect Checked Masks
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.mask_overlay_visible, "Show Overlays");
-            ui.add_enabled(
-                self.mask_overlay_visible,
-                egui::Checkbox::new(&mut self.mask_overlay_outline_only, "Outline only"),
-            )
-            .on_hover_text("Show only the boundary outline of mask overlays");
             let selected_mask_ids = self.selected_layer_mask_ids();
             let can_unselect = !self.doc.masks.is_empty()
                 && (!selected_mask_ids.is_empty() || self.mask_editor_selected.is_some());
@@ -2267,80 +2297,25 @@ impl RawSuiteDevelopApp {
             let checked_count = selected_mask_ids.len();
             if ui
                 .add_enabled(checked_count >= 2, egui::Button::new("Merge Checked"))
-                .on_hover_text("Merge all checked masks into a single combined mask")
+                .on_hover_text("Merge all checked masks into a single combined mask (union)")
                 .clicked()
             {
-                let checked_masks: Vec<MaskLayer> = self
-                    .doc
-                    .masks
-                    .iter()
-                    .filter(|m| selected_mask_ids.contains(&m.id))
-                    .cloned()
-                    .collect();
-                let (mut rw, mut rh) = checked_masks
-                    .iter()
-                    .filter_map(|m| m.segmentation.as_ref().map(|r| (r.width, r.height)))
-                    .max_by_key(|(w, h)| (*w as u64) * (*h as u64))
-                    .unwrap_or_else(|| {
-                        self.loaded
-                            .as_ref()
-                            .map(|l| (l.proxy_w.max(1), l.proxy_h.max(1)))
-                            .unwrap_or((1024, 1024))
-                    });
-                let max_dim = rw.max(rh);
-                if max_dim > 2048 {
-                    let s = 2048.0 / max_dim as f32;
-                    rw = ((rw as f32 * s).round() as u32).max(1);
-                    rh = ((rh as f32 * s).round() as u32).max(1);
-                }
-                let insert_at = self
-                    .doc
-                    .masks
-                    .iter()
-                    .position(|m| selected_mask_ids.contains(&m.id))
-                    .unwrap_or(0);
-                let new_id = self
-                    .doc
-                    .masks
-                    .iter()
-                    .map(|mask| mask.id)
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1);
-                if let Ok(merged) =
-                    rawsuite_develop_core::mask::merge_mask_layers(&checked_masks, new_id, rw, rh)
-                {
-                    let removed_ids: Vec<u64> = checked_masks.iter().map(|m| m.id).collect();
-                    self.doc.masks.retain(|m| !removed_ids.contains(&m.id));
-                    let pos = insert_at.min(self.doc.masks.len());
-                    self.doc.masks.insert(pos, merged);
-                    for layer in &mut self.doc.layers {
-                        let had_any = layer.mask_ids.iter().any(|id| removed_ids.contains(id));
-                        for rid in &removed_ids {
-                            layer.remove_mask_id(*rid);
-                        }
-                        if had_any && !layer.mask_ids.contains(&new_id) {
-                            layer.mask_ids.push(new_id);
-                            if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
-                                ai.mask_ids = layer.mask_ids.clone();
-                            } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
-                                ai.mask_ids = layer.mask_ids.clone();
-                            }
-                        }
-                    }
-                    self.mask_editor_selected = Some(new_id);
-                    self.mask_paint_mode = false;
-                    self.mask_segment_mode = false;
-                    self.mask_stroke_active = false;
-                    self.sync_legacy_from_layers();
-                    self.mark_dirty_and_push_history_labeled(None, Some("Merge Masks"));
-                }
+                self.pending_mask_combine = Some((selected_mask_ids.clone(), true));
+            }
+            if ui
+                .add_enabled(checked_count >= 2, egui::Button::new("Intersect Checked"))
+                .on_hover_text("Intersect all checked masks into their overlapping region")
+                .clicked()
+            {
+                self.pending_mask_combine = Some((selected_mask_ids, false));
             }
         });
 
+        self.render_selected_gradient_controls(ui);
+
         if self.mask_segment_mode {
             ui.label(
-                RichText::new("Click a subject, object, sky, or background area in the image.")
+                RichText::new("Click or drag a path over a subject, object, sky, or background area.")
                     .weak()
                     .size(10.5),
             );
@@ -2418,6 +2393,9 @@ impl RawSuiteDevelopApp {
                     let name_btn = if selected {
                         egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
                             .fill(Color32::from_rgb(185, 48, 48))
+                    } else if enabled {
+                        egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
+                            .fill(Color32::from_rgb(22, 163, 74))
                     } else {
                         egui::Button::new(&label).selected(false)
                     };
@@ -2442,19 +2420,23 @@ impl RawSuiteDevelopApp {
             if select_mask {
                 let next_selected = if selected { None } else { Some(id) };
                 self.mask_editor_selected = next_selected;
-                let next_is_brush = next_selected.is_some_and(|sel| {
-                    self.doc
-                        .masks
-                        .iter()
-                        .any(|m| m.id == sel && matches!(&m.kind, MaskKind::Brush))
-                });
-                if !next_is_brush {
+                if next_selected.is_none() {
                     self.mask_paint_mode = false;
                 }
                 self.mask_stroke_active = false;
             }
             response.body(|ui| self.render_mask_layer_controls(ui, id));
         }
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.mask_overlay_visible, "Show Overlays");
+            ui.add_enabled(
+                self.mask_overlay_visible,
+                egui::Checkbox::new(&mut self.mask_overlay_outline_only, "Outline only"),
+            )
+            .on_hover_text("Show only the boundary outline of mask overlays");
+        });
     }
 
     fn render_mask_layer_controls(&mut self, ui: &mut egui::Ui, id: u64) {
@@ -2552,15 +2534,186 @@ impl RawSuiteDevelopApp {
             });
         }
 
-        if is_brush_mask {
-            let has_strokes = !self.doc.masks[mask_index].brush_strokes.is_empty();
-            if ui
-                .add_enabled(has_strokes, egui::Button::new("Clear brush strokes"))
-                .clicked()
-            {
-                self.doc.masks[mask_index].brush_strokes.clear();
-                self.mask_stroke_active = false;
-                self.mark_dirty_and_push_history_labeled(None, Some("Clear Brush Strokes"));
+        if !self.doc.masks[mask_index].brush_strokes.is_empty()
+            && ui.button("Clear brush strokes").clicked()
+        {
+            self.doc.masks[mask_index].brush_strokes.clear();
+            self.mask_stroke_active = false;
+            self.mark_dirty_and_push_history_labeled(None, Some("Clear Brush Strokes"));
+        }
+    }
+
+    fn create_gradient_mask(&mut self, kind: MaskKind) {
+        let Some(id) = self
+            .doc
+            .masks
+            .iter()
+            .map(|mask| mask.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+        else {
+            self.show_toast("No available mask IDs.", true);
+            return;
+        };
+        let (label_prefix, linear_gradient, radial_gradient) = match kind {
+            MaskKind::LinearGradient => (
+                "Linear Gradient",
+                Some(rawsuite_develop_core::LinearGradientMask::default()),
+                None,
+            ),
+            MaskKind::RadialGradient => (
+                "Radial Gradient",
+                None,
+                Some(rawsuite_develop_core::RadialGradientMask::default()),
+            ),
+            _ => return,
+        };
+        let label = format!("{label_prefix} {}", self.doc.masks.len() + 1);
+        self.doc.masks.push(MaskLayer {
+            id,
+            label,
+            kind,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            linear_gradient,
+            radial_gradient,
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            opacity: 1.0,
+        });
+        self.check_and_select_mask(id);
+        self.mask_paint_mode = false;
+        self.mask_segment_mode = false;
+        self.mask_stroke_active = false;
+        self.mark_dirty_and_push_history_labeled(None, Some(&format!("Create {label_prefix}")));
+    }
+
+    pub(super) fn combine_checked_masks(&mut self, selected_mask_ids: &[u64], union: bool) {
+        let checked_masks: Vec<MaskLayer> = self
+            .doc
+            .masks
+            .iter()
+            .filter(|m| selected_mask_ids.contains(&m.id))
+            .cloned()
+            .collect();
+        let (mut rw, mut rh) = checked_masks
+            .iter()
+            .filter_map(|m| m.segmentation.as_ref().map(|r| (r.width, r.height)))
+            .max_by_key(|(w, h)| (*w as u64) * (*h as u64))
+            .unwrap_or_else(|| {
+                self.loaded
+                    .as_ref()
+                    .map(|l| (l.proxy_w.max(1), l.proxy_h.max(1)))
+                    .unwrap_or((1024, 1024))
+            });
+        let max_dim = rw.max(rh);
+        if max_dim > 2048 {
+            let s = 2048.0 / max_dim as f32;
+            rw = ((rw as f32 * s).round() as u32).max(1);
+            rh = ((rh as f32 * s).round() as u32).max(1);
+        }
+        let insert_at = self
+            .doc
+            .masks
+            .iter()
+            .position(|m| selected_mask_ids.contains(&m.id))
+            .unwrap_or(0);
+        let new_id = self
+            .doc
+            .masks
+            .iter()
+            .map(|mask| mask.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        let combined = if union {
+            rawsuite_develop_core::mask::merge_mask_layers(&checked_masks, new_id, rw, rh)
+        } else {
+            rawsuite_develop_core::mask::intersect_mask_layers(&checked_masks, new_id, rw, rh)
+        };
+        if let Ok(combined) = combined {
+            let removed_ids: Vec<u64> = checked_masks.iter().map(|m| m.id).collect();
+            self.doc.masks.retain(|m| !removed_ids.contains(&m.id));
+            let pos = insert_at.min(self.doc.masks.len());
+            self.doc.masks.insert(pos, combined);
+            for layer in &mut self.doc.layers {
+                let had_any = layer.mask_ids.iter().any(|id| removed_ids.contains(id));
+                for rid in &removed_ids {
+                    layer.remove_mask_id(*rid);
+                }
+                if had_any && !layer.mask_ids.contains(&new_id) {
+                    layer.mask_ids.push(new_id);
+                    if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                        ai.mask_ids = layer.mask_ids.clone();
+                    } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                        ai.mask_ids = layer.mask_ids.clone();
+                    }
+                }
+            }
+            self.mask_editor_selected = Some(new_id);
+            self.mask_paint_mode = false;
+            self.mask_segment_mode = false;
+            self.mask_stroke_active = false;
+            self.sync_legacy_from_layers();
+            let action = if union { "Merge Masks" } else { "Intersect Masks" };
+            self.mark_dirty_and_push_history_labeled(None, Some(action));
+        }
+    }
+
+    fn render_selected_gradient_controls(&mut self, ui: &mut egui::Ui) {
+        let Some(selected_id) = self.mask_editor_selected else {
+            return;
+        };
+        let Some(idx) = self.doc.masks.iter().position(|m| m.id == selected_id) else {
+            return;
+        };
+        if let Some(mut grad) = self.doc.masks[idx].linear_gradient.clone() {
+            ui.label(
+                RichText::new("Drag the green (start) and red (end) handles on the photo.")
+                    .weak()
+                    .size(10.5),
+            );
+            let mut changed = false;
+            let mut stopped = false;
+            ui.horizontal(|ui| {
+                let r1 = ui.add(egui::Slider::new(&mut grad.start[1], 0.0..=1.0).text("Start Y"));
+                changed |= r1.changed();
+                stopped |= r1.drag_stopped();
+            });
+            ui.horizontal(|ui| {
+                let r2 = ui.add(egui::Slider::new(&mut grad.end[1], 0.0..=1.0).text("End Y"));
+                changed |= r2.changed();
+                stopped |= r2.drag_stopped();
+            });
+            if changed {
+                self.doc.masks[idx].linear_gradient = Some(grad);
+                self.mark_dirty_and_push_history(Some("linear_gradient"));
+            }
+            if stopped {
+                self.end_drag_if_any();
+            }
+        } else if let Some(mut rad) = self.doc.masks[idx].radial_gradient.clone() {
+            ui.label(
+                RichText::new("Drag the center or edge handles on the photo.")
+                    .weak()
+                    .size(10.5),
+            );
+            let mut changed = false;
+            let mut stopped = false;
+            let rf = ui.add(egui::Slider::new(&mut rad.feather, 0.0..=1.0).text("Feather"));
+            changed |= rf.changed();
+            stopped |= rf.drag_stopped();
+            if changed {
+                self.doc.masks[idx].radial_gradient = Some(rad);
+                self.mark_dirty_and_push_history(Some("radial_gradient"));
+            }
+            if stopped {
+                self.end_drag_if_any();
             }
         }
     }
@@ -2994,7 +3147,7 @@ impl RawSuiteDevelopApp {
         }
     }
 
-    fn selected_layer_index(&self) -> Option<usize> {
+    pub(super) fn selected_layer_index(&self) -> Option<usize> {
         self.selected_layer_id
             .and_then(|id| self.doc.layers.iter().position(|l| l.id == id))
             .or_else(|| (!self.doc.layers.is_empty()).then_some(0))
@@ -3012,7 +3165,7 @@ impl RawSuiteDevelopApp {
             .position(|l| matches!(l.kind, EditLayerKind::Develop(_)))
     }
 
-    fn selected_layer_mask_ids(&self) -> Vec<u64> {
+    pub(super) fn selected_layer_mask_ids(&self) -> Vec<u64> {
         self.selected_layer_index()
             .map(|idx| self.doc.layers[idx].mask_ids.clone())
             .unwrap_or_default()

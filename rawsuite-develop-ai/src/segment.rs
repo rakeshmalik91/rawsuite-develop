@@ -280,7 +280,7 @@ impl Segmenter {
         rgb: &[f32],
         width: u32,
         height: u32,
-        point_uv: [f32; 2],
+        points_uv: &[[f32; 2]],
         cancel: &AtomicBool,
     ) -> Result<Vec<u8>, String> {
         let pixel_count = (width as usize)
@@ -289,9 +289,11 @@ impl Segmenter {
         if width == 0 || height == 0 || rgb.len() != pixel_count.saturating_mul(3) {
             return Err("Segmentation received an invalid RGB image".into());
         }
-        if point_uv
-            .iter()
-            .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+        if points_uv.is_empty()
+            || points_uv.iter().any(|pt| {
+                pt.iter()
+                    .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+            })
         {
             return Err("Segmentation point is outside the image".into());
         }
@@ -373,15 +375,21 @@ impl Segmenter {
         ))
         .map_err(|error| format!("Unable to prepare cached segmentation embeddings: {error}"))?;
 
-        let coords = [
-            point_uv[0] * width as f32 * (resized_width as f32 / width as f32),
-            point_uv[1] * height as f32 * (resized_height as f32 / height as f32),
-            0.0,
-            0.0,
-        ];
-        let points = Tensor::from_array(([1_usize, 2, 2], coords.to_vec().into_boxed_slice()))
+        let prompt_count = points_uv.len() + 1;
+        let mut coords = Vec::with_capacity(prompt_count * 2);
+        let mut labels_vec = Vec::with_capacity(prompt_count);
+        for pt in points_uv {
+            coords.push(pt[0] * resized_width as f32);
+            coords.push(pt[1] * resized_height as f32);
+            labels_vec.push(1.0_f32);
+        }
+        // SAM decoders expect a trailing padding point with label -1.
+        coords.push(0.0);
+        coords.push(0.0);
+        labels_vec.push(-1.0_f32);
+        let points = Tensor::from_array(([1_usize, prompt_count, 2], coords.into_boxed_slice()))
             .map_err(|error| format!("Unable to prepare segmentation point: {error}"))?;
-        let labels = Tensor::from_array(([1_usize, 2], vec![1.0_f32, -1.0].into_boxed_slice()))
+        let labels = Tensor::from_array(([1_usize, prompt_count], labels_vec.into_boxed_slice()))
             .map_err(|error| format!("Unable to prepare segmentation labels: {error}"))?;
         let mask_input = Tensor::from_array((
             [1_usize, 1, MODEL_MASK_INPUT_SIZE, MODEL_MASK_INPUT_SIZE],
@@ -453,13 +461,13 @@ pub fn segment_point_linear_rgb(
     point_uv: [f32; 2],
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
-    segment_point_linear_rgb_with_ep(
+    segment_points_linear_rgb_with_ep(
         encoder_path,
         decoder_path,
         rgb,
         width,
         height,
-        point_uv,
+        &[point_uv],
         true,
         cancel,
     )
@@ -473,6 +481,50 @@ pub fn segment_point_linear_rgb_with_ep(
     width: u32,
     height: u32,
     point_uv: [f32; 2],
+    allow_directml: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    segment_points_linear_rgb_with_ep(
+        encoder_path,
+        decoder_path,
+        rgb,
+        width,
+        height,
+        &[point_uv],
+        allow_directml,
+        cancel,
+    )
+}
+
+pub fn segment_points_linear_rgb(
+    encoder_path: &Path,
+    decoder_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    points_uv: &[[f32; 2]],
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    segment_points_linear_rgb_with_ep(
+        encoder_path,
+        decoder_path,
+        rgb,
+        width,
+        height,
+        points_uv,
+        true,
+        cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn segment_points_linear_rgb_with_ep(
+    encoder_path: &Path,
+    decoder_path: &Path,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    points_uv: &[[f32; 2]],
     allow_directml: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, String> {
@@ -493,7 +545,7 @@ pub fn segment_point_linear_rgb_with_ep(
         .as_mut()
         .expect("segmenter initialized")
         .1
-        .segment(rgb, width, height, point_uv, cancel)
+        .segment(rgb, width, height, points_uv, cancel)
 }
 
 pub fn segment_semantic_linear_rgb(
@@ -778,5 +830,37 @@ mod tests {
         )
         .expect("CPU semantic segmentation");
         assert_eq!(semantic_cov.len(), 128 * 96);
+    }
+
+    #[test]
+    fn segmentation_model_supports_multi_point_path_prompt() {
+        let resources = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("rawsuite-develop-app")
+            .join("resources")
+            .join("ai");
+        let encoder = resources.join(SEGMENTATION_ENCODER_FILE);
+        let decoder = resources.join(SEGMENTATION_DECODER_FILE);
+
+        let mut image = vec![0.0_f32; 128 * 96 * 3];
+        for y in 24..72 {
+            for x in 24..104 {
+                let pixel = (y * 128 + x) * 3;
+                image[pixel..pixel + 3].copy_from_slice(&[0.85, 0.25, 0.15]);
+            }
+        }
+        let path_points = [[0.25, 0.5], [0.4, 0.5], [0.55, 0.5], [0.75, 0.5]];
+        let mask = segment_points_linear_rgb(
+            &encoder,
+            &decoder,
+            &image,
+            128,
+            96,
+            &path_points,
+            &AtomicBool::new(false),
+        )
+        .expect("multi-point path segmentation");
+        assert_eq!(mask.len(), 128 * 96);
+        assert!(mask.iter().any(|&v| v > 128));
     }
 }
