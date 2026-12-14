@@ -323,7 +323,12 @@ pub fn apply_develop_to_linear_rgb(
 
         let shadow_weight = 1.0 - smoothstep(-2.5, 0.85, ev);
         let highlight_weight = smoothstep(0.25, 2.8, ev);
-        let sh_mul = 2.0_f32.powf(shadows * 0.75 * shadow_weight)
+        let shadow_ev = if shadows >= 0.0 {
+            shadows * 2.25
+        } else {
+            shadows * 0.75
+        };
+        let sh_mul = 2.0_f32.powf(shadow_ev * shadow_weight)
             * 2.0_f32.powf(highlights * 0.75 * highlight_weight);
         let white_weight = smoothstep(1.6, 3.8, ev);
         let wh_mul = (1.0 + whites * 0.35 * white_weight).max(0.0);

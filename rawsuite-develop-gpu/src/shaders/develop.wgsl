@@ -34,7 +34,7 @@ struct DevelopUniforms {
     rot_center_y: f32,
     focus_peaking: u32,
     texture: f32,
-    structure: f32,
+    clarity_radius: f32,
     grain: f32,
     vignette: f32,
     scale_x: f32,
@@ -46,8 +46,8 @@ struct DevelopUniforms {
     render_width: u32,
     render_height: u32,
     color_grain: f32,
-    _pad_u1: u32,
-    _pad_u2: u32,
+    sharpen_radius: f32,
+    texture_radius: f32,
     tone_curve_lut: array<vec4<f32>, 64>,
 }
 
@@ -138,9 +138,11 @@ fn apply_tone_shaping(rgb_in: vec3<f32>) -> vec3<f32> {
     }
 
     // Shadows taper off by +0.85 EV (~0.324 linear) so well-lit areas and bright sky stay untouched.
+    // Positive Shadows reaches +2.25 EV (~4.76x) in deep shadows to match LRC-style backlit recovery.
     let shadow_weight = 1.0 - smoothstep(-2.5, 0.85, ev);
     let highlight_weight = smoothstep(0.25, 2.8, ev);
-    rgb *= exp2(u.shadows * 0.75 * shadow_weight);
+    let shadow_ev = select(u.shadows * 0.75, u.shadows * 2.25, u.shadows >= 0.0);
+    rgb *= exp2(shadow_ev * shadow_weight);
     rgb *= exp2(u.highlights * 0.75 * highlight_weight);
 
     let white_weight = smoothstep(1.6, 3.8, ev);
@@ -288,10 +290,11 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Luminance-only capture + user sharpening in scene-linear XYZ (preserves exact hue/chroma)
     let total_sharpen = 0.35 + u.sharpen * 1.6;
     if (total_sharpen > 0.001) {
-        let n0 = sample_xyz_offset(gid.x, gid.y, -1.0,  0.0);
-        let n1 = sample_xyz_offset(gid.x, gid.y,  1.0,  0.0);
-        let n2 = sample_xyz_offset(gid.x, gid.y,  0.0, -1.0);
-        let n3 = sample_xyz_offset(gid.x, gid.y,  0.0,  1.0);
+        let sr = clamp(u.sharpen_radius, 0.5, 3.0);
+        let n0 = sample_xyz_offset(gid.x, gid.y, -sr,  0.0);
+        let n1 = sample_xyz_offset(gid.x, gid.y,  sr,  0.0);
+        let n2 = sample_xyz_offset(gid.x, gid.y,  0.0, -sr);
+        let n3 = sample_xyz_offset(gid.x, gid.y,  0.0,  sr);
         let blur_y = (n0.y + n1.y + n2.y + n3.y) * 0.25;
         let y = xyz.y;
         if (y > 1e-5) {
@@ -314,41 +317,32 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Stage 7: Exposure
     working *= u.exposure_mul;
 
-    // Texture: fine detail contrast (8-tap isotropic). Structure: broader local contrast (8-tap isotropic).
-    if (abs(u.texture) > 0.001 || abs(u.structure) > 0.001) {
-        let luma_c = dot(working, vec3<f32>(0.2627, 0.6780, 0.0593));
+    // Texture: edge-aware (bilateral-weighted in log-luma) surface detail contrast without halos.
+    if (abs(u.texture) > 0.001) {
+        let luma_w = vec3<f32>(0.2627, 0.6780, 0.0593);
+        let luma_c = dot(working, luma_w);
         if (luma_c > 1e-5) {
-            let luma_w = vec3<f32>(0.2627, 0.6780, 0.0593);
-            if (abs(u.texture) > 0.001) {
-                let r = 1.25;
-                let d = 0.884;
-                let fine_avg = (
-                    (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -r) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0,  r) * u.exposure_mul, luma_w)) * 0.15
-                  + (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d, -d) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d, -d) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d,  d) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d,  d) * u.exposure_mul, luma_w)) * 0.10
-                );
-                let delta = (luma_c - fine_avg) * u.texture * 1.2;
-                working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
+            let r = clamp(u.texture_radius, 0.5, 6.0);
+            let d = r * 0.7071;
+            let inv_2sig2 = 1.0 / (2.0 * 0.65 * 0.65);
+            let offsets = array<vec2<f32>, 8>(
+                vec2<f32>(-r, 0.0), vec2<f32>(r, 0.0), vec2<f32>(0.0, -r), vec2<f32>(0.0, r),
+                vec2<f32>(-d, -d),  vec2<f32>(d, -d),  vec2<f32>(-d, d),   vec2<f32>(d, d)
+            );
+            let spatial_w = array<f32, 8>(0.15, 0.15, 0.15, 0.15, 0.10, 0.10, 0.10, 0.10);
+            var sum_l = 0.0;
+            var sum_w = 0.0;
+            for (var i = 0; i < 8; i = i + 1) {
+                let off = offsets[i];
+                let n_l = max(dot(wb_mat * sample_xyz_offset(gid.x, gid.y, off.x, off.y) * u.exposure_mul, luma_w), 1e-5);
+                let diff_ev = log2(n_l / luma_c);
+                let w = spatial_w[i] * exp(-(diff_ev * diff_ev) * inv_2sig2);
+                sum_l += n_l * w;
+                sum_w += w;
             }
-            if (abs(u.structure) > 0.001) {
-                let r = 6.0;
-                let d = 4.243;
-                let broad_avg = (
-                    (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0, -r) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, 0.0,  r) * u.exposure_mul, luma_w)) * 0.15
-                  + (dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d, -d) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d, -d) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y, -d,  d) * u.exposure_mul, luma_w)
-                   + dot(wb_mat * sample_xyz_offset(gid.x, gid.y,  d,  d) * u.exposure_mul, luma_w)) * 0.10
-                );
-                let delta = (luma_c - broad_avg) * u.structure * 0.8;
+            if (sum_w > 1e-5) {
+                let fine_avg = sum_l / sum_w;
+                let delta = (luma_c - fine_avg) * u.texture * 1.25;
                 working = max(working * max((luma_c + delta) / luma_c, 0.0), vec3<f32>(0.0));
             }
         }
@@ -356,8 +350,8 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Clarity: local midtone contrast via 8-tap isotropic neighborhood luminance
     if (abs(u.clarity) > 0.001) {
-        let r = 3.5;
-        let d = 2.475;
+        let r = clamp(u.clarity_radius, 1.5, 12.0);
+        let d = r * 0.7071;
         let local_avg = (
             (wb_mat * sample_xyz_offset(gid.x, gid.y, -r, 0.0) * u.exposure_mul
            + wb_mat * sample_xyz_offset(gid.x, gid.y,  r, 0.0) * u.exposure_mul

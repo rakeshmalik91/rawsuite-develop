@@ -611,7 +611,9 @@ impl RawSuiteDevelopApp {
                 || dev_snapshot.sharpen.abs() > 1e-3
                 || dev_snapshot.denoise.abs() > 1e-3
                 || dev_snapshot.texture.abs() > 1e-3
-                || dev_snapshot.structure.abs() > 1e-3
+                || (dev_snapshot.sharpen_radius - 1.0).abs() > 1e-3
+                || (dev_snapshot.texture_radius - 2.0).abs() > 1e-3
+                || (dev_snapshot.clarity_radius - 3.5).abs() > 1e-3
                 || dev_snapshot.grain.abs() > 1e-3
                 || dev_snapshot.color_grain.abs() > 1e-3
                 || dev_snapshot.vignette.abs() > 1e-3;
@@ -1430,21 +1432,42 @@ impl RawSuiteDevelopApp {
                 self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
                     &mut d.clarity
                 });
+                self.slider_f32(
+                    ui,
+                    "Clarity Radius",
+                    "clarity_radius",
+                    1.5..=12.0,
+                    3.5,
+                    |d| &mut d.clarity_radius,
+                );
                 self.slider_f32(ui, "Dehaze", "dehaze", -100.0..=100.0, 0.0, |d| {
                     &mut d.dehaze
                 });
                 self.slider_f32(ui, "Sharpen", "sharpen", 0.0..=100.0, 0.0, |d| {
                     &mut d.sharpen
                 });
+                self.slider_f32(
+                    ui,
+                    "Sharpen Radius",
+                    "sharpen_radius",
+                    0.5..=3.0,
+                    1.0,
+                    |d| &mut d.sharpen_radius,
+                );
                 self.slider_f32(ui, "Denoise", "denoise", 0.0..=200.0, 0.0, |d| {
                     &mut d.denoise
                 });
                 self.slider_f32(ui, "Texture", "texture", -100.0..=100.0, 0.0, |d| {
                     &mut d.texture
                 });
-                self.slider_f32(ui, "Structure", "structure", -100.0..=100.0, 0.0, |d| {
-                    &mut d.structure
-                });
+                self.slider_f32(
+                    ui,
+                    "Texture Radius",
+                    "texture_radius",
+                    0.5..=6.0,
+                    2.0,
+                    |d| &mut d.texture_radius,
+                );
                 self.slider_f32(ui, "Grain", "grain", 0.0..=200.0, 0.0, |d| {
                     &mut d.grain
                 });

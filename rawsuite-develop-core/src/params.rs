@@ -267,6 +267,9 @@ pub struct DevelopParams {
     /// Unsharp mask sharpening (0..=100).
     #[serde(default)]
     pub sharpen: f32,
+    /// Sharpening radius in pixels (0.5..=3.0, defaults to 1.0).
+    #[serde(default = "default_sharpen_radius")]
+    pub sharpen_radius: f32,
     /// Edge-preserving noise reduction (0..=100).
     #[serde(default)]
     pub denoise: f32,
@@ -279,7 +282,13 @@ pub struct DevelopParams {
     /// Fine-scale local detail contrast (-100..=100).
     #[serde(default)]
     pub texture: f32,
-    /// Medium-scale local contrast (-100..=100).
+    /// Texture detail radius in pixels (0.5..=6.0, defaults to 2.0).
+    #[serde(default = "default_texture_radius")]
+    pub texture_radius: f32,
+    /// Clarity local contrast radius in pixels (1.5..=12.0, defaults to 3.5).
+    #[serde(default = "default_clarity_radius")]
+    pub clarity_radius: f32,
+    /// Legacy medium-scale local contrast (-100..=100); kept for backward-compatible sidecar loading.
     #[serde(default)]
     pub structure: f32,
     /// Monochromatic film grain amount (0..=200).
@@ -294,6 +303,18 @@ pub struct DevelopParams {
     /// Display-referred tone curve control points in `[0..1, 0..1]`.
     #[serde(default = "default_tone_curve")]
     pub tone_curve: Vec<[f32; 2]>,
+}
+
+pub fn default_sharpen_radius() -> f32 {
+    1.0
+}
+
+pub fn default_texture_radius() -> f32 {
+    2.0
+}
+
+pub fn default_clarity_radius() -> f32 {
+    3.5
 }
 
 impl Default for DevelopParams {
@@ -311,10 +332,13 @@ impl Default for DevelopParams {
             clarity: 0.0,
             dehaze: 0.0,
             sharpen: 0.0,
+            sharpen_radius: default_sharpen_radius(),
             denoise: 0.0,
             ai_denoise: AiDenoiseParams::default(),
             ai_sharpen: AiSharpenParams::default(),
             texture: 0.0,
+            texture_radius: default_texture_radius(),
+            clarity_radius: default_clarity_radius(),
             structure: 0.0,
             grain: 0.0,
             color_grain: 0.0,
@@ -343,8 +367,14 @@ pub fn combine_develop_params(global: &DevelopParams, delta: &DevelopParams) -> 
     out.clarity = (global.clarity + delta.clarity).clamp(-100.0, 100.0);
     out.dehaze = (global.dehaze + delta.dehaze).clamp(-100.0, 100.0);
     out.sharpen = (global.sharpen + delta.sharpen).clamp(0.0, 100.0);
+    out.sharpen_radius =
+        (global.sharpen_radius + (delta.sharpen_radius - default_sharpen_radius())).clamp(0.5, 3.0);
     out.denoise = (global.denoise + delta.denoise).clamp(0.0, 200.0);
     out.texture = (global.texture + delta.texture).clamp(-100.0, 100.0);
+    out.texture_radius =
+        (global.texture_radius + (delta.texture_radius - default_texture_radius())).clamp(0.5, 6.0);
+    out.clarity_radius =
+        (global.clarity_radius + (delta.clarity_radius - default_clarity_radius())).clamp(1.5, 12.0);
     out.structure = (global.structure + delta.structure).clamp(-100.0, 100.0);
     out.grain = (global.grain + delta.grain).clamp(0.0, 200.0);
     out.color_grain = (global.color_grain + delta.color_grain).clamp(0.0, 100.0);

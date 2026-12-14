@@ -47,7 +47,7 @@ pub struct DevelopUniforms {
     pub rot_center_y: f32,
     pub focus_peaking: u32,
     pub texture: f32,
-    pub structure: f32,
+    pub clarity_radius: f32,
     pub grain: f32,
     pub vignette: f32,
     pub scale_x: f32,
@@ -59,8 +59,8 @@ pub struct DevelopUniforms {
     pub render_width: u32,
     pub render_height: u32,
     pub color_grain: f32,
-    pub _pad_u1: u32,
-    pub _pad_u2: u32,
+    pub sharpen_radius: f32,
+    pub texture_radius: f32,
     pub tone_curve_lut: [[f32; 4]; 64],
 }
 
@@ -161,7 +161,7 @@ impl DevelopUniforms {
             rot_center_y: crop_rect[1] + crop_rect[3] * 0.5,
             focus_peaking: 0,
             texture: (develop.texture / 100.0).clamp(-1.0, 1.0),
-            structure: (develop.structure / 100.0).clamp(-1.0, 1.0),
+            clarity_radius: develop.clarity_radius.clamp(1.5, 12.0),
             grain: (develop.grain / 100.0).clamp(0.0, 2.0),
             vignette: (develop.vignette / 100.0).clamp(-1.0, 1.0),
             scale_x: crop.scale_x.clamp(0.5, 2.0),
@@ -173,8 +173,8 @@ impl DevelopUniforms {
             render_width: out_width,
             render_height: out_height,
             color_grain: (develop.color_grain / 100.0).clamp(0.0, 1.0),
-            _pad_u1: 0,
-            _pad_u2: 0,
+            sharpen_radius: develop.sharpen_radius.clamp(0.5, 3.0),
+            texture_radius: develop.texture_radius.clamp(0.5, 6.0),
             tone_curve_lut,
         }
     }
@@ -1017,7 +1017,9 @@ mod tests {
             sharpen: 50.0,
             denoise: 30.0,
             texture: 25.0,
-            structure: -35.0,
+            sharpen_radius: 1.75,
+            texture_radius: 3.25,
+            clarity_radius: 5.5,
             grain: 45.0,
             vignette: -20.0,
             ..Default::default()
@@ -1039,7 +1041,9 @@ mod tests {
         assert!((uncropped.sharpen - 0.5).abs() < 1e-5);
         assert!((uncropped.denoise - 0.3).abs() < 1e-5);
         assert!((uncropped.texture - 0.25).abs() < 1e-5);
-        assert!((uncropped.structure - (-0.35)).abs() < 1e-5);
+        assert!((uncropped.sharpen_radius - 1.75).abs() < 1e-5);
+        assert!((uncropped.texture_radius - 3.25).abs() < 1e-5);
+        assert!((uncropped.clarity_radius - 5.5).abs() < 1e-5);
         assert!((uncropped.grain - 0.45).abs() < 1e-5);
         assert!((uncropped.vignette - (-0.2)).abs() < 1e-5);
 
