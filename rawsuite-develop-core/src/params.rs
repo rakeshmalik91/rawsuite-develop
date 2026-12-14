@@ -723,6 +723,16 @@ pub struct AppSettings {
     /// `None` (never customized) means all supported extensions.
     #[serde(default)]
     pub associated_extensions: Option<Vec<String>>,
+    /// Opacity (`0.2..=1.0`, defaults to `0.50`) for floating panels and overlays in fullscreen mode.
+    #[serde(default = "default_fullscreen_panel_opacity")]
+    pub fullscreen_panel_opacity: f32,
+}
+
+/// Default opacity (`0.50` = 50% transparency) for fullscreen floating panels.
+pub const DEFAULT_FULLSCREEN_PANEL_OPACITY: f32 = 0.50;
+
+fn default_fullscreen_panel_opacity() -> f32 {
+    DEFAULT_FULLSCREEN_PANEL_OPACITY
 }
 
 fn default_ai_denoise_model_id() -> String {
@@ -752,6 +762,7 @@ impl Default for AppSettings {
             auto_check_updates: true,
             last_update_check_unix: 0,
             associated_extensions: None,
+            fullscreen_panel_opacity: default_fullscreen_panel_opacity(),
         }
     }
 }

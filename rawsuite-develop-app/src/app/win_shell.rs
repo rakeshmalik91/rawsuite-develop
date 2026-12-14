@@ -651,3 +651,27 @@ mod ole_dnd {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_sz_roundtrip_and_cleanup() {
+        let root = format!(r"Software\RawSuiteDevelopTest_{}", std::process::id());
+        let child = format!(r"{root}\Capabilities\FileAssociations");
+        reg_delete_tree(&root);
+
+        reg_write_sz(&root, None, "RawSuite: Develop").expect("write default value");
+        reg_write_sz(&child, Some(".arw"), DEV_PROG_ID).expect("write named value");
+
+        assert_eq!(reg_read_sz(&root, None).as_deref(), Some("RawSuite: Develop"));
+        assert_eq!(reg_read_sz(&child, Some(".arw")).as_deref(), Some(DEV_PROG_ID));
+
+        reg_delete_value(&child, ".arw");
+        assert_eq!(reg_read_sz(&child, Some(".arw")), None);
+
+        reg_delete_tree(&root);
+        assert_eq!(reg_read_sz(&root, None), None);
+    }
+}

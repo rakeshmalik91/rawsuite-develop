@@ -510,6 +510,8 @@ enum SettingsTab {
     Develop,
     Ai,
     Performance,
+    FileAssociations,
+    Updates,
 }
 
 enum FolderMsg {
@@ -3558,6 +3560,7 @@ impl eframe::App for RawSuiteDevelopApp {
                 .default_pos(ctx.content_rect().center() - settings_size * 0.5)
                 .default_size(settings_size)
                 .min_size(Vec2::new(580.0, 340.0))
+                .max_width((ctx.content_rect().width() - 32.0).max(580.0))
                 .show(&ctx, |ui| {
                     ui.set_min_size(Vec2::new(640.0, 380.0));
                     let mut changed = false;
@@ -3585,6 +3588,8 @@ impl eframe::App for RawSuiteDevelopApp {
                                 (SettingsTab::Develop, "Develop"),
                                 (SettingsTab::Ai, "AI Denoise / Sharpen"),
                                 (SettingsTab::Performance, "Performance"),
+                                (SettingsTab::FileAssociations, "File Associations"),
+                                (SettingsTab::Updates, "Updates"),
                             ] {
                                 let selected = self.settings_tab == tab;
                                 let btn = egui::Button::new(
@@ -3617,7 +3622,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                 egui::ScrollArea::vertical()
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                                        ui.set_width(ui.available_width() - 8.0);
+                                        ui.set_max_width((right_w - 16.0).max(400.0));
                                         match self.settings_tab {
                                             SettingsTab::General => {
                                                 ui.label(RichText::new("General").strong().size(18.0));
@@ -3688,12 +3693,53 @@ impl eframe::App for RawSuiteDevelopApp {
                                                 ui.add_space(8.0);
                                                 card_frame().show(ui, |ui| {
                                                     ui.set_width(ui.available_width());
-                                                    ui.label(RichText::new("Windows Explorer Integration").strong().size(13.0));
+                                                    ui.label(RichText::new("Fullscreen Floating Panel Opacity").strong().size(13.0));
+                                                    ui.label(RichText::new("Transparency for floating panels and overlays in fullscreen mode.").size(11.5).weak());
                                                     ui.add_space(4.0);
+                                                    let mut opacity_pct =
+                                                        (self.settings.fullscreen_panel_opacity.clamp(0.2, 1.0)
+                                                            * 100.0)
+                                                            .round();
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .add(
+                                                                egui::Slider::new(
+                                                                    &mut opacity_pct,
+                                                                    20.0..=100.0,
+                                                                )
+                                                                .step_by(5.0)
+                                                                .suffix("%"),
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            self.settings.fullscreen_panel_opacity =
+                                                                (opacity_pct / 100.0).clamp(0.2, 1.0);
+                                                            changed = true;
+                                                        }
+                                                        if (self.settings.fullscreen_panel_opacity
+                                                            - rawsuite_develop_core::DEFAULT_FULLSCREEN_PANEL_OPACITY)
+                                                            .abs()
+                                                            > 0.005
+                                                            && ui.small_button("Reset").clicked()
+                                                        {
+                                                            self.settings.fullscreen_panel_opacity =
+                                                                rawsuite_develop_core::DEFAULT_FULLSCREEN_PANEL_OPACITY;
+                                                            changed = true;
+                                                        }
+                                                    });
+                                                });
+                                            }
+                                            SettingsTab::FileAssociations => {
+                                                ui.label(RichText::new("File Associations").strong().size(18.0));
+                                                ui.label(RichText::new("Configure Windows Explorer integration and default file-type handlers.").size(12.0).weak());
+                                                ui.add_space(12.0);
+
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
                                                     ui.label(RichText::new("File Types").strong().size(13.0));
                                                     ui.label(
                                                         RichText::new(
-                                                            "Checked types open in RawSuite: Develop by default and show \"Edit in RawSuite: Develop\" in the Explorer context menu. Changes apply immediately.",
+                                                            "Checked types register RawSuite: Develop in Windows (Open With, Default Apps, and \"Edit in RawSuite: Develop\" in Explorer's right-click menu). Changes apply immediately.",
                                                         )
                                                         .size(11.5)
                                                         .weak(),
@@ -3701,7 +3747,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     let selected_before = self.effective_associated_exts();
                                                     let mut selected = selected_before.clone();
                                                     egui::ScrollArea::vertical()
-                                                        .max_height(180.0)
+                                                        .max_height(220.0)
                                                         .auto_shrink([false, true])
                                                         .show(ui, |ui| {
                                                             for &(group_name, exts) in win_shell::FILE_TYPE_GROUPS
@@ -3739,7 +3785,14 @@ impl eframe::App for RawSuiteDevelopApp {
                                                                 });
                                                             }
                                                         });
-                                                    if selected != selected_before {
+                                                    ui.add_space(6.0);
+                                                    let apply_clicked = ui
+                                                        .button("Apply to Windows")
+                                                        .on_hover_text(
+                                                            "Re-write the checked file-type associations and context-menu entries to Windows.",
+                                                        )
+                                                        .clicked();
+                                                    if selected != selected_before || apply_clicked {
                                                         let ordered: Vec<String> = win_shell::all_supported_exts()
                                                             .into_iter()
                                                             .filter(|ext| selected.iter().any(|e| e == ext))
@@ -3758,8 +3811,15 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             Err(err) => self.show_toast(err, true),
                                                         }
                                                     }
-                                                    ui.add_space(8.0);
-                                                    ui.label(RichText::new("Software Updates").strong().size(13.0));
+                                                });
+                                            }
+                                            SettingsTab::Updates => {
+                                                ui.label(RichText::new("Software Updates").strong().size(18.0));
+                                                ui.label(RichText::new("Check for new RawSuite: Develop releases and install updates.").size(12.0).weak());
+                                                ui.add_space(12.0);
+
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
                                                     if ui
                                                         .checkbox(
                                                             &mut self.settings.auto_check_updates,
@@ -3772,6 +3832,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     {
                                                         changed = true;
                                                     }
+                                                    ui.add_space(6.0);
                                                     ui.horizontal(|ui| {
                                                         if ui
                                                             .add_enabled(!self.update_busy, egui::Button::new("Check for updates now"))
@@ -3788,6 +3849,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         }
                                                     });
                                                     if !self.update_status.is_empty() {
+                                                        ui.add_space(6.0);
                                                         ui.label(
                                                             RichText::new(&self.update_status)
                                                                 .size(11.5)
