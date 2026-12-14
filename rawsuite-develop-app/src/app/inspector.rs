@@ -1432,7 +1432,7 @@ impl RawSuiteDevelopApp {
                 self.slider_f32(ui, "Clarity", "clarity", -100.0..=100.0, 0.0, |d| {
                     &mut d.clarity
                 });
-                self.slider_f32(
+                self.indented_slider_f32(
                     ui,
                     "Clarity Radius",
                     "clarity_radius",
@@ -1446,7 +1446,7 @@ impl RawSuiteDevelopApp {
                 self.slider_f32(ui, "Sharpen", "sharpen", 0.0..=100.0, 0.0, |d| {
                     &mut d.sharpen
                 });
-                self.slider_f32(
+                self.indented_slider_f32(
                     ui,
                     "Sharpen Radius",
                     "sharpen_radius",
@@ -1460,7 +1460,7 @@ impl RawSuiteDevelopApp {
                 self.slider_f32(ui, "Texture", "texture", -100.0..=100.0, 0.0, |d| {
                     &mut d.texture
                 });
-                self.slider_f32(
+                self.indented_slider_f32(
                     ui,
                     "Texture Radius",
                     "texture_radius",
@@ -2905,6 +2905,29 @@ impl RawSuiteDevelopApp {
                 self.mark_dirty_and_push_history_labeled(None, Some("Reset Tone Curve"));
             }
         });
+    }
+
+    pub(super) fn indented_slider_f32(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        group: &str,
+        range: std::ops::RangeInclusive<f32>,
+        default_val: f32,
+        accessor: impl Fn(&mut DevelopParams) -> &mut f32,
+    ) {
+        let resp = ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.spacing_mut().slider_width = (ui.spacing().slider_width - 16.0).max(30.0);
+            self.slider_f32(ui, label, group, range, default_val, accessor);
+        });
+        let rect = resp.response.rect;
+        let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+        ui.painter().vline(
+            rect.left() + 6.0,
+            (rect.top() + 2.0)..=(rect.bottom() - 2.0),
+            stroke,
+        );
     }
 
     pub(super) fn slider_f32(

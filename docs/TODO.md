@@ -42,7 +42,8 @@
 
 - [ ] linux/macos support
   - [x] create plan doc 
-  - [ ] implement
+  - [ ] implement & add ci
+  - [ ] create linux/macos release
 
 ### 06-12-2026
 - [x] SCUNet-GAN seems best for 6000x4000 low light, but taking >10 min for export. to check if can be improved - SCUNet-GAN with DirectML (allow_directml = true) and confirmed it crashes inside DirectML (STATUS_ACCESS_VIOLATION / 0xc0000005), so CPU execution remains required - TO CHECK WHY
