@@ -85,9 +85,9 @@ impl RawSuiteDevelopApp {
                             if touch_button(
                                 ui,
                                 if self.crop_mode {
-                                    "Finish Crop"
+                                    "Finish Crop [C]"
                                 } else {
-                                    "Crop"
+                                    "Crop [C]"
                                 },
                                 true,
                             )
@@ -107,7 +107,7 @@ impl RawSuiteDevelopApp {
 
                             let filmstrip_toggled = toggle_panel_button(
                                 ui,
-                                "Filmstrip",
+                                "Filmstrip [B]",
                                 &mut self.ui_state.fullscreen_panels.filmstrip.open,
                             );
                             if filmstrip_toggled && self.ui_state.fullscreen_panels.filmstrip.open
@@ -116,11 +116,11 @@ impl RawSuiteDevelopApp {
                             }
                             if toggle_panel_button(
                                 ui,
-                                "Folders",
+                                "Folders [O]",
                                 &mut self.ui_state.fullscreen_panels.folders.open,
                             ) || toggle_panel_button(
                                 ui,
-                                "Develop",
+                                "Develop [I]",
                                 &mut self.ui_state.fullscreen_panels.inspector.open,
                             ) || filmstrip_toggled
                                 || toggle_panel_button(
@@ -154,6 +154,29 @@ impl RawSuiteDevelopApp {
             if self.ui_state.fullscreen_panels.controls_collapsed != new_collapsed {
                 self.ui_state.fullscreen_panels.controls_collapsed = new_collapsed;
                 self.ui_state_dirty = true;
+            }
+            if new_collapsed {
+                let active_name = self
+                    .selected_idx
+                    .and_then(|idx| self.filmstrip.get(idx))
+                    .map(|item| item.filename.as_str())
+                    .unwrap_or("No image selected");
+                egui::Area::new(egui::Id::unique("develop_fullscreen_controls_filename"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(Pos2::new(rect.left(), rect.bottom() + 4.0))
+                    .show(ctx, |ui| {
+                        egui::Frame::new()
+                            .fill(Color32::from_rgba_unmultiplied(12, 16, 25, overlay_alpha))
+                            .stroke(Stroke::new(
+                                1.0,
+                                Color32::from_rgba_unmultiplied(56, 70, 92, overlay_alpha),
+                            ))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(egui::Margin::symmetric(8, 4))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(active_name).size(13.0).strong());
+                            });
+                    });
             }
         }
     }
@@ -342,11 +365,11 @@ fn touch_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response
 }
 
 fn toggle_panel_button(ui: &mut egui::Ui, label: &str, open: &mut bool) -> bool {
-    let response = ui.add_sized(
-        Vec2::new(92.0, 56.0),
+    let response = ui.add(
         egui::Button::new(RichText::new(label).size(15.0).strong())
             .selected(*open)
-            .corner_radius(CornerRadius::same(10)),
+            .corner_radius(CornerRadius::same(10))
+            .min_size(Vec2::new(92.0, 56.0)),
     );
     if response.clicked() {
         *open = !*open;

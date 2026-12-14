@@ -182,6 +182,35 @@ impl RawSuiteDevelopApp {
                 self.pan = Vec2::ZERO;
                 self.ui_state_dirty = true;
             }
+            if self.is_fullscreen
+                && !i.modifiers.command
+                && !i.modifiers.alt
+                && !i.modifiers.shift
+            {
+                if i.key_pressed(egui::Key::B) {
+                    self.ui_state.fullscreen_panels.filmstrip.open =
+                        !self.ui_state.fullscreen_panels.filmstrip.open;
+                    if self.ui_state.fullscreen_panels.filmstrip.open {
+                        self.scroll_filmstrip_to_selected = true;
+                    }
+                    self.ui_state_dirty = true;
+                }
+                if i.key_pressed(egui::Key::O) {
+                    self.ui_state.fullscreen_panels.folders.open =
+                        !self.ui_state.fullscreen_panels.folders.open;
+                    self.ui_state_dirty = true;
+                }
+                if i.key_pressed(egui::Key::I) {
+                    self.ui_state.fullscreen_panels.inspector.open =
+                        !self.ui_state.fullscreen_panels.inspector.open;
+                    self.ui_state_dirty = true;
+                }
+                if i.key_pressed(egui::Key::W) {
+                    self.ui_state.fullscreen_panels.tabs.open =
+                        !self.ui_state.fullscreen_panels.tabs.open;
+                    self.ui_state_dirty = true;
+                }
+            }
             if i.key_pressed(egui::Key::ArrowRight) {
                 step_delta = Some(1);
             } else if i.key_pressed(egui::Key::ArrowLeft) {

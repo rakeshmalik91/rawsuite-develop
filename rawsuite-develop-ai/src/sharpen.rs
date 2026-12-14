@@ -43,7 +43,7 @@ pub const NAFNET_REDS_MODEL_SHA256: &str =
 
 const SHARPEN_TILE_SIZE: usize = 768;
 const SHARPEN_GPU_TILE_SIZE: usize = 512;
-const SHARPEN_TILE_OVERLAP: usize = 32;
+const SHARPEN_TILE_OVERLAP: usize = 64;
 
 struct Sharpener {
     session: Session,

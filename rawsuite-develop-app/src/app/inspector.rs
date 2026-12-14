@@ -18,6 +18,15 @@ impl RawSuiteDevelopApp {
             ui.add_space(6.0);
             // EXIF & Performance telemetry
             if let Some(loaded) = &self.loaded {
+                let file_name = loaded
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default();
+                if !file_name.is_empty() {
+                    ui.label(RichText::new(file_name.as_ref()).strong().size(12.0))
+                        .on_hover_text(loaded.path.display().to_string());
+                }
                 let m = &loaded.raw.metadata;
                 let cam = format!("{} {}", m.camera_make, m.camera_model).trim().to_string();
                 ui.label(RichText::new(if cam.is_empty() { "Unknown Camera".into() } else { cam }).strong().size(12.0));

@@ -441,15 +441,40 @@ impl RawDecoder for RawlerDecoder {
         };
 
         // Run rawler up to calibrated linear sRGB (omitting sRGB gamma OETF so pixels stay linear).
-        let develop = RawDevelop::new_with(&[
-            ProcessingStep::Rescale,
+        // Scale black/white levels without clamping negative read noise to 0.0 before Demosaic/WB:
+        // at high ISO, zero-clipping before WB multiplies R/B noise by ~2x relative to G and bakes
+        // a purple/magenta floor into dark shadows (which AI denoisers then smooth into a cast).
+        let mut raw_img = raw_img;
+        let used_unclipped_rescale = rescale_raw_unclipped(&mut raw_img);
+        let d65_xyz2cam = raw_img
+            .color_matrix
+            .get(&rawler::imgop::xyz::Illuminant::D65)
+            .and_then(|m| {
+                if m.len() == 9 {
+                    Some([
+                        [m[0], m[1], m[2]],
+                        [m[3], m[4], m[5]],
+                        [m[6], m[7], m[8]],
+                    ])
+                } else {
+                    None
+                }
+            });
+        let custom_calibrate = d65_xyz2cam.is_some();
+        let mut steps = vec![
             ProcessingStep::Demosaic,
             ProcessingStep::FujiRotate,
             ProcessingStep::CropActiveArea,
             ProcessingStep::WhiteBalance,
-            ProcessingStep::Calibrate,
             ProcessingStep::CropDefault,
-        ]);
+        ];
+        if !used_unclipped_rescale {
+            steps.insert(0, ProcessingStep::Rescale);
+        }
+        if !custom_calibrate {
+            steps.insert(steps.len() - 1, ProcessingStep::Calibrate);
+        }
+        let develop = RawDevelop::new_with(&steps);
         let intermediate = develop
             .develop_intermediate(&raw_img)
             .map_err(|e| DecodeError::DecodeFailed(format!("RAW develop failed: {e}")))?;
@@ -457,7 +482,11 @@ impl RawDecoder for RawlerDecoder {
         let (width, height, mut data) = match intermediate {
             Intermediate::ThreeColor(pixels) => {
                 let dim = pixels.dim();
-                (dim.w as u32, dim.h as u32, pixels.flatten())
+                let mut flat = pixels.flatten();
+                if let Some(xyz2cam) = d65_xyz2cam {
+                    calibrate_three_color_unclipped(&mut flat, &wb_coeffs, &xyz2cam);
+                }
+                (dim.w as u32, dim.h as u32, flat)
             }
             Intermediate::FourColor(pixels) => {
                 let dim = pixels.dim();
@@ -514,6 +543,112 @@ impl RawDecoder for RawlerDecoder {
     fn supported_extensions(&self) -> &[&str] {
         RAW_EXTENSIONS
     }
+}
+
+/// Scales sensor data by black/white levels without clamping negative read noise to zero.
+/// Returns `false` if the photometric layout is unsupported so caller can fall back to `Rescale`.
+fn rescale_raw_unclipped(raw_img: &mut rawler::RawImage) -> bool {
+    use rawler::rawimage::{RawImageData, RawPhotometricInterpretation};
+    use rawler::formats::tiff::Rational;
+
+    match &raw_img.photometric {
+        RawPhotometricInterpretation::Cfa(_) => {
+            let black = raw_img.blacklevel.as_bayer_array();
+            let white = raw_img.whitelevel.as_bayer_array();
+            let inv_range = [
+                1.0 / (white[0] - black[0]),
+                1.0 / (white[1] - black[1]),
+                1.0 / (white[2] - black[2]),
+                1.0 / (white[3] - black[3]),
+            ];
+            if inv_range.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+                return false;
+            }
+            let width = raw_img.width;
+            let mut pixels = raw_img.data.as_f32().into_owned();
+            pixels
+                .par_chunks_mut(width)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    let y_off = (y & 1) * 2;
+                    let b0 = black[y_off];
+                    let b1 = black[y_off + 1];
+                    let s0 = inv_range[y_off];
+                    let s1 = inv_range[y_off + 1];
+                    for (x, px) in row.iter_mut().enumerate() {
+                        if x & 1 == 0 {
+                            *px = (*px - b0) * s0;
+                        } else {
+                            *px = (*px - b1) * s1;
+                        }
+                    }
+                });
+            raw_img.data = RawImageData::Float(pixels);
+        }
+        RawPhotometricInterpretation::LinearRaw => {
+            let black = raw_img.blacklevel.as_vec();
+            let white = raw_img.whitelevel.as_vec();
+            let cpp = raw_img.cpp;
+            if black.len() != cpp || white.len() != cpp || cpp == 0 {
+                return false;
+            }
+            let inv_range: Vec<f32> = black
+                .iter()
+                .zip(white.iter())
+                .map(|(&b, &w)| 1.0 / (w - b))
+                .collect();
+            if inv_range.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+                return false;
+            }
+            let mut pixels = raw_img.data.as_f32().into_owned();
+            pixels.par_chunks_exact_mut(cpp).for_each(|px| {
+                for c in 0..cpp {
+                    px[c] = (px[c] - black[c]) * inv_range[c];
+                }
+            });
+            raw_img.data = RawImageData::Float(pixels);
+        }
+        _ => return false,
+    }
+    raw_img
+        .blacklevel
+        .levels
+        .iter_mut()
+        .for_each(|x| *x = Rational::new(0, 1));
+    raw_img.whitelevel.0.iter_mut().for_each(|x| *x = 1);
+    true
+}
+
+/// Applies camera WB and D65 camera->linear-sRGB calibration without clipping
+/// negative shadow read noise or >1.0 scene highlights.
+fn calibrate_three_color_unclipped(
+    rgb: &mut [f32],
+    wb_coeffs: &[f32; 3],
+    xyz2cam: &Mat3,
+) {
+    let mut rgb2cam = rawsuite_develop_core::mat3_multiply(xyz2cam, &LINEAR_SRGB_TO_XYZ);
+    for row in &mut rgb2cam {
+        let sum: f32 = row.iter().sum();
+        if sum.abs() > 1e-8 {
+            for val in row.iter_mut() {
+                *val /= sum;
+            }
+        }
+    }
+    let Some(cam2rgb) = rawsuite_develop_core::mat3_invert(&rgb2cam) else {
+        return;
+    };
+    rgb.par_chunks_exact_mut(3).for_each(|px| {
+        let cam = [
+            px[0] * wb_coeffs[0],
+            px[1] * wb_coeffs[1],
+            px[2] * wb_coeffs[2],
+        ];
+        let calibrated = mat3_transform(&cam2rgb, &cam);
+        px[0] = calibrated[0];
+        px[1] = calibrated[1];
+        px[2] = calibrated[2];
+    });
 }
 
 fn extract_preview_jpeg_bytes(
