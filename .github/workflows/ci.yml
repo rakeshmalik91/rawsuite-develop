@@ -20,7 +20,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           lfs: true
 
@@ -58,7 +58,7 @@ jobs:
       - name: Cache ONNX Runtime shared library (Linux/macOS)
         if: runner.os != 'Windows'
         id: ort-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             rawsuite-develop-app/resources/ai/libonnxruntime.so
