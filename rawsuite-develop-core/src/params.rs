@@ -918,6 +918,7 @@ pub struct FullscreenPanelsState {
     pub inspector: FullscreenPanelGeometry,
     pub filmstrip: FullscreenPanelGeometry,
     pub tabs: FullscreenPanelGeometry,
+    pub controls_pos: Option<[f32; 2]>,
 }
 
 impl Default for FullscreenPanelsState {
@@ -927,6 +928,7 @@ impl Default for FullscreenPanelsState {
             inspector: default_open_fullscreen_panel(),
             filmstrip: FullscreenPanelGeometry::default(),
             tabs: FullscreenPanelGeometry::default(),
+            controls_pos: None,
         }
     }
 }
