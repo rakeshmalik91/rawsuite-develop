@@ -4,12 +4,12 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 
 ## Quick Start
 
-- **Desktop App:** Run `rawsuite-develop.exe` (or open a photo/folder from the Explorer context menu if installed via MSI).
-- **CLI Renderer:** Run `rawsuite-develop-cli.exe` for headless batch/CLI exports.
+- **Desktop App:** Run `rawsuite-develop` (`rawsuite-develop.exe` on Windows, `RawSuite Develop.app` on macOS, or `rawsuite-develop` on Linux).
+- **CLI Renderer:** Run `rawsuite-develop-cli` (`rawsuite-develop-cli.exe` on Windows) for headless batch/CLI exports.
 
 ```text
-rawsuite-develop.exe "D:\Photos\photo.arw"
-rawsuite-develop-cli.exe render "D:\Photos\photo.arw" --out "D:\Photos\photo_edit.jpg" --exposure 0.5 --tone-mapper agx
+rawsuite-develop "D:\Photos\photo.arw"
+rawsuite-develop-cli render "D:\Photos\photo.arw" --out "D:\Photos\photo_edit.jpg" --exposure 0.5 --tone-mapper agx
 ```
 
 ## Key Shortcuts & Features
@@ -21,7 +21,7 @@ rawsuite-develop-cli.exe render "D:\Photos\photo.arw" --out "D:\Photos\photo_edi
 
 ## Bundled AI Assets & Optional Tools
 
-- **`resources/ai/`:** Contains the ONNX Runtime libraries and bundled `.onnx` AI models with their license/notice files. Keep this folder next to `rawsuite-develop.exe`.
+- **`resources/ai/`:** Contains the ONNX Runtime libraries and bundled `.onnx` AI models with their license/notice files. Keep this folder next to the binaries (for `.app` bundles it lives under `Contents/Resources/ai/`, and for Linux `.deb`/`.AppImage` under `/usr/share/rawsuite-develop/resources/ai/`).
 - **`ffmpeg` / `ffprobe` (optional):** Required only if opening `.heic`/`.heif` files.
 
 ## Documentation & Source

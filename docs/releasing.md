@@ -88,3 +88,14 @@ gh release create 2026.12.07 `
 
 1. Push your branch and tag (`git tag 2026.12.07; git push origin main 2026.12.07`).
 2. Open **Releases → Draft a new release** on GitHub, select the `2026.12.07` tag, set title `rawsuite-develop2026.12.07`, attach `rawsuite-develop-v2026.12.07-win64.zip` and `checksums.txt`, and publish.
+
+## 5. Automated Multi-Platform Releases (GitHub Actions)
+
+The [`.github/workflows/release.yml`](../.github/workflows/release.yml) workflow builds, verifies, packages, and publishes releases for all three platforms directly to GitHub Releases (skipping intermediate GitHub Actions artifact staging for the ~1.1 GB packages and caching `.git/lfs` + ONNX Runtime):
+
+- **Windows (`x86_64`)**: `rawsuite-develop-v<version>-win64.zip`, `rawsuite-develop-v<version>-win64.msi`
+- **Linux (`x86_64`)**: `rawsuite-develop-v<version>-linux-x64.tar.gz`, `rawsuite-develop-v<version>-linux-amd64.deb`, `rawsuite-develop-v<version>-linux-x64.AppImage`
+- **macOS (`arm64`)**: `rawsuite-develop-v<version>-macos-arm64.tar.gz`, `rawsuite-develop-v<version>-macos-arm64.dmg`
+- **Checksums**: combined `checksums.txt`
+
+Trigger it from **Actions → Release → Run workflow** (defaults to today's UTC `YYYY.MM.DD` and replaces any existing release/tag of the same version) or by pushing a dotted numeric tag such as `2026.12.15`.

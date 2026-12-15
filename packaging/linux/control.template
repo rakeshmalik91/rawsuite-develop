@@ -1,0 +1,13 @@
+Package: rawsuite-develop
+Version: __VERSION__
+Section: graphics
+Priority: optional
+Architecture: __ARCH__
+Maintainer: Rakesh Malik
+Homepage: https://github.com/rakeshmalik91/rawsuite-develop
+Depends: __DEPENDS__
+Suggests: ffmpeg
+Description: RawSuite: Develop
+ Non-destructive, scene-referred RAW photo editor written in Rust using wgpu
+ compute shaders and egui, with local ONNX Runtime AI denoise, sharpen,
+ masking, and upscale, plus a headless CLI renderer.

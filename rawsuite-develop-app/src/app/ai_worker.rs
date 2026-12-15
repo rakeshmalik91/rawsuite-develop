@@ -806,12 +806,24 @@ where
     )
 }
 
-fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<PathBuf, String> {
+fn ai_model_candidates(exe_dir: Option<&std::path::Path>, model_file: &str) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(executable) = std::env::current_exe()
-        && let Some(directory) = executable.parent()
-    {
+    if let Some(directory) = exe_dir {
+        // Portable zip / Windows MSI / Linux & macOS tarballs: resources/ai next to executable
         candidates.push(directory.join("resources").join("ai").join(model_file));
+        if let Some(parent_dir) = directory.parent() {
+            // macOS .app bundle: Contents/MacOS/<bin> -> Contents/Resources/ai
+            candidates.push(parent_dir.join("Resources").join("ai").join(model_file));
+            // Linux .deb / AppImage FHS layout: usr/bin/<bin> -> usr/share/rawsuite-develop/resources/ai
+            candidates.push(
+                parent_dir
+                    .join("share")
+                    .join("rawsuite-develop")
+                    .join("resources")
+                    .join("ai")
+                    .join(model_file),
+            );
+        }
     }
 
     candidates.push(
@@ -821,6 +833,13 @@ fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<PathBuf, Strin
             .join(model_file),
     );
     candidates
+}
+
+pub(super) fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<PathBuf, String> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|executable| executable.parent().map(std::path::Path::to_path_buf));
+    ai_model_candidates(exe_dir.as_deref(), model_file)
         .into_iter()
         .find(|path| path.is_file())
         .ok_or_else(|| {
@@ -1493,5 +1512,30 @@ mod real_raw_benchmarks {
             &out_dir.join("DSC03465_nafnet_sidd.jpg"),
         );
         eprintln!("  [DSC03465] nafnet_sidd    | GPU {dt:.3}s ({:.2} s/MP) | grad={g:.5}", dt / mp);
+    }
+
+    #[test]
+    fn ai_model_candidates_cover_portable_macos_and_linux_layouts() {
+        let exe_dir = std::path::Path::new("/opt/rawsuite/usr/bin");
+        let candidates = ai_model_candidates(Some(exe_dir), "model.onnx");
+        assert_eq!(
+            candidates[0],
+            PathBuf::from("/opt/rawsuite/usr/bin/resources/ai/model.onnx")
+        );
+        assert_eq!(
+            candidates[1],
+            PathBuf::from("/opt/rawsuite/usr/Resources/ai/model.onnx")
+        );
+        assert_eq!(
+            candidates[2],
+            PathBuf::from("/opt/rawsuite/usr/share/rawsuite-develop/resources/ai/model.onnx")
+        );
+        assert_eq!(
+            candidates[3],
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("resources")
+                .join("ai")
+                .join("model.onnx")
+        );
     }
 }

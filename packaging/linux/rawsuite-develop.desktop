@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RawSuite: Develop
+GenericName=RAW Photo Editor
+Comment=Non-destructive, GPU-accelerated RAW photo editor with local AI tools
+Exec=rawsuite-develop %F
+Icon=rawsuite-develop
+Terminal=false
+Categories=Graphics;Photography;2DGraphics;RasterGraphics;
+MimeType=image/jpeg;image/png;image/tiff;image/webp;image/bmp;image/heif;image/heic;image/x-adobe-dng;image/x-sony-arw;image/x-canon-cr2;image/x-canon-cr3;image/x-nikon-nef;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;
+StartupNotify=true
+StartupWMClass=rawsuite-develop

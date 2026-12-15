@@ -1,0 +1,633 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (YYYY.MM.DD; defaults to today UTC)"
+        required: false
+        type: string
+      prerelease:
+        description: "Mark GitHub release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: "Keep GitHub release as a draft"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "[0-9]*.[0-9]*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  resolve:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Determine release version
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+            prerelease="false"
+            draft="false"
+          else
+            raw_ver="${{ inputs.version }}"
+            if [ -n "$raw_ver" ]; then
+              version="${raw_ver#v}"
+            else
+              version="$(date -u +%Y.%m.%d)"
+            fi
+            tag="$version"
+            prerelease="${{ inputs.prerelease }}"
+            draft="${{ inputs.draft }}"
+          fi
+
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
+            echo "Invalid version '$version'. Expected numeric dotted format like 2026.12.15." >&2
+            exit 1
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Verify (clippy + tests)
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: false
+          path: rawsuite-develop
+
+      - name: Cache Git LFS objects
+        uses: actions/cache@v5
+        with:
+          path: rawsuite-develop/.git/lfs
+          key: lfs-${{ runner.os }}-${{ hashFiles('rawsuite-develop/rawsuite-develop-app/resources/ai/**') }}
+          restore-keys: |
+            lfs-${{ runner.os }}-
+
+      - name: Pull Git LFS objects
+        working-directory: rawsuite-develop
+        run: git lfs pull
+
+      - uses: actions/checkout@v5
+        with:
+          repository: rakeshmalik91/rawsuite-pick
+          lfs: true
+          path: rawsuite-pick-sibling
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libegl-dev \
+            libvulkan-dev \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libudev-dev \
+            libdrm-dev \
+            libgbm-dev \
+            ffmpeg \
+            libclang-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rawsuite-develop
+
+      - name: Cache ONNX Runtime shared library
+        id: ort-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            rawsuite-develop/rawsuite-develop-app/resources/ai/libonnxruntime.so
+          key: ort-${{ runner.os }}-1.24.1
+
+      - name: Install ONNX Runtime shared library (Linux)
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        working-directory: rawsuite-develop
+        run: |
+          mkdir -p rawsuite-develop-app/resources/ai
+          curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v1.24.1/onnxruntime-linux-x64-1.24.1.tgz -o /tmp/ort.tgz
+          tar -xzf /tmp/ort.tgz -C /tmp
+          cp -L /tmp/onnxruntime-linux-x64-1.24.1/lib/libonnxruntime.so rawsuite-develop-app/resources/ai/libonnxruntime.so
+          rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-x64-1.24.1
+
+      - name: Clippy
+        working-directory: rawsuite-develop
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Workspace tests
+        working-directory: rawsuite-develop
+        run: cargo test --workspace
+        env:
+          RAWSUITE_TEST_IMAGES_DIR: ${{ github.workspace }}/rawsuite-pick-sibling/resources/test-images
+          RAWSUITE_TEST_IMAGES_REQUIRED: "1"
+
+  prepare:
+    name: Prepare tag and draft release
+    needs: [resolve, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: false
+          fetch-depth: 0
+
+      - name: Create or move tag and initialize draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            git tag -f "$TAG" "$GITHUB_SHA"
+            git push -f origin "refs/tags/$TAG"
+          fi
+
+          existing_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name == \"${TAG}\") | .id" | head -n1 || true)"
+          if [ -n "$existing_id" ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${existing_id}"
+          fi
+
+          gh release create "$TAG" \
+            --draft \
+            --title "rawsuite-develop-${VERSION}" \
+            --generate-notes \
+            --repo "$GITHUB_REPOSITORY"
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: [resolve, verify, prepare]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: win64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - label: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - label: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: false
+          path: rawsuite-develop
+
+      - name: Cache Git LFS objects
+        uses: actions/cache@v5
+        with:
+          path: rawsuite-develop/.git/lfs
+          key: lfs-${{ runner.os }}-${{ hashFiles('rawsuite-develop/rawsuite-develop-app/resources/ai/**') }}
+          restore-keys: |
+            lfs-${{ runner.os }}-
+
+      - name: Pull Git LFS objects
+        working-directory: rawsuite-develop
+        run: git lfs pull
+
+      - uses: actions/checkout@v5
+        if: runner.os != 'Linux'
+        with:
+          repository: rakeshmalik91/rawsuite-pick
+          lfs: true
+          path: rawsuite-pick-sibling
+
+      - name: Install Linux system & packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libegl-dev \
+            libvulkan-dev \
+            libasound2-dev \
+            libssl-dev \
+            pkg-config \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libudev-dev \
+            libdrm-dev \
+            libgbm-dev \
+            ffmpeg \
+            libclang-dev \
+            desktop-file-utils \
+            dpkg-dev \
+            fakeroot \
+            libfuse2 \
+            squashfs-tools
+
+      - name: Install FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y
+          $ffBin = 'C:\ProgramData\chocolatey\bin'
+          if (Test-Path $ffBin) { $ffBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rawsuite-develop
+          key: ${{ matrix.target }}
+
+      - name: Cache ONNX Runtime shared library
+        id: ort-cache
+        if: runner.os != 'Windows'
+        uses: actions/cache@v5
+        with:
+          path: |
+            rawsuite-develop/rawsuite-develop-app/resources/ai/libonnxruntime.so
+            rawsuite-develop/rawsuite-develop-app/resources/ai/libonnxruntime.dylib
+          key: ort-${{ runner.os }}-1.24.1
+
+      - name: Install ONNX Runtime shared library (Linux)
+        if: runner.os == 'Linux' && steps.ort-cache.outputs.cache-hit != 'true'
+        working-directory: rawsuite-develop
+        run: |
+          mkdir -p rawsuite-develop-app/resources/ai
+          curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v1.24.1/onnxruntime-linux-x64-1.24.1.tgz -o /tmp/ort.tgz
+          tar -xzf /tmp/ort.tgz -C /tmp
+          cp -L /tmp/onnxruntime-linux-x64-1.24.1/lib/libonnxruntime.so rawsuite-develop-app/resources/ai/libonnxruntime.so
+          rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-x64-1.24.1
+
+      - name: Install ONNX Runtime shared library (macOS)
+        if: runner.os == 'macOS' && steps.ort-cache.outputs.cache-hit != 'true'
+        working-directory: rawsuite-develop
+        run: |
+          mkdir -p rawsuite-develop-app/resources/ai
+          curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v1.24.1/onnxruntime-osx-arm64-1.24.1.tgz -o /tmp/ort.tgz
+          tar -xzf /tmp/ort.tgz -C /tmp
+          cp -L /tmp/onnxruntime-osx-arm64-1.24.1/lib/libonnxruntime.dylib rawsuite-develop-app/resources/ai/libonnxruntime.dylib
+          rm -rf /tmp/ort.tgz /tmp/onnxruntime-osx-arm64-1.24.1
+
+      - name: Workspace tests (non-Linux)
+        if: runner.os != 'Linux'
+        working-directory: rawsuite-develop
+        run: cargo test --workspace
+        env:
+          RAWSUITE_TEST_IMAGES_DIR: ${{ github.workspace }}/rawsuite-pick-sibling/resources/test-images
+          RAWSUITE_TEST_IMAGES_REQUIRED: "1"
+
+      - name: Build release binaries
+        working-directory: rawsuite-develop
+        env:
+          RAWSUITE_VERSION: ${{ needs.resolve.outputs.version }}
+        run: cargo build --release --locked --target ${{ matrix.target }} -p rawsuite-develop-app -p rawsuite-develop-cli
+
+      - name: Package and upload Windows ZIP and MSI
+        if: runner.os == 'Windows'
+        working-directory: rawsuite-develop
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VER: ${{ needs.resolve.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:VER
+          $tag = $env:TAG
+          $binDir = Join-Path $PWD "target\$($env:TARGET)\release"
+          $dist = Join-Path $PWD 'dist'
+          $aiDir = Join-Path $PWD 'rawsuite-develop-app\resources\ai'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $checksumFile = Join-Path $dist 'checksums-win64.txt'
+
+          $zipStage = Join-Path $dist 'zip-stage'
+          New-Item -ItemType Directory -Force -Path $zipStage | Out-Null
+          Copy-Item (Join-Path $binDir 'rawsuite-develop.exe') $zipStage
+          Copy-Item (Join-Path $binDir 'rawsuite-develop-cli.exe') $zipStage
+          Copy-Item (Join-Path $PWD 'packaging\README.md') (Join-Path $zipStage 'README.md')
+          Copy-Item (Join-Path $PWD 'LICENSE') (Join-Path $zipStage 'LICENSE')
+          $stageAi = Join-Path $zipStage 'resources\ai'
+          New-Item -ItemType Directory -Force -Path $stageAi | Out-Null
+          Copy-Item (Join-Path $aiDir '*') $stageAi -Recurse
+
+          $zipName = "rawsuite-develop-v$ver-win64.zip"
+          $zipPath = Join-Path $dist $zipName
+          Compress-Archive -Path (Join-Path $zipStage '*') -DestinationPath $zipPath -Force
+          Remove-Item $zipStage -Recurse -Force
+
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path $checksumFile -Value "$zipHash  $zipName"
+          gh release upload $tag $zipPath --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $zipName" }
+          Remove-Item $zipPath -Force
+
+          $wixCache = Join-Path $env:RUNNER_TEMP 'wix314'
+          New-Item -ItemType Directory -Force -Path $wixCache | Out-Null
+          $wixZip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          $expectedWixSha = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+          Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip
+          $actualWixSha = (Get-FileHash $wixZip -Algorithm SHA256).Hash.ToLower()
+          if ($actualWixSha -ne $expectedWixSha) {
+            throw "WiX archive SHA256 mismatch: expected $expectedWixSha, got $actualWixSha"
+          }
+          Expand-Archive -LiteralPath $wixZip -DestinationPath $wixCache -Force
+          Remove-Item $wixZip -Force
+
+          $p = @($ver -split '\.' | ForEach-Object { $d = $_ -replace '\D',''; if ($d) { [int]$d } else { 0 } })
+          if ($p[0] -ge 2000) { $p[0] -= 2000 }
+          while ($p.Count -lt 3) { $p += 0 }
+          if ($p[0] -gt 255) { $p[0] = 255 }
+          $ver4 = ($p[0..2] -join '.')
+
+          $msiDir = Join-Path $dist 'msi'
+          New-Item -ItemType Directory -Force -Path $msiDir | Out-Null
+          $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj'
+          $msiName = "rawsuite-develop-v$ver-win64.msi"
+          $msiPath = Join-Path $dist $msiName
+          & (Join-Path $wixCache 'candle.exe') -nologo -arch x64 `
+            "-dProductVersion=$ver4" `
+            "-dReleaseVersion=$ver" `
+            "-dBinDir=$binDir" `
+            "-dAiDir=$aiDir" `
+            "-dRepoDir=$PWD" `
+            "-dLicenseRtf=$(Join-Path $PWD 'installer\license.rtf')" `
+            -o $wixobj (Join-Path $PWD 'installer\rawsuite-develop.wxs')
+          if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed' }
+          & (Join-Path $wixCache 'light.exe') -nologo -ext WixUIExtension -o $msiPath $wixobj
+          if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' }
+
+          $msiHash = (Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLower()
+          Add-Content -Path $checksumFile -Value "$msiHash  $msiName"
+          gh release upload $tag $msiPath --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $msiName" }
+          Remove-Item $msiPath -Force
+          Remove-Item $msiDir -Recurse -Force
+
+      - name: Package and upload Linux tar.gz, deb, and AppImage
+        if: runner.os == 'Linux'
+        working-directory: rawsuite-develop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VER: ${{ needs.resolve.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          VER="$VER"
+          TAG="$TAG"
+          BIN_DIR="$PWD/target/$TARGET/release"
+          AI_DIR="$PWD/rawsuite-develop-app/resources/ai"
+          DIST="$PWD/dist"
+          mkdir -p "$DIST"
+          CHECKSUM_FILE="$DIST/checksums-linux-x64.txt"
+          : > "$CHECKSUM_FILE"
+
+          # 1. Portable tar.gz
+          TAR_DIR="rawsuite-develop-v${VER}-linux-x64"
+          TAR_STAGE="$DIST/tar-stage/$TAR_DIR"
+          mkdir -p "$TAR_STAGE/resources/ai"
+          cp "$BIN_DIR/rawsuite-develop" "$TAR_STAGE/rawsuite-develop"
+          cp "$BIN_DIR/rawsuite-develop-cli" "$TAR_STAGE/rawsuite-develop-cli"
+          chmod 755 "$TAR_STAGE/rawsuite-develop" "$TAR_STAGE/rawsuite-develop-cli"
+          cp packaging/README.md "$TAR_STAGE/README.md"
+          cp LICENSE "$TAR_STAGE/LICENSE"
+          cp -al "$AI_DIR/." "$TAR_STAGE/resources/ai/"
+          TAR_NAME="${TAR_DIR}.tar.gz"
+          tar -czf "$DIST/$TAR_NAME" -C "$DIST/tar-stage" "$TAR_DIR"
+          rm -rf "$DIST/tar-stage"
+          (cd "$DIST" && sha256sum "$TAR_NAME" >> "$CHECKSUM_FILE")
+          gh release upload "$TAG" "$DIST/$TAR_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          rm -f "$DIST/$TAR_NAME"
+
+          # 2. Debian .deb
+          DEB_ROOT="$DIST/deb-root"
+          mkdir -p "$DEB_ROOT/DEBIAN" \
+                   "$DEB_ROOT/usr/bin" \
+                   "$DEB_ROOT/usr/share/rawsuite-develop/resources/ai" \
+                   "$DEB_ROOT/usr/share/applications" \
+                   "$DEB_ROOT/usr/share/icons/hicolor/64x64/apps" \
+                   "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps" \
+                   "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps" \
+                   "$DEB_ROOT/usr/share/icons/hicolor/512x512/apps" \
+                   "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps" \
+                   "$DEB_ROOT/usr/share/doc/rawsuite-develop"
+          cp "$BIN_DIR/rawsuite-develop" "$DEB_ROOT/usr/bin/rawsuite-develop"
+          cp "$BIN_DIR/rawsuite-develop-cli" "$DEB_ROOT/usr/bin/rawsuite-develop-cli"
+          chmod 755 "$DEB_ROOT/usr/bin/rawsuite-develop" "$DEB_ROOT/usr/bin/rawsuite-develop-cli"
+          cp -al "$AI_DIR/." "$DEB_ROOT/usr/share/rawsuite-develop/resources/ai/"
+          cp packaging/linux/rawsuite-develop.desktop "$DEB_ROOT/usr/share/applications/rawsuite-develop.desktop"
+          desktop-file-validate "$DEB_ROOT/usr/share/applications/rawsuite-develop.desktop"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-64.png "$DEB_ROOT/usr/share/icons/hicolor/64x64/apps/rawsuite-develop.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-128.png "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps/rawsuite-develop.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-256.png "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/rawsuite-develop.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-512.png "$DEB_ROOT/usr/share/icons/hicolor/512x512/apps/rawsuite-develop.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop.svg "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps/rawsuite-develop.svg"
+          cp packaging/README.md "$DEB_ROOT/usr/share/doc/rawsuite-develop/README.md"
+          cp LICENSE "$DEB_ROOT/usr/share/doc/rawsuite-develop/copyright"
+
+          mkdir -p "$DIST/shlib/debian"
+          echo "rawsuite-develop (${VER}) unstable; urgency=low" > "$DIST/shlib/debian/changelog"
+          touch "$DIST/shlib/debian/control"
+          DEPENDS="$(cd "$DIST/shlib" && dpkg-shlibdeps -O -e"$DEB_ROOT/usr/bin/rawsuite-develop" -e"$DEB_ROOT/usr/bin/rawsuite-develop-cli" | sed 's/^shlibs:Depends=//')"
+          rm -rf "$DIST/shlib"
+          sed -e "s/__VERSION__/${VER}/g" \
+              -e "s/__ARCH__/amd64/g" \
+              -e "s/__DEPENDS__/${DEPENDS}/g" \
+              packaging/linux/control.template > "$DEB_ROOT/DEBIAN/control"
+
+          DEB_NAME="rawsuite-develop-v${VER}-linux-amd64.deb"
+          dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DIST/$DEB_NAME"
+          rm -rf "$DEB_ROOT"
+          (cd "$DIST" && sha256sum "$DEB_NAME" >> "$CHECKSUM_FILE")
+          gh release upload "$TAG" "$DIST/$DEB_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          rm -f "$DIST/$DEB_NAME"
+
+          # 3. AppImage
+          APPDIR="$DIST/AppDir"
+          mkdir -p "$APPDIR/usr/bin" \
+                   "$APPDIR/usr/share/rawsuite-develop/resources/ai" \
+                   "$APPDIR/usr/share/applications" \
+                   "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+          cp "$BIN_DIR/rawsuite-develop" "$APPDIR/usr/bin/rawsuite-develop"
+          cp "$BIN_DIR/rawsuite-develop-cli" "$APPDIR/usr/bin/rawsuite-develop-cli"
+          chmod 755 "$APPDIR/usr/bin/rawsuite-develop" "$APPDIR/usr/bin/rawsuite-develop-cli"
+          cp -al "$AI_DIR/." "$APPDIR/usr/share/rawsuite-develop/resources/ai/"
+          cp packaging/linux/rawsuite-develop.desktop "$APPDIR/usr/share/applications/rawsuite-develop.desktop"
+          cp packaging/linux/rawsuite-develop.desktop "$APPDIR/rawsuite-develop.desktop"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/rawsuite-develop.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-256.png "$APPDIR/rawsuite-develop.png"
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "${0}")")"\nexec "$HERE/usr/bin/rawsuite-develop" "$@"\n' > "$APPDIR/AppRun"
+          chmod 755 "$APPDIR/AppRun"
+
+          APPIMAGETOOL_SHA="46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1"
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool.AppImage"
+          echo "${APPIMAGETOOL_SHA}  $RUNNER_TEMP/appimagetool.AppImage" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool.AppImage"
+          APPIMAGE_NAME="rawsuite-develop-v${VER}-linux-x64.AppImage"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$RUNNER_TEMP/appimagetool.AppImage" --no-appstream "$APPDIR" "$DIST/$APPIMAGE_NAME"
+          rm -rf "$APPDIR" "$RUNNER_TEMP/appimagetool.AppImage"
+          (cd "$DIST" && sha256sum "$APPIMAGE_NAME" >> "$CHECKSUM_FILE")
+          gh release upload "$TAG" "$DIST/$APPIMAGE_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          rm -f "$DIST/$APPIMAGE_NAME"
+
+      - name: Package and upload macOS tar.gz and dmg
+        if: runner.os == 'macOS'
+        working-directory: rawsuite-develop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          VER: ${{ needs.resolve.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          VER="$VER"
+          TAG="$TAG"
+          BIN_DIR="$PWD/target/$TARGET/release"
+          AI_DIR="$PWD/rawsuite-develop-app/resources/ai"
+          DIST="$PWD/dist"
+          mkdir -p "$DIST"
+          CHECKSUM_FILE="$DIST/checksums-macos-arm64.txt"
+          : > "$CHECKSUM_FILE"
+
+          # Generate .icns icon from PNGs
+          ICONSET="$DIST/rawsuite-develop.iconset"
+          mkdir -p "$ICONSET"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-64.png "$ICONSET/icon_32x32@2x.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-128.png "$ICONSET/icon_128x128.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-256.png "$ICONSET/icon_128x128@2x.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-256.png "$ICONSET/icon_256x256.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-512.png "$ICONSET/icon_256x256@2x.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-512.png "$ICONSET/icon_512x512.png"
+          cp rawsuite-develop-app/resources/icons/rawsuite-develop-1024.png "$ICONSET/icon_512x512@2x.png"
+          sips -z 16 16 rawsuite-develop-app/resources/icons/rawsuite-develop-64.png --out "$ICONSET/icon_16x16.png" >/dev/null
+          sips -z 32 32 rawsuite-develop-app/resources/icons/rawsuite-develop-64.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
+          sips -z 32 32 rawsuite-develop-app/resources/icons/rawsuite-develop-64.png --out "$ICONSET/icon_32x32.png" >/dev/null
+          iconutil -c icns "$ICONSET" -o "$DIST/rawsuite-develop.icns"
+          rm -rf "$ICONSET"
+
+          # Assemble .app bundle (APFS clonefile copy -c keeps disk overhead near zero)
+          APP_STAGE="$DIST/app-stage"
+          APP_BUNDLE="$APP_STAGE/RawSuite Develop.app"
+          mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources/ai"
+          sed "s/__VERSION__/${VER}/g" packaging/macos/Info.plist > "$APP_BUNDLE/Contents/Info.plist"
+          cp "$BIN_DIR/rawsuite-develop" "$APP_BUNDLE/Contents/MacOS/rawsuite-develop"
+          cp "$BIN_DIR/rawsuite-develop-cli" "$APP_BUNDLE/Contents/MacOS/rawsuite-develop-cli"
+          chmod 755 "$APP_BUNDLE/Contents/MacOS/rawsuite-develop" "$APP_BUNDLE/Contents/MacOS/rawsuite-develop-cli"
+          cp "$DIST/rawsuite-develop.icns" "$APP_BUNDLE/Contents/Resources/rawsuite-develop.icns"
+          rm -f "$DIST/rawsuite-develop.icns"
+          cp -cR "$AI_DIR/." "$APP_BUNDLE/Contents/Resources/ai/"
+          codesign --force --deep --sign - "$APP_BUNDLE"
+
+          # 1. Portable tar.gz
+          TAR_DIR="rawsuite-develop-v${VER}-macos-arm64"
+          TAR_STAGE="$DIST/tar-stage/$TAR_DIR"
+          mkdir -p "$TAR_STAGE"
+          cp -cR "$APP_BUNDLE" "$TAR_STAGE/RawSuite Develop.app"
+          ln -s "RawSuite Develop.app/Contents/MacOS/rawsuite-develop-cli" "$TAR_STAGE/rawsuite-develop-cli"
+          cp packaging/README.md "$TAR_STAGE/README.md"
+          cp LICENSE "$TAR_STAGE/LICENSE"
+          TAR_NAME="${TAR_DIR}.tar.gz"
+          tar -czf "$DIST/$TAR_NAME" -C "$DIST/tar-stage" "$TAR_DIR"
+          rm -rf "$DIST/tar-stage"
+          (cd "$DIST" && shasum -a 256 "$TAR_NAME" >> "$CHECKSUM_FILE")
+          gh release upload "$TAG" "$DIST/$TAR_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          rm -f "$DIST/$TAR_NAME"
+
+          # 2. DMG installer image
+          DMG_STAGE="$DIST/dmg-stage"
+          mkdir -p "$DMG_STAGE"
+          cp -cR "$APP_BUNDLE" "$DMG_STAGE/RawSuite Develop.app"
+          cp packaging/README.md "$DMG_STAGE/README.md"
+          cp LICENSE "$DMG_STAGE/LICENSE"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          DMG_NAME="rawsuite-develop-v${VER}-macos-arm64.dmg"
+          hdiutil create -volname "RawSuite Develop" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DIST/$DMG_NAME"
+          rm -rf "$DMG_STAGE" "$APP_STAGE"
+          (cd "$DIST" && shasum -a 256 "$DMG_NAME" >> "$CHECKSUM_FILE")
+          gh release upload "$TAG" "$DIST/$DMG_NAME" --clobber --repo "$GITHUB_REPOSITORY"
+          rm -f "$DIST/$DMG_NAME"
+
+      - name: Upload checksum fragment
+        uses: actions/upload-artifact@v7
+        with:
+          name: checksums-${{ matrix.label }}
+          path: rawsuite-develop/dist/checksums-${{ matrix.label }}.txt
+          if-no-files-found: error
+
+  publish:
+    name: Finalize GitHub release
+    needs: [resolve, prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download checksum fragments
+        uses: actions/download-artifact@v8
+        with:
+          path: checksums-fragments
+          pattern: checksums-*
+          merge-multiple: true
+
+      - name: Upload checksums.txt and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+          DRAFT: ${{ needs.resolve.outputs.draft }}
+        run: |
+          set -euo pipefail
+          cat checksums-fragments/checksums-*.txt | LC_ALL=C sort -k2 > checksums.txt
+          gh release upload "$TAG" checksums.txt --clobber --repo "$GITHUB_REPOSITORY"
+
+          if [ "$DRAFT" != "true" ]; then
+            edit_args=(--draft=false)
+            if [ "$PRERELEASE" = "true" ]; then
+              edit_args+=(--prerelease)
+            fi
+            gh release edit "$TAG" "${edit_args[@]}" --repo "$GITHUB_REPOSITORY"
+          fi

@@ -100,10 +100,14 @@ pub(super) fn spawn_worker(
                     let (width, height, rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
                     match target {
                         SegmentationTarget::Points(points_uv) => {
-                            let encoder =
-                                model_path(rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE)?;
-                            let decoder =
-                                model_path(rawsuite_develop_ai::SEGMENTATION_DECODER_FILE)?;
+                            let encoder = super::ai_worker::resolve_ai_model_path(
+                                rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE,
+                                "Segmentation",
+                            )?;
+                            let decoder = super::ai_worker::resolve_ai_model_path(
+                                rawsuite_develop_ai::SEGMENTATION_DECODER_FILE,
+                                "Segmentation",
+                            )?;
                             let coverage = rawsuite_develop_ai::segment_points_linear_rgb_with_ep(
                                 &encoder,
                                 &decoder,
@@ -123,7 +127,10 @@ pub(super) fn spawn_worker(
                             ))
                         }
                         SegmentationTarget::Semantic(semantic_target) => {
-                            let model = model_path(rawsuite_develop_ai::SEMANTIC_MODEL_FILE)?;
+                            let model = super::ai_worker::resolve_ai_model_path(
+                                rawsuite_develop_ai::SEMANTIC_MODEL_FILE,
+                                "Segmentation",
+                            )?;
                             let coverage = rawsuite_develop_ai::segment_semantic_linear_rgb_with_ep(
                                 &model,
                                 &rgb,
@@ -174,23 +181,4 @@ pub(super) fn spawn_worker(
 enum SegmentationTarget {
     Points(Vec<[f32; 2]>),
     Semantic(rawsuite_develop_ai::SemanticMaskTarget),
-}
-
-fn model_path(model_file: &str) -> Result<PathBuf, String> {
-    let mut candidates = Vec::new();
-    if let Ok(executable) = std::env::current_exe()
-        && let Some(directory) = executable.parent()
-    {
-        candidates.push(directory.join("resources").join("ai").join(model_file));
-    }
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
-            .join("ai")
-            .join(model_file),
-    );
-    candidates
-        .into_iter()
-        .find(|path| path.is_file())
-        .ok_or_else(|| format!("Segmentation model '{model_file}' was not found in app resources"))
 }
