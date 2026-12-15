@@ -3043,6 +3043,22 @@ impl RawSuiteDevelopApp {
         let next_pos = (cur_pos as isize + delta).clamp(0, vis.len() as isize - 1) as usize;
         self.select_index(vis[next_pos]);
     }
+
+    /// Shift+Arrow: move the active thumbnail one step and reset the multi-selection to the
+    /// visible range between the anchor and the new active thumbnail (standard extend-selection,
+    /// so stepping back toward/past the anchor shrinks or flips the range).
+    fn extend_selection_by_step(&mut self, delta: isize) {
+        let vis = self.visible_filmstrip_indices();
+        let Some((anchor, target, range)) =
+            shift_step_selection(&vis, self.selection_anchor, self.selected_idx, delta)
+        else {
+            return;
+        };
+        self.selection_anchor = Some(anchor);
+        self.selected_indices = range.into_iter().collect();
+        // Target is inside the range, so select_index keeps the multi-selection and loads it.
+        self.select_index(target);
+    }
 }
 
 impl RawSuiteDevelopApp {
@@ -3666,6 +3682,7 @@ impl eframe::App for RawSuiteDevelopApp {
                         .show(ui, |ui| {
                             for (k, d) in [
                                 ("← / →", "Previous / Next image"),
+                                ("Shift + ← / →", "Extend thumbnail multi-selection"),
                                 ("C", "Toggle interactive Crop & Rotate mode"),
                                 ("Shift / Ctrl + Drag", "Constrain crop aspect ratio"),
                                 ("Enter / Esc", "Confirm / Exit Crop mode or close dialog"),
@@ -5111,6 +5128,36 @@ impl Drop for RawSuiteDevelopApp {
 #[allow(dead_code)]
 fn _keep_unused_imports_clean(_: ColorLabel, _: HashSet<u8>) {}
 
+/// Pure Shift+Arrow selection math over the visible thumbnail indices.
+///
+/// Returns `(anchor, target, range)`: `target` is `current` stepped by `delta` (clamped to the
+/// visible list, defaulting to its first item when nothing/current is not visible), `anchor` is
+/// the existing selection anchor when visible else `current`'s position, and `range` is every
+/// visible index between anchor and target inclusive.
+fn shift_step_selection(
+    vis: &[usize],
+    anchor: Option<usize>,
+    current: Option<usize>,
+    delta: isize,
+) -> Option<(usize, usize, Vec<usize>)> {
+    if vis.is_empty() {
+        return None;
+    }
+    let cur_pos = current
+        .and_then(|idx| vis.iter().position(|&v| v == idx))
+        .unwrap_or(0);
+    let target_pos = (cur_pos as isize + delta).clamp(0, vis.len() as isize - 1) as usize;
+    let anchor_pos = anchor
+        .and_then(|idx| vis.iter().position(|&v| v == idx))
+        .unwrap_or(cur_pos);
+    let (lo, hi) = if anchor_pos <= target_pos {
+        (anchor_pos, target_pos)
+    } else {
+        (target_pos, anchor_pos)
+    };
+    Some((vis[anchor_pos], vis[target_pos], vis[lo..=hi].to_vec()))
+}
+
 fn has_detected_coverage(coverage: &[u8]) -> bool {
     coverage.iter().any(|&v| v >= 128)
 }
@@ -5212,6 +5259,73 @@ mod tests {
             );
             assert!(u.exposure_mul.is_finite() && u.exposure_mul > 0.0);
         }
+    }
+
+    #[test]
+    fn shift_step_selection_extends_from_anchor() {
+        let vis = [10, 20, 30, 40];
+        // Step away from the anchor extends the range on either side.
+        assert_eq!(
+            shift_step_selection(&vis, Some(20), Some(20), 1),
+            Some((20, 30, vec![20, 30]))
+        );
+        assert_eq!(
+            shift_step_selection(&vis, Some(20), Some(20), -1),
+            Some((20, 10, vec![10, 20]))
+        );
+        // Stepping back shrinks toward the anchor, then flips to the other side past it.
+        assert_eq!(
+            shift_step_selection(&vis, Some(10), Some(30), -1),
+            Some((10, 20, vec![10, 20]))
+        );
+        assert_eq!(
+            shift_step_selection(&vis, Some(20), Some(20), -1),
+            Some((20, 10, vec![10, 20]))
+        );
+        assert_eq!(
+            shift_step_selection(&vis, Some(20), Some(10), -1),
+            Some((20, 10, vec![10, 20]))
+        );
+        // Stepping back onto the anchor collapses to the single anchor thumbnail.
+        assert_eq!(
+            shift_step_selection(&vis, Some(20), Some(10), 1),
+            Some((20, 20, vec![20]))
+        );
+    }
+
+    #[test]
+    fn shift_step_selection_fallbacks_and_clamping() {
+        let vis = [10, 20, 30, 40];
+        // No anchor: the current thumbnail becomes the anchor.
+        assert_eq!(
+            shift_step_selection(&vis, None, Some(30), 1),
+            Some((30, 40, vec![30, 40]))
+        );
+        // Anchor not in the visible list: fall back to the current position.
+        assert_eq!(
+            shift_step_selection(&vis, Some(999), Some(20), 1),
+            Some((20, 30, vec![20, 30]))
+        );
+        // Nothing current: start from the first visible thumbnail.
+        assert_eq!(
+            shift_step_selection(&vis, None, None, 1),
+            Some((10, 20, vec![10, 20]))
+        );
+        // Clamped at both ends, range still spans anchor..target.
+        assert_eq!(
+            shift_step_selection(&vis, Some(30), Some(40), 1),
+            Some((30, 40, vec![30, 40]))
+        );
+        assert_eq!(
+            shift_step_selection(&vis, Some(30), Some(10), -1),
+            Some((30, 10, vec![10, 20, 30]))
+        );
+        // Range is over visible positions, not contiguous global indices (filtered list).
+        assert_eq!(
+            shift_step_selection(&[2, 5, 9], Some(5), Some(5), 1),
+            Some((5, 9, vec![5, 9]))
+        );
+        assert_eq!(shift_step_selection(&[], None, None, 1), None);
     }
 
     #[test]

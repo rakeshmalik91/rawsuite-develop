@@ -66,7 +66,7 @@ One-click built-in looks (`Neutral Default`, `AgX Punchy Contrast`, `Warm Golden
 
 ## 6. Light
 
-Each slider includes double-click reset and a `↺` reset button:
+Each slider includes double-click reset and a `↺` reset button. Dragging the number beside a fine-grained slider (Exposure and similar small-range sliders) moves it in `0.01` steps:
 - **Exposure (EV):** `-5.0..=+5.0`
 - **Contrast:** `-100..=+100`
 - **Highlights:** `-100..=+100`

@@ -48,6 +48,7 @@ impl RawSuiteDevelopApp {
         let mut refresh_req = false;
         let mut trash_req = false;
         let mut step_delta: Option<isize> = None;
+        let mut step_extend = false;
 
         ctx.input(|i| {
             if i.key_pressed(egui::Key::F5) {
@@ -214,8 +215,10 @@ impl RawSuiteDevelopApp {
             }
             if i.key_pressed(egui::Key::ArrowRight) {
                 step_delta = Some(1);
+                step_extend = i.modifiers.shift;
             } else if i.key_pressed(egui::Key::ArrowLeft) {
                 step_delta = Some(-1);
+                step_extend = i.modifiers.shift;
             }
         });
 
@@ -256,7 +259,11 @@ impl RawSuiteDevelopApp {
             self.set_fullscreen(ctx, !self.is_fullscreen);
         }
         if let Some(d) = step_delta {
-            self.step_selection(d);
+            if step_extend {
+                self.extend_selection_by_step(d);
+            } else {
+                self.step_selection(d);
+            }
         }
     }
 

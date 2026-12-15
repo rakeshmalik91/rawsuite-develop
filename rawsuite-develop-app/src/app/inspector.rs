@@ -3141,7 +3141,7 @@ impl RawSuiteDevelopApp {
         match shared {
             Ok(mut val) => {
                 ui.horizontal(|ui| {
-                    let resp = ui.add(egui::Slider::new(&mut val, range).text(label));
+                    let resp = ui.add(develop_slider(&mut val, range, label));
                     if resp.double_clicked() {
                         val = default_val;
                         self.apply_develop_edit(|d| *accessor(d) = val);
@@ -3171,7 +3171,7 @@ impl RawSuiteDevelopApp {
             Err(()) => {
                 let mut placeholder = default_val;
                 ui.horizontal(|ui| {
-                    ui.add_enabled(false, egui::Slider::new(&mut placeholder, range).text(label))
+                    ui.add_enabled(false, develop_slider(&mut placeholder, range, label))
                         .on_disabled_hover_text("Conflicting values across checked masks");
                     ui.add_enabled(false, egui::Button::new("↺").small())
                         .on_disabled_hover_text("Conflicting values across checked masks");
@@ -3290,7 +3290,7 @@ impl RawSuiteDevelopApp {
     ) {
         let mut val = *accessor(&mut self.doc.crop);
         ui.horizontal(|ui| {
-            let response = ui.add(egui::Slider::new(&mut val, range).text(label));
+            let response = ui.add(develop_slider(&mut val, range, label));
             let slider_interacted = response.dragged()
                 || response.clicked()
                 || response.has_focus()
@@ -3359,6 +3359,29 @@ impl RawSuiteDevelopApp {
         self.crop_fit_pending = true;
         self.mark_dirty_and_push_history_labeled(None, Some("Reset Crop"));
     }
+}
+
+/// Drag speed for the number beside a slider, in value units per point of pointer travel.
+///
+/// Fine-grained sliders (range span ≤ 10, e.g. Exposure −5…5 EV) get `0.01` so dragging the
+/// number moves in 0.01 steps instead of the rail-matched gradient (≈0.1/point for Exposure).
+/// Coarse sliders (span > 10, e.g. Contrast −100…100) keep egui's rail-matched default.
+fn fine_drag_value_speed(range: &std::ops::RangeInclusive<f32>) -> Option<f64> {
+    let span = range.end() - range.start();
+    (span > 0.0 && span <= 10.0).then_some(0.01)
+}
+
+/// Slider used for develop/crop parameters, with [`fine_drag_value_speed`] applied to its number.
+fn develop_slider<'a>(
+    value: &'a mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    label: &str,
+) -> egui::Slider<'a> {
+    let mut slider = egui::Slider::new(value, range.clone()).text(label);
+    if let Some(speed) = fine_drag_value_speed(&range) {
+        slider = slider.drag_value_speed(speed);
+    }
+    slider
 }
 
 fn render_ai_mask_selector(
@@ -3651,6 +3674,21 @@ fn render_piecewise_ai_strength_slider(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fine_drag_value_speed_is_0_01_only_for_small_span_sliders() {
+        // Exposure (EV) in the Light section: number drags step by 0.01, not ~0.1.
+        assert_eq!(fine_drag_value_speed(&(-5.0..=5.0)), Some(0.01));
+        // Other fine-grained sliders (radius, crop scale/shear) likewise.
+        assert_eq!(fine_drag_value_speed(&(0.5..=3.0)), Some(0.01));
+        assert_eq!(fine_drag_value_speed(&(0.5..=2.0)), Some(0.01));
+        // Coarse integer sliders keep egui's rail-matched drag speed.
+        assert_eq!(fine_drag_value_speed(&(-100.0..=100.0)), None);
+        assert_eq!(fine_drag_value_speed(&(2000.0..=12000.0)), None);
+        assert_eq!(fine_drag_value_speed(&(-150.0..=150.0)), None);
+        // Degenerate range has no meaningful speed.
+        assert_eq!(fine_drag_value_speed(&(1.0..=1.0)), None);
+    }
 
     #[test]
     fn piecewise_ai_strength_slider_maps_midpoint_and_bounds() {

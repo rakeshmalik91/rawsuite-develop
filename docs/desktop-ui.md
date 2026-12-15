@@ -72,3 +72,4 @@ Source: [rawsuite-develop-app/src/main.rs](../rawsuite-develop-app/src/main.rs),
 | `F5` | Refresh active folder |
 | `Delete` / `Backspace` | Move current image to Recycle Bin (with confirmation) |
 | `Left` / `Right` Arrow | Step to previous / next filtered photo in filmstrip |
+| `Shift` + `Left` / `Right` Arrow | Extend / shrink filmstrip multi-selection from the anchor thumbnail |
