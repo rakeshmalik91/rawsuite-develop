@@ -42,7 +42,7 @@ Run [package-release.bat](../package-release.bat) from the repository root:
 With `--remove-older-releases`, after the new release is packaged (and published, unless `--no-publish` is also used) the script lists every older release — local `rawsuite-develop-v*-win64.zip` files in `target\release\dist\` and, when publishing, all other GitHub releases — and prompts for confirmation before deleting anything. Confirming (`y`) deletes the local zips and deletes each older GitHub release together with its tag (`gh release delete --cleanup-tag`, plus the local tag) for `rakeshmalik91/rawsuite-develop`; the current version is always kept. With `--no-publish` only the local zips are cleaned up. Anything other than `y`/`yes` (including just pressing Enter) skips the cleanup.
 
 Outputs are written to `target\release\dist\`:
-- `rawsuite-develop-v<version>-win64.zip` (~`1.15 GB`, under GitHub Releases' 2 GB per-asset limit; includes `rawsuite-develop.exe`, `rawsuite-develop-cli.exe`, `resources/ai/*` ONNX Runtime DLLs + `.onnx` models + notices, `README.md`, `LICENSE`)
+- `rawsuite-develop-v<version>-win64.zip` (~`1.15 GB`, under GitHub Releases' 2 GB per-asset limit; includes `rawsuite-develop.exe`, `rawsuite-develop-cli.exe`, `resources/ai/*` ONNX Runtime DLLs + `.onnx` models + notices, `README.md` from `packaging/README.md`, `LICENSE`)
 - `rawsuite-develop-v<version>-win64.msi` (per-user MSI installer, see below)
 - `checksums.txt` (SHA-256 checksums)
 

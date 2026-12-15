@@ -23,7 +23,7 @@ if (-not (Test-Path $cli)) { throw ('Missing CLI binary: ' + $cli) }
 
 Copy-Item $exe $stage
 Copy-Item $cli $stage
-Copy-Item (Join-Path $repo 'README.md') $stage
+Copy-Item (Join-Path $repo 'packaging\README.md') (Join-Path $stage 'README.md')
 Copy-Item (Join-Path $repo 'LICENSE') $stage
 $aiDir = Join-Path $repo 'rawsuite-develop-app\resources\ai'
 Copy-Item (Join-Path $aiDir '*') (Join-Path $stage 'resources\ai\')

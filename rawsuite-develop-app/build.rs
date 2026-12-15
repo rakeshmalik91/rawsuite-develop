@@ -4,6 +4,14 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=RAWSUITE_VERSION");
+    if let Ok(ver) = env::var("RAWSUITE_VERSION") {
+        let trimmed = ver.trim().trim_start_matches('v');
+        if !trimmed.is_empty() {
+            println!("cargo:rustc-env=RAWSUITE_BUILD_VERSION={trimmed}");
+        }
+    }
+
     println!("cargo:rerun-if-changed=resources/icons/rawsuite-develop.ico");
     println!("cargo:rerun-if-changed=resources/icons/rawsuite-develop-256.png");
     println!("cargo:rerun-if-changed=resources/icons/rawsuite-develop-512.png");
