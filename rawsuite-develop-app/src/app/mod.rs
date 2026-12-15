@@ -805,6 +805,9 @@ pub struct RawSuiteDevelopApp {
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
+    dir_tree_pending: HashSet<PathBuf>,
+    dir_tree_tx: std::sync::mpsc::Sender<(PathBuf, Vec<PathBuf>, usize)>,
+    dir_tree_rx: std::sync::mpsc::Receiver<(PathBuf, Vec<PathBuf>, usize)>,
     cached_drive_roots: Vec<PathBuf>,
     cached_drive_roots_at: Option<Instant>,
     canon_path_cache: HashMap<PathBuf, PathBuf>,
@@ -953,6 +956,7 @@ impl RawSuiteDevelopApp {
         let start_fullscreen = ui_state.fullscreen;
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
 
+        let (dir_tree_tx, dir_tree_rx) = std::sync::mpsc::channel();
         Self {
             gpu_ctx,
             has_hardware_gpu,
@@ -1099,6 +1103,9 @@ impl RawSuiteDevelopApp {
             export_dialog,
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
+            dir_tree_pending: HashSet::new(),
+            dir_tree_tx,
+            dir_tree_rx,
             cached_drive_roots: Vec::new(),
             cached_drive_roots_at: None,
             canon_path_cache: HashMap::new(),
@@ -1414,6 +1421,10 @@ impl RawSuiteDevelopApp {
     }
 
     fn poll_folder_updates(&mut self) {
+        while let Ok((dir, sub, photo_count)) = self.dir_tree_rx.try_recv() {
+            self.dir_tree_pending.remove(&dir);
+            self.dir_tree_cache.insert(dir, (sub, photo_count));
+        }
         while let Ok(msg) = self.folder_rx.try_recv() {
             match msg {
                 FolderMsg::Opened {

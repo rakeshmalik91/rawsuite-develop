@@ -10,27 +10,83 @@ struct DirTreeRenderState {
     scrolled_to_current: bool,
 }
 
+/// Enumerates mounted drive roots without touching the underlying disks (never wakes standby HDDs).
+pub(super) fn mounted_drive_roots() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        unsafe extern "system" {
+            fn GetLogicalDrives() -> u32;
+        }
+        // SAFETY: GetLogicalDrives takes no pointers and returns a 26-bit mask of A:..Z:.
+        let mask = unsafe { GetLogicalDrives() };
+        let mut roots = Vec::new();
+        for i in 2..26u32 {
+            if (mask & (1 << i)) != 0 {
+                let letter = (b'A' + i as u8) as char;
+                roots.push(PathBuf::from(format!("{letter}:\\")));
+            }
+        }
+        roots
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![PathBuf::from("/")]
+    }
+}
+
+/// Normalizes a path for in-memory tree comparisons without hitting the filesystem.
+fn normalize_path_for_compare(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let trimmed = if cfg!(windows) {
+        if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            raw.into_owned()
+        }
+        .to_ascii_lowercase()
+    } else {
+        raw.into_owned()
+    };
+    PathBuf::from(trimmed)
+}
+
+fn read_dir_info_sync(dir: &Path) -> (Vec<PathBuf>, usize) {
+    let mut sub = Vec::new();
+    let mut photo_count = 0usize;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                if sub.len() < 200 {
+                    let hidden = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with('.') || n.starts_with('$'));
+                    if !hidden {
+                        sub.push(p);
+                    }
+                }
+            } else if ft.is_file() && is_supported_image(&p) {
+                photo_count += 1;
+            }
+        }
+    }
+    sub.sort();
+    (sub, photo_count)
+}
+
 impl RawSuiteDevelopApp {
     fn cached_drive_roots(&mut self) -> Vec<PathBuf> {
         let stale = self
             .cached_drive_roots_at
             .is_none_or(|t| t.elapsed() > Duration::from_secs(10));
         if stale {
-            let mut roots: Vec<PathBuf> = Vec::new();
-            #[cfg(target_os = "windows")]
-            {
-                for letter in b'C'..=b'Z' {
-                    let p = PathBuf::from(format!("{}:\\", letter as char));
-                    if p.exists() {
-                        roots.push(p);
-                    }
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                roots.push(PathBuf::from("/"));
-            }
-            self.cached_drive_roots = roots;
+            self.cached_drive_roots = mounted_drive_roots();
             self.cached_drive_roots_at = Some(Instant::now());
         }
         self.cached_drive_roots.clone()
@@ -40,10 +96,24 @@ impl RawSuiteDevelopApp {
         if let Some(cached) = self.canon_path_cache.get(path) {
             return cached.clone();
         }
-        let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        self.canon_path_cache
-            .insert(path.to_path_buf(), canon.clone());
-        canon
+        let norm = normalize_path_for_compare(path);
+        self.canon_path_cache.insert(path.to_path_buf(), norm.clone());
+        norm
+    }
+
+    fn enqueue_dir_info(&mut self, dir: &Path, ctx: &egui::Context) {
+        if self.dir_tree_pending.contains(dir) {
+            return;
+        }
+        self.dir_tree_pending.insert(dir.to_path_buf());
+        let dir_owned = dir.to_path_buf();
+        let tx = self.dir_tree_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let (sub, photo_count) = read_dir_info_sync(&dir_owned);
+            let _ = tx.send((dir_owned, sub, photo_count));
+            ctx.request_repaint();
+        });
     }
 
     pub(super) fn render_folder_hierarchy_tree(&mut self, ui: &mut egui::Ui) {
@@ -118,39 +188,6 @@ impl RawSuiteDevelopApp {
         }
     }
 
-    pub(super) fn cached_dir_info(&mut self, dir: &Path) -> (Vec<PathBuf>, usize) {
-        if let Some(cached) = self.dir_tree_cache.get(dir) {
-            return cached.clone();
-        }
-        let mut sub = Vec::new();
-        let mut photo_count = 0usize;
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                let Ok(ft) = entry.file_type() else {
-                    continue;
-                };
-                if ft.is_dir() {
-                    if sub.len() < 200 {
-                        let hidden = p
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| n.starts_with('.') || n.starts_with('$'));
-                        if !hidden {
-                            sub.push(p);
-                        }
-                    }
-                } else if ft.is_file() && is_supported_image(&p) {
-                    photo_count += 1;
-                }
-            }
-        }
-        sub.sort();
-        let info = (sub, photo_count);
-        self.dir_tree_cache.insert(dir.to_path_buf(), info.clone());
-        info
-    }
-
     fn render_dir_node(
         &mut self,
         ui: &mut egui::Ui,
@@ -172,8 +209,12 @@ impl RawSuiteDevelopApp {
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| dir.to_string_lossy().to_string());
-        let (children, photo_count) = self.cached_dir_info(dir);
-        let has_children = !children.is_empty();
+        let cached = self.dir_tree_cache.get(dir).cloned();
+        let (children, photo_count, is_loaded) = match cached {
+            Some((children, photo_count)) => (children, photo_count, true),
+            None => (Vec::new(), 0, false),
+        };
+        let has_children = !is_loaded || !children.is_empty();
         let display_label = if photo_count > 0 {
             format!("{label} ({photo_count})")
         } else {
@@ -190,6 +231,9 @@ impl RawSuiteDevelopApp {
             state.set_open(true);
             state.store(ui.ctx());
             tree_state.expanded_this_frame = true;
+        }
+        if !is_loaded && (state.is_open() || is_ancestor) {
+            self.enqueue_dir_info(dir, ui.ctx());
         }
 
         let has_paste_file = self.has_pasteable_file();
@@ -252,6 +296,14 @@ impl RawSuiteDevelopApp {
             });
         });
         header_res.body(|ui| {
+            if !is_loaded {
+                ui.label(
+                    RichText::new("Loading...")
+                        .small()
+                        .color(Color32::from_rgb(148, 163, 184)),
+                );
+                return;
+            }
             for child in children {
                 self.render_dir_node(
                     ui,
@@ -447,5 +499,40 @@ impl RawSuiteDevelopApp {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mounted_drive_roots_returns_at_least_one_root() {
+        let roots = mounted_drive_roots();
+        assert!(!roots.is_empty());
+        #[cfg(target_os = "windows")]
+        assert!(roots.iter().all(|r| r.to_string_lossy().ends_with(":\\")));
+    }
+
+    #[test]
+    fn normalize_path_for_compare_strips_verbatim_and_normalizes_case() {
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                normalize_path_for_compare(Path::new(r"\\?\C:\Photos\RAW")),
+                PathBuf::from(r"c:\photos\raw")
+            );
+            assert_eq!(
+                normalize_path_for_compare(Path::new(r"\\?\UNC\Nas\Photos")),
+                PathBuf::from(r"\\nas\photos")
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                normalize_path_for_compare(Path::new("/tmp/Photos")),
+                PathBuf::from("/tmp/Photos")
+            );
+        }
     }
 }
