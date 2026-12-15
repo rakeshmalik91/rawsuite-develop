@@ -2411,6 +2411,30 @@ impl RawSuiteDevelopApp {
                     if ui.add(name_btn).clicked() {
                         select_mask = true;
                     }
+                    let overlay_shown = !self.hidden_mask_overlays.contains(&id);
+                    let eye_icon = if overlay_shown && self.mask_overlay_visible {
+                        RichText::new("👁").color(Color32::from_rgb(56, 189, 248))
+                    } else {
+                        RichText::new("👁").weak()
+                    };
+                    let eye_tip = if !self.mask_overlay_visible {
+                        "Mask overlays are globally hidden (enable Show Overlays below)"
+                    } else if overlay_shown {
+                        "Hide this mask's overlay"
+                    } else {
+                        "Show this mask's overlay"
+                    };
+                    if ui
+                        .add_enabled(self.mask_overlay_visible, egui::Button::new(eye_icon).small())
+                        .on_hover_text(eye_tip)
+                        .clicked()
+                    {
+                        super::viewport::toggle_mask_overlay_visibility(
+                            &mut self.hidden_mask_overlays,
+                            id,
+                        );
+                        self.mask_overlay_key = None;
+                    }
                     if ui
                         .small_button("🗑")
                         .on_hover_text("Delete mask")

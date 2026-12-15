@@ -712,6 +712,7 @@ pub struct RawSuiteDevelopApp {
     mask_brush_subtract: bool,
     mask_overlay_visible: bool,
     mask_overlay_outline_only: bool,
+    hidden_mask_overlays: std::collections::HashSet<u64>,
     mask_overlay_texture: Option<TextureHandle>,
     mask_overlay_key: Option<u64>,
 
@@ -1020,6 +1021,7 @@ impl RawSuiteDevelopApp {
             mask_brush_subtract: false,
             mask_overlay_visible: true,
             mask_overlay_outline_only: false,
+            hidden_mask_overlays: std::collections::HashSet::new(),
             mask_overlay_texture: None,
             mask_overlay_key: None,
             decode_tx,
@@ -1576,6 +1578,8 @@ impl RawSuiteDevelopApp {
             return;
         };
         self.doc.masks.remove(mask_index);
+        self.hidden_mask_overlays.remove(&id);
+        self.mask_overlay_key = None;
         self.doc.develop.ai_denoise.remove_mask_id(id);
         self.doc.develop.ai_sharpen.remove_mask_id(id);
         for layer in &mut self.doc.layers {

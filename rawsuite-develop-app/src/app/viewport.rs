@@ -676,7 +676,11 @@ impl RawSuiteDevelopApp {
             .doc
             .masks
             .iter()
-            .filter(|mask| checked_mask_ids.contains(&mask.id) && mask_visible_in_overlay(mask))
+            .filter(|mask| {
+                checked_mask_ids.contains(&mask.id)
+                    && !self.hidden_mask_overlays.contains(&mask.id)
+                    && mask_visible_in_overlay(mask)
+            })
             .collect::<Vec<_>>();
         if visible_masks.is_empty() {
             self.mask_overlay_texture = None;
@@ -2100,6 +2104,19 @@ fn is_near_compare_split(pos: Pos2, split_x: f32, center_y: f32) -> bool {
         || pos.distance(Pos2::new(split_x, center_y)) <= COMPARE_SPLIT_HANDLE_HIT_RADIUS
 }
 
+/// Toggles per-mask overlay visibility and returns `true` when the mask's overlay is now visible.
+pub(super) fn toggle_mask_overlay_visibility(
+    hidden_mask_overlays: &mut std::collections::HashSet<u64>,
+    mask_id: u64,
+) -> bool {
+    if hidden_mask_overlays.remove(&mask_id) {
+        true
+    } else {
+        hidden_mask_overlays.insert(mask_id);
+        false
+    }
+}
+
 fn mask_visible_in_overlay(mask: &MaskLayer) -> bool {
     mask.enabled
         && (mask.segmentation.is_some()
@@ -2337,6 +2354,15 @@ mod tests {
         assert!(!mask_visible_in_overlay(&mask));
         mask.enabled = true;
         assert!(mask_visible_in_overlay(&mask));
+    }
+
+    #[test]
+    fn toggle_mask_overlay_visibility_toggles_per_mask_id() {
+        let mut hidden = std::collections::HashSet::new();
+        assert!(!toggle_mask_overlay_visibility(&mut hidden, 42));
+        assert!(hidden.contains(&42));
+        assert!(toggle_mask_overlay_visibility(&mut hidden, 42));
+        assert!(!hidden.contains(&42));
     }
 
     #[test]
