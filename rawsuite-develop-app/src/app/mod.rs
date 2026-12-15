@@ -562,6 +562,7 @@ struct FolderTab {
     is_scanning: bool,
     scanning_folder_name: Option<String>,
     scan_gen: u64,
+    folder_history: folder_tree::FolderNavHistory,
 }
 
 impl FolderTab {
@@ -573,6 +574,7 @@ impl FolderTab {
             .filter(|s| !s.is_empty())
             .unwrap_or("Workspace")
             .to_string();
+        let folder_history = folder_tree::FolderNavHistory::with_initial(folder.clone());
         Self {
             id,
             title,
@@ -582,6 +584,7 @@ impl FolderTab {
             is_scanning: false,
             scanning_folder_name: None,
             scan_gen: 0,
+            folder_history,
         }
     }
 }
@@ -806,10 +809,14 @@ pub struct RawSuiteDevelopApp {
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
     dir_tree_pending: HashSet<PathBuf>,
+    pending_open_folder: Option<PathBuf>,
     dir_tree_tx: std::sync::mpsc::Sender<(PathBuf, Vec<PathBuf>, usize)>,
     dir_tree_rx: std::sync::mpsc::Receiver<(PathBuf, Vec<PathBuf>, usize)>,
-    cached_drive_roots: Vec<PathBuf>,
+    cached_drive_roots: Vec<folder_tree::DriveRoot>,
     cached_drive_roots_at: Option<Instant>,
+    drive_roots_pending: bool,
+    drive_roots_tx: std::sync::mpsc::Sender<Vec<folder_tree::DriveRoot>>,
+    drive_roots_rx: std::sync::mpsc::Receiver<Vec<folder_tree::DriveRoot>>,
     canon_path_cache: HashMap<PathBuf, PathBuf>,
     scroll_folder_tree_to_active: bool,
     splash_started_at: Instant,
@@ -957,6 +964,7 @@ impl RawSuiteDevelopApp {
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
 
         let (dir_tree_tx, dir_tree_rx) = std::sync::mpsc::channel();
+        let (drive_roots_tx, drive_roots_rx) = std::sync::mpsc::channel();
         Self {
             gpu_ctx,
             has_hardware_gpu,
@@ -1104,10 +1112,14 @@ impl RawSuiteDevelopApp {
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
             dir_tree_pending: HashSet::new(),
+            pending_open_folder: None,
             dir_tree_tx,
             dir_tree_rx,
             cached_drive_roots: Vec::new(),
             cached_drive_roots_at: None,
+            drive_roots_pending: false,
+            drive_roots_tx,
+            drive_roots_rx,
             canon_path_cache: HashMap::new(),
             scroll_folder_tree_to_active: true,
             splash_started_at: Instant::now(),
@@ -1331,6 +1343,15 @@ impl RawSuiteDevelopApp {
     }
 
     fn open_folder(&mut self, folder: &Path, preferred_file: Option<&Path>) {
+        self.open_folder_with_history(folder, preferred_file, true);
+    }
+
+    fn open_folder_with_history(
+        &mut self,
+        folder: &Path,
+        preferred_file: Option<&Path>,
+        record_history: bool,
+    ) {
         self.scroll_folder_tree_to_active = true;
         if !self.is_folder_scanning {
             let same_folder = self.current_folder.as_ref().is_some_and(|cur| {
@@ -1363,6 +1384,9 @@ impl RawSuiteDevelopApp {
             tab.folder = Some(folder.to_path_buf());
             tab.scan_gen = self.folder_scan_gen;
             tab.is_scanning = true;
+            if record_history {
+                tab.folder_history.push(folder.to_path_buf());
+            }
         }
         let gen_id = self.folder_scan_gen;
         let folder_buf = folder.to_path_buf();
@@ -1421,9 +1445,24 @@ impl RawSuiteDevelopApp {
     }
 
     fn poll_folder_updates(&mut self) {
+        let mut auto_open_dir: Option<PathBuf> = None;
         while let Ok((dir, sub, photo_count)) = self.dir_tree_rx.try_recv() {
             self.dir_tree_pending.remove(&dir);
+            if self.pending_open_folder.as_ref() == Some(&dir) {
+                self.pending_open_folder = None;
+                if photo_count > 0 {
+                    auto_open_dir = Some(dir.clone());
+                }
+            }
             self.dir_tree_cache.insert(dir, (sub, photo_count));
+        }
+        if let Some(dir) = auto_open_dir {
+            self.open_folder(&dir, None);
+        }
+        while let Ok(roots) = self.drive_roots_rx.try_recv() {
+            self.drive_roots_pending = false;
+            self.cached_drive_roots = roots;
+            self.cached_drive_roots_at = Some(Instant::now());
         }
         while let Ok(msg) = self.folder_rx.try_recv() {
             match msg {
