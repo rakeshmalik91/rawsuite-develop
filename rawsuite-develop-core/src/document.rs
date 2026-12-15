@@ -258,4 +258,209 @@ mod tests {
         doc.last_exported_at = None;
         assert_eq!(doc.export_status(), ExportStatus::NeverExported);
     }
+
+    fn mask_layer(id: u64, label: &str, adjustments: bool, exposure: f32) -> MaskLayer {
+        let develop_override = DevelopParams {
+            exposure,
+            ..Default::default()
+        };
+        MaskLayer {
+            id,
+            label: label.to_string(),
+            kind: crate::params::MaskKind::Brush,
+            develop_override,
+            local_adjustments_enabled: adjustments,
+            enabled: true,
+            brush_strokes: Vec::new(),
+            linear_gradient: None,
+            radial_gradient: None,
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 4.0 / 1024.0,
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+
+    fn develop_layer(id: u64, exposure: f32, enabled: bool, mask_ids: Vec<u64>) -> EditLayer {
+        let params = DevelopParams {
+            exposure,
+            ..Default::default()
+        };
+        EditLayer {
+            id,
+            label: format!("Layer {id}"),
+            enabled,
+            mask_ids,
+            mask_opacities: std::collections::HashMap::new(),
+            kind: EditLayerKind::Develop(params),
+        }
+    }
+
+    #[test]
+    fn new_document_invariants() {
+        let doc = sample_document();
+        assert_eq!(doc.schema_version, 1);
+        assert_eq!(doc.rating, 0);
+        assert_eq!(doc.pick_flag, PickFlag::Unmarked);
+        assert_eq!(doc.color_label, None);
+        assert_eq!(doc.develop, DevelopParams::default());
+        assert_eq!(doc.crop, CropParams::default());
+        assert_eq!(doc.tone_mapper, ToneMapperChoice::default());
+        assert_eq!(doc.created_at, doc.modified_at, "single 'now' stamp");
+        assert_eq!(doc.virtual_copy_id, None);
+        assert!(doc.masks.is_empty() && doc.snapshots.is_empty());
+        assert!(doc.edit_history.is_empty() && doc.edit_history_index == 0);
+
+        assert_eq!(doc.layers.len(), 1);
+        let base = &doc.layers[0];
+        assert_eq!(base.id, 1);
+        assert_eq!(base.label, "Base Develop");
+        assert!(base.enabled && base.mask_ids.is_empty());
+        assert_eq!(base.kind, EditLayerKind::Develop(DevelopParams::default()));
+    }
+
+    #[test]
+    fn export_status_future_export_timestamp_is_up_to_date() {
+        let mut doc = sample_document();
+        doc.last_exported_at = Some(doc.modified_at + chrono::Duration::hours(2));
+        assert_eq!(doc.export_status(), ExportStatus::ExportedUpToDate);
+    }
+
+    #[test]
+    fn ensure_layers_is_noop_when_layers_exist() {
+        let mut doc = sample_document();
+        doc.develop.exposure = 9.0;
+        doc.ensure_layers();
+        assert_eq!(doc.layers.len(), 1, "existing layers are never rebuilt");
+        // The pre-built base layer still holds the original default params.
+        assert_eq!(doc.effective_base_develop().exposure, 0.0);
+    }
+
+    #[test]
+    fn ensure_layers_migrates_ai_edits_before_base_develop() {
+        let mut doc = sample_document();
+        doc.layers.clear();
+        doc.develop.exposure = 0.75;
+        doc.develop.ai_denoise.enabled = true;
+        doc.develop.ai_denoise.mask_ids = vec![3, 4];
+        doc.develop.ai_sharpen.enabled = true;
+
+        doc.ensure_layers();
+
+        assert_eq!(doc.layers.len(), 3);
+        assert_eq!(doc.layers[0].id, 1);
+        assert_eq!(doc.layers[0].label, "AI Denoise");
+        assert_eq!(doc.layers[0].mask_ids, vec![3, 4]);
+        assert!(matches!(doc.layers[0].kind, EditLayerKind::AiDenoise(_)));
+        assert_eq!(doc.layers[1].id, 2);
+        assert_eq!(doc.layers[1].label, "AI Sharpen");
+        assert!(matches!(doc.layers[1].kind, EditLayerKind::AiSharpen(_)));
+        assert_eq!(doc.layers[2].id, 3);
+        assert_eq!(doc.layers[2].label, "Base Develop");
+        match &doc.layers[2].kind {
+            EditLayerKind::Develop(params) => assert_eq!(params.exposure, 0.75),
+            other => panic!("expected Develop base layer, got {other:?}"),
+        }
+
+        // Idempotent: a second call changes nothing.
+        doc.ensure_layers();
+        assert_eq!(doc.layers.len(), 3);
+    }
+
+    #[test]
+    fn ensure_layers_appends_only_active_mask_adjustments() {
+        let mut doc = sample_document();
+        doc.layers.clear();
+        doc.masks = vec![
+            mask_layer(10, "Sky", true, 1.0),
+            mask_layer(11, "Disabled", false, 1.0),
+            mask_layer(12, "DefaultOverride", true, 0.0),
+        ];
+
+        doc.ensure_layers();
+
+        // Base develop (id 1) + exactly one mask layer for the Sky mask.
+        assert_eq!(doc.layers.len(), 2);
+        assert_eq!(doc.layers[1].id, 2);
+        assert_eq!(doc.layers[1].label, "Develop (Sky)");
+        assert_eq!(doc.layers[1].mask_ids, vec![10]);
+        match &doc.layers[1].kind {
+            EditLayerKind::Develop(params) => assert_eq!(params.exposure, 1.0),
+            other => panic!("expected Develop mask layer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ensure_layers_without_ai_or_masks_is_base_only() {
+        let mut doc = sample_document();
+        doc.layers.clear();
+        doc.ensure_layers();
+        assert_eq!(doc.layers.len(), 1);
+        assert_eq!(doc.layers[0].label, "Base Develop");
+        assert_eq!(doc.layers[0].id, 1);
+    }
+
+    #[test]
+    fn effective_base_develop_layer_selection_rules() {
+        // No layers at all: the document's own develop params are the base.
+        let mut doc = sample_document();
+        doc.layers.clear();
+        doc.develop.exposure = 2.0;
+        assert_eq!(doc.effective_base_develop().exposure, 2.0);
+
+        // Only a disabled base layer: falls back to defaults (has_base false).
+        let mut doc = sample_document();
+        doc.layers = vec![develop_layer(1, 5.0, false, Vec::new())];
+        assert_eq!(doc.effective_base_develop(), DevelopParams::default());
+
+        // Mask-bound develop layers never contribute to the whole-image base.
+        doc.layers = vec![develop_layer(1, 5.0, true, vec![9])];
+        assert_eq!(doc.effective_base_develop(), DevelopParams::default());
+
+        // AI layers are ignored by the base-develop combination.
+        doc.layers = vec![EditLayer {
+            id: 1,
+            label: "AI Denoise".to_string(),
+            enabled: true,
+            mask_ids: Vec::new(),
+            mask_opacities: std::collections::HashMap::new(),
+            kind: EditLayerKind::AiDenoise(crate::params::AiDenoiseParams::default()),
+        }];
+        assert_eq!(doc.effective_base_develop(), DevelopParams::default());
+
+        // Multiple whole-image develop layers combine additively.
+        doc.layers = vec![
+            develop_layer(1, 1.0, true, Vec::new()),
+            develop_layer(2, 1.0, true, Vec::new()),
+        ];
+        assert_eq!(doc.effective_base_develop().exposure, 2.0);
+
+        // A disabled layer in the middle is skipped, not combined.
+        doc.layers = vec![
+            develop_layer(1, 1.0, true, Vec::new()),
+            develop_layer(2, 3.0, false, Vec::new()),
+            develop_layer(3, 0.5, true, Vec::new()),
+        ];
+        assert_eq!(doc.effective_base_develop().exposure, 1.5);
+    }
+
+    #[test]
+    fn legacy_json_without_newer_fields_deserializes_with_defaults() {
+        let doc = sample_document();
+        let mut value = serde_json::to_value(&doc).expect("serialize");
+        let object = value.as_object_mut().expect("document object");
+        for key in ["last_exported_at", "layers", "edit_history", "edit_history_index"] {
+            object.remove(key);
+        }
+
+        let restored: EditDocument =
+            serde_json::from_str(&value.to_string()).expect("legacy document parses");
+        assert!(restored.layers.is_empty(), "layers default to empty for migration");
+        assert!(restored.edit_history.is_empty());
+        assert_eq!(restored.edit_history_index, 0);
+        assert_eq!(restored.last_exported_at, None);
+        assert_eq!(restored.source_path, doc.source_path);
+        assert_eq!(restored.develop, doc.develop);
+    }
 }

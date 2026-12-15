@@ -1200,6 +1200,7 @@ pub fn read_exif_metadata(path: &Path) -> ImageMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn stub_decoder_produces_valid_raw_image() {
@@ -1278,5 +1279,275 @@ mod tests {
         };
         let (_, _, step_xyz) = step.build_linear_proxy_xyz(100);
         assert!(step_xyz.iter().all(|v| v.is_finite() && *v >= 0.0));
+    }
+
+    fn unique_raw_temp(tag: &str, name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rawsuite_raw_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn extension_classification_covers_all_lists_case_insensitively() {
+        for ext in RAW_EXTENSIONS {
+            let name = format!("photo.{ext}");
+            let path = Path::new(&name);
+            assert!(is_supported_image(path), "{ext}");
+            assert!(is_raw_extension(path), "{ext} must be RAW");
+        }
+        for ext in RASTER_EXTENSIONS {
+            let name = format!("photo.{ext}");
+            let path = Path::new(&name);
+            assert!(is_supported_image(path), "{ext}");
+            assert!(!is_raw_extension(path), "{ext} must not be RAW");
+        }
+        // Case-insensitive matching on the full path helpers.
+        assert!(is_supported_image(Path::new("Photo.ARW")));
+        assert!(is_raw_extension(Path::new("Photo.Cr2")));
+        assert!(is_supported_image(Path::new("Photo.JPEG")));
+        assert!(!is_raw_extension(Path::new("Photo.JPG")));
+
+        for path in ["noextension", "notes.txt", "photo.arw.xmp", "photo.", ".arw"] {
+            assert!(!is_supported_image(Path::new(path)), "{path:?}");
+            assert!(!is_raw_extension(Path::new(path)), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn compute_source_id_hashes_first_64kb_and_records_metadata() {
+        let path = unique_raw_temp("sid", "DSC_0001.NEF");
+        let content = vec![0x5Au8; 100_000];
+        std::fs::write(&path, &content).unwrap();
+
+        let sid = compute_source_id(&path).expect("source id");
+        assert_eq!(sid.filename, "DSC_0001.NEF");
+        assert_eq!(sid.file_size, 100_000);
+        let mut expected = [0u8; 16];
+        expected.copy_from_slice(&blake3::hash(&content[..65_536]).as_bytes()[..16]);
+        assert_eq!(sid.partial_hash, expected);
+
+        // Content beyond the first 64 KiB does not affect the partial hash.
+        let mut tail_changed = content.clone();
+        tail_changed[99_999] = 0x11;
+        let tail_path = unique_raw_temp("sid_tail", "DSC_0002.NEF");
+        std::fs::write(&tail_path, &tail_changed).unwrap();
+        let tail_sid = compute_source_id(&tail_path).unwrap();
+        assert_eq!(tail_sid.partial_hash, sid.partial_hash);
+        assert_eq!(tail_sid.filename, "DSC_0002.NEF");
+
+        // A change inside the first 64 KiB changes the hash.
+        let mut head_changed = content.clone();
+        head_changed[0] = 0x11;
+        let head_path = unique_raw_temp("sid_head", "DSC_0003.NEF");
+        std::fs::write(&head_path, &head_changed).unwrap();
+        assert_ne!(compute_source_id(&head_path).unwrap().partial_hash, sid.partial_hash);
+
+        // Empty file hashes the empty input.
+        let empty_path = unique_raw_temp("sid_empty", "empty.dng");
+        std::fs::write(&empty_path, b"").unwrap();
+        let empty_sid = compute_source_id(&empty_path).unwrap();
+        assert_eq!(empty_sid.file_size, 0);
+        let mut empty_expected = [0u8; 16];
+        empty_expected.copy_from_slice(&blake3::hash(b"").as_bytes()[..16]);
+        assert_eq!(empty_sid.partial_hash, empty_expected);
+
+        assert!(compute_source_id(Path::new("definitely/missing.raw")).is_err());
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let _ = std::fs::remove_dir_all(tail_path.parent().unwrap());
+        let _ = std::fs::remove_dir_all(head_path.parent().unwrap());
+        let _ = std::fs::remove_dir_all(empty_path.parent().unwrap());
+    }
+
+    #[test]
+    fn read_exif_metadata_missing_and_garbage_files_are_default() {
+        assert_eq!(
+            read_exif_metadata(Path::new("definitely/missing.arw")),
+            ImageMetadata::default()
+        );
+        let path = unique_raw_temp("exif", "garbage.arw");
+        std::fs::write(&path, b"this is not an image file at all........").unwrap();
+        assert_eq!(read_exif_metadata(&path), ImageMetadata::default());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn read_exif_metadata_parses_synthetic_exif_fields() {
+        let path = unique_raw_temp("exif_synth", "synthetic.arw");
+        let mut writer = exif::experimental::Writer::new();
+        let fields = [
+            exif::Field {
+                tag: exif::Tag::Make,
+                ifd_num: exif::In::PRIMARY,
+                value: exif::Value::Ascii(vec![b"SONY".to_vec()]),
+            },
+            exif::Field {
+                tag: exif::Tag::Model,
+                ifd_num: exif::In::PRIMARY,
+                value: exif::Value::Ascii(vec![b"ILCE-7RM5".to_vec()]),
+            },
+            exif::Field {
+                tag: exif::Tag::PhotographicSensitivity,
+                ifd_num: exif::In::PRIMARY,
+                value: exif::Value::Short(vec![400]),
+            },
+            exif::Field {
+                tag: exif::Tag::Orientation,
+                ifd_num: exif::In::PRIMARY,
+                value: exif::Value::Short(vec![1]),
+            },
+        ];
+        for field in &fields {
+            writer.push_field(field);
+        }
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        writer.write(&mut cursor, false).unwrap();
+        std::fs::write(&path, cursor.into_inner()).unwrap();
+
+        let meta = read_exif_metadata(&path);
+        assert_eq!(meta.camera_make, "SONY");
+        assert_eq!(meta.camera_model, "ILCE-7RM5");
+        assert_eq!(meta.iso, Some(400));
+        assert!(meta.exif_fields.iter().any(|(k, v)| k == "Make" && v == "SONY"));
+        // Fields come back sorted by tag name.
+        let keys: Vec<&str> = meta.exif_fields.iter().map(|(k, _)| k.as_str()).collect();
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        assert_eq!(keys, sorted);
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn lanczos2_kernel_known_values_and_symmetry() {
+        assert_eq!(lanczos2_kernel(0.0), 1.0);
+        assert!(lanczos2_kernel(1.0).abs() < 1e-12);
+        assert_eq!(lanczos2_kernel(2.0), 0.0);
+        assert_eq!(lanczos2_kernel(2.5), 0.0);
+        assert_eq!(lanczos2_kernel(-3.0), 0.0);
+        // sinc(pi/2) * sinc(pi/4) with the usual normalization.
+        let expected = (2.0 / std::f64::consts::PI) * (0.900_316_316_157_106_1);
+        assert!((lanczos2_kernel(0.5) - expected).abs() < 1e-9);
+        for x in [0.25, 0.75, 1.25, 1.9] {
+            assert_eq!(lanczos2_kernel(-x), lanczos2_kernel(x));
+        }
+    }
+
+    #[test]
+    fn lanczos2_taps_are_normalized_and_in_bounds() {
+        for (src_len, dst_len) in [(100usize, 100usize), (100, 37), (37, 100), (1, 8), (8, 1)] {
+            let taps = precompute_lanczos2_taps(src_len, dst_len);
+            assert_eq!(taps.len(), dst_len, "({src_len}->{dst_len})");
+            for (start, end, weights) in &taps {
+                assert!(*start < *end, "non-empty support");
+                assert!(*end <= src_len, "support within source");
+                assert_eq!(*end - *start, weights.len());
+                let sum: f32 = weights.iter().sum();
+                assert!((sum - 1.0).abs() < 1e-5, "weights normalized: {sum}");
+            }
+        }
+    }
+
+    #[test]
+    fn resize_lanczos2_identity_solid_and_degenerate_sizes() {
+        let src: Vec<f32> = (0..12).map(|i| i as f32).collect();
+        assert_eq!(resize_linear_rgb_lanczos2(&src, 2, 2, 2, 2), src);
+
+        let solid = vec![0.25f32; 4 * 4 * 3];
+        let down = resize_linear_rgb_lanczos2(&solid, 4, 4, 2, 2);
+        assert_eq!(down.len(), 12);
+        assert!(down.iter().all(|v| (*v - 0.25).abs() < 1e-6));
+
+        // Zero destination dims clamp to 1x1.
+        let tiny = resize_linear_rgb_lanczos2(&solid, 4, 4, 0, 0);
+        assert_eq!(tiny.len(), 3);
+        assert!(tiny.iter().all(|v| (*v - 0.25).abs() < 1e-6));
+
+        // Single-pixel source broadcasts to any destination.
+        let one = resize_linear_rgb_lanczos2(&[0.1, 0.2, 0.3], 1, 1, 3, 2);
+        assert_eq!(one.len(), 18);
+        assert!(one.as_chunks::<3>().0.iter().all(|px| px == &[0.1, 0.2, 0.3]));
+    }
+
+    #[test]
+    fn stub_decoder_preview_is_jpeg_and_extensions_match_raw_list() {
+        let stub = StubDecoder::default();
+        assert_eq!(stub.supported_extensions(), RAW_EXTENSIONS);
+        let preview = stub
+            .decode_preview(Path::new("anything.arw"))
+            .expect("stub preview");
+        assert!(preview.starts_with(&[0xFF, 0xD8, 0xFF]), "JPEG SOI");
+        assert!(preview.len() > 1000);
+    }
+
+    #[test]
+    fn raw_image_xyz_conversion_identity_and_dimension_errors() {
+        let identity: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let img = RawImage {
+            width: 2,
+            height: 1,
+            data: vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+            color_matrix: identity,
+            wb_coeffs: [1.0, 1.0, 1.0],
+            preview_jpeg: None,
+            metadata: ImageMetadata::default(),
+        };
+        let xyz = img.to_xyz_rgba_f32();
+        assert_eq!(xyz, vec![0.1, 0.2, 0.3, 1.0, 0.4, 0.5, 0.6, 1.0]);
+
+        let err = img
+            .linear_rgb_to_xyz_rgba_f32(&[0.0; 3])
+            .expect_err("short buffer must fail");
+        assert!(err.contains("do not match"), "{err}");
+        assert!(img
+            .linear_rgb_to_xyz_rgba_f32_with_dimensions(&img.data, 1, 1)
+            .is_err());
+        assert!(img
+            .linear_rgb_to_xyz_rgba_f32_with_dimensions(&img.data, 2, 1)
+            .is_ok());
+
+        // 0x0 image converts to an empty buffer.
+        let empty = RawImage {
+            width: 0,
+            height: 0,
+            data: Vec::new(),
+            color_matrix: identity,
+            wb_coeffs: [1.0, 1.0, 1.0],
+            preview_jpeg: None,
+            metadata: ImageMetadata::default(),
+        };
+        assert!(empty.to_xyz_rgba_f32().is_empty());
+        let (pw, ph, proxy) = empty.build_linear_proxy_xyz(256);
+        assert_eq!((pw, ph), (0, 0));
+        assert!(proxy.is_empty());
+    }
+
+    #[test]
+    fn raw_image_proxy_full_resolution_passthrough_bounds() {
+        let img = RawImage {
+            width: 64,
+            height: 48,
+            data: vec![0.5f32; 64 * 48 * 3],
+            color_matrix: LINEAR_SRGB_TO_XYZ,
+            wb_coeffs: [1.0, 1.0, 1.0],
+            preview_jpeg: None,
+            metadata: ImageMetadata::default(),
+        };
+        // max_edge 0 and oversized caps both keep the native dimensions.
+        for cap in [0u32, 64, 100_000] {
+            let (pw, ph, xyz) = img.build_linear_proxy_xyz(cap);
+            assert_eq!((pw, ph), (64, 48), "cap {cap}");
+            assert_eq!(xyz.len(), 64 * 48 * 4);
+        }
+        let (pw, ph, rgb) = img.build_linear_proxy_rgb(32);
+        assert_eq!((pw, ph), (32, 24));
+        assert!(rgb.iter().all(|v| (*v - 0.5).abs() < 1e-6));
     }
 }

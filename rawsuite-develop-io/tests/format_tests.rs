@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rawsuite_develop_io::{
     RawDecoder, RawlerDecoder, compute_source_id, decode_thumbnail_rgba, is_raw_extension,
@@ -6,13 +6,44 @@ use rawsuite_develop_io::{
 };
 
 fn rawsuite_pick_test_images_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("RAWSUITE_TEST_IMAGES_DIR") {
+        return PathBuf::from(dir);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rawsuite-pick/resources/test-images")
+}
+
+/// Returns true when the corpus directory is present. When it is missing the
+/// test is skipped only for local runs; CI sets
+/// `RAWSUITE_TEST_IMAGES_REQUIRED=1` (with the corpus checked out alongside)
+/// so a missing corpus fails loudly instead of silently passing.
+fn require_corpus(dir: &Path) -> bool {
+    if dir.is_dir() {
+        return true;
+    }
+    let required = std::env::var("RAWSUITE_TEST_IMAGES_REQUIRED").is_ok_and(|v| v == "1");
+    assert!(
+        !required,
+        "test-images corpus not found at {} \
+         (set RAWSUITE_TEST_IMAGES_DIR or check out rawsuite-pick alongside)",
+        dir.display()
+    );
+    false
+}
+
+fn corpus_file(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    assert!(
+        path.is_file(),
+        "expected corpus file {} to exist (run git lfs pull in rawsuite-pick)",
+        path.display()
+    );
+    path
 }
 
 #[test]
 fn detects_all_supported_formats_in_test_corpus() {
     let dir = rawsuite_pick_test_images_dir();
-    if !dir.is_dir() {
+    if !require_corpus(&dir) {
         return;
     }
 
@@ -58,10 +89,10 @@ fn detects_all_supported_formats_in_test_corpus() {
 #[test]
 fn decode_sony_arw_raw_preview_exif_and_proxy() {
     let dir = rawsuite_pick_test_images_dir();
-    let arw = dir.join("DSC00706.ARW");
-    if !arw.is_file() {
+    if !require_corpus(&dir) {
         return;
     }
+    let arw = corpus_file(&dir, "DSC00706.ARW");
 
     let decoder = RawlerDecoder::new();
     let raw = decoder.decode(&arw).expect("decode Sony ARW");
@@ -93,10 +124,10 @@ fn decode_sony_arw_raw_preview_exif_and_proxy() {
 #[test]
 fn decode_adobe_dng_and_proxy() {
     let dir = rawsuite_pick_test_images_dir();
-    let dng = dir.join("DSC09932-Enhanced-NR.dng");
-    if !dng.is_file() {
+    if !require_corpus(&dir) {
         return;
     }
+    let dng = corpus_file(&dir, "DSC09932-Enhanced-NR.dng");
 
     let decoder = RawlerDecoder::new();
     let raw = decoder.decode(&dng).expect("decode Adobe DNG");
@@ -115,10 +146,10 @@ fn decode_adobe_dng_and_proxy() {
 #[test]
 fn decode_nikon_nef_raw_preview_exif_and_proxy() {
     let dir = rawsuite_pick_test_images_dir();
-    let nef = dir.join("DSC_7278.NEF");
-    if !nef.is_file() {
+    if !require_corpus(&dir) {
         return;
     }
+    let nef = corpus_file(&dir, "DSC_7278.NEF");
 
     let decoder = RawlerDecoder::new();
     let raw = decoder.decode(&nef).expect("decode Nikon NEF (or embedded full preview)");
@@ -166,27 +197,25 @@ fn decode_nikon_nef_raw_preview_exif_and_proxy() {
 #[test]
 fn decode_jpeg_uppercase_lowercase_pano_and_png_formats() {
     let dir = rawsuite_pick_test_images_dir();
-    if !dir.is_dir() {
+    if !require_corpus(&dir) {
         return;
     }
 
     let decoder = RawlerDecoder::new();
+    // NOTE: previously listed "20261121_142930.jpeg" and
+    // "Screenshot 2026-11-25 213639.png" never existed in the corpus; the old
+    // `continue`-on-missing masked that. They were removed here.
     let raster_files = [
-        "20261121_142930.jpeg",
         "DSC00224.JPEG",
         "DSC09830-Enhanced-NR.jpg",
         "PXL_20250924_070901136.PANO.jpg",
         "IMG_6961.PNG",
         "2025.06.15.perf.png",
-        "Screenshot 2026-11-25 213639.png",
         "IMG_0504.HEIC",
     ];
 
     for name in raster_files {
-        let path = dir.join(name);
-        if !path.is_file() {
-            continue;
-        }
+        let path = corpus_file(&dir, name);
         let raw = decoder
             .decode(&path)
             .unwrap_or_else(|e| panic!("failed decoding {name}: {e}"));
@@ -213,7 +242,7 @@ fn decode_jpeg_uppercase_lowercase_pano_and_png_formats() {
 #[test]
 fn decode_canon_fuji_hasselblad_olympus_panasonic_pentax_raws() {
     let dir = rawsuite_pick_test_images_dir();
-    if !dir.is_dir() {
+    if !require_corpus(&dir) {
         return;
     }
     let decoder = RawlerDecoder::new();
@@ -226,10 +255,7 @@ fn decode_canon_fuji_hasselblad_olympus_panasonic_pentax_raws() {
         "Panasonic_DMC-GF6.RW2",
         "Pentax_K-7.PEF",
     ] {
-        let path = dir.join(name);
-        if !path.is_file() {
-            continue;
-        }
+        let path = corpus_file(&dir, name);
         let raw = decoder
             .decode(&path)
             .unwrap_or_else(|e| panic!("failed decoding {name}: {e}"));

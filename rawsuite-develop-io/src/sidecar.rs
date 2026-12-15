@@ -283,4 +283,193 @@ mod tests {
         let loaded = load_edit_document(&img_path).unwrap().expect("exists");
         assert_eq!(loaded, doc);
     }
+
+    fn xmp_doc(attrs: &str) -> String {
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" {attrs}/></rdf:RDF></x:xmpmeta>"#
+        )
+    }
+
+    #[test]
+    fn parse_xmp_rating_clamps_and_ignores_non_numeric() {
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="9""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.rating, Some(5), "rating above 5 clamps");
+
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="-3""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.rating, Some(0), "negative rating clamps to 0");
+
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="five""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.rating, None, "non-numeric rating is ignored");
+
+        // Legacy xap: namespace alias is honored.
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xap="http://ns.adobe.com/xap/1.0/" xap:Rating="3""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.rating, Some(3));
+    }
+
+    #[test]
+    fn parse_xmp_pick_and_label_rules() {
+        for (raw, expected) in [
+            ("1", PickFlag::Picked),
+            ("-1", PickFlag::Rejected),
+            ("0", PickFlag::Unmarked),
+            ("7", PickFlag::Unmarked),
+        ] {
+            let parsed = parse_xmp_str(&xmp_doc(&format!(
+                r#"xmlns:lr="http://ns.adobe.com/lightroom/1.0/" lr:pick="{raw}""#
+            )))
+            .unwrap();
+            assert_eq!(parsed.pick_flag, Some(expected), "lr:pick={raw}");
+        }
+
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:lr="http://ns.adobe.com/lightroom/1.0/" lr:pick="pick""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.pick_flag, None, "non-numeric pick is ignored");
+
+        // Empty/whitespace-only labels are ignored; real labels are trimmed.
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="  ""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.label, None);
+
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="  Green  ""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.label.as_deref(), Some("Green"));
+        assert_eq!(parsed.color_label(), Some(ColorLabel::Green));
+
+        // Unknown label text is preserved but has no ColorLabel mapping.
+        let parsed = parse_xmp_str(&xmp_doc(
+            r#"xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Label="Orange""#,
+        ))
+        .unwrap();
+        assert_eq!(parsed.label.as_deref(), Some("Orange"));
+        assert_eq!(parsed.color_label(), None);
+        assert_eq!(XmpSidecar::default().color_label(), None);
+    }
+
+    #[test]
+    fn parse_xmp_element_text_form() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:Label>Blue</xmp:Label><xmp:Rating>4</xmp:Rating></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let parsed = parse_xmp_str(xml).unwrap();
+        assert_eq!(parsed.label.as_deref(), Some("Blue"));
+        assert_eq!(parsed.rating, Some(4));
+    }
+
+    #[test]
+    fn parse_xmp_malformed_xml_errors() {
+        assert!(parse_xmp_str("<unclosed").is_err());
+        assert!(parse_xmp_str("").is_ok(), "empty input parses to an empty sidecar");
+        let parsed = parse_xmp_str("").unwrap();
+        assert_eq!(parsed, XmpSidecar::default());
+    }
+
+    #[test]
+    fn write_xmp_clamps_rating_escapes_label_and_defaults() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("IMG.xmp");
+
+        // Rating above 5 is written as 5.
+        write_xmp_sidecar(
+            &path,
+            &XmpSidecar {
+                rating: Some(9),
+                pick_flag: Some(PickFlag::Rejected),
+                label: Some("A & B \"quoted\" <tag>".to_string()),
+            },
+        )
+        .unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("xmp:Rating=\"5\""), "{raw}");
+        assert!(raw.contains("lr:pick=\"-1\""), "{raw}");
+        assert!(raw.contains("A &amp; B &quot;quoted&quot; &lt;tag&gt;"), "{raw}");
+
+        // The escaped file round-trips back to the original label text.
+        let back = read_xmp_sidecar(&path).unwrap();
+        assert_eq!(back.label.as_deref(), Some("A & B \"quoted\" <tag>"));
+        assert_eq!(back.rating, Some(5));
+        assert_eq!(back.pick_flag, Some(PickFlag::Rejected));
+
+        // A fully-default sidecar writes explicit 0/Unmarked values, reads
+        // back as rating 0 + Unmarked + no label (documented asymmetry).
+        write_xmp_sidecar(&path, &XmpSidecar::default()).unwrap();
+        let back = read_xmp_sidecar(&path).unwrap();
+        assert_eq!(back.rating, Some(0));
+        assert_eq!(back.pick_flag, Some(PickFlag::Unmarked));
+        assert_eq!(back.label, None);
+    }
+
+    #[test]
+    fn read_xmp_missing_file_errors() {
+        let dir = tempdir().unwrap();
+        assert!(read_xmp_sidecar(&dir.path().join("nope.xmp")).is_err());
+    }
+
+    #[test]
+    fn find_xmp_prefers_stem_then_appended_then_none() {
+        let dir = tempdir().unwrap();
+        let img = dir.path().join("DSC_0001.ARW");
+        assert_eq!(find_xmp_for_image(&img), None);
+
+        let appended = dir.path().join("DSC_0001.ARW.xmp");
+        fs::write(&appended, "").unwrap();
+        assert_eq!(find_xmp_for_image(&img), Some(appended.clone()));
+
+        let stem = dir.path().join("DSC_0001.xmp");
+        fs::write(&stem, "").unwrap();
+        assert_eq!(find_xmp_for_image(&img), Some(stem), "stem style wins");
+
+        assert_eq!(xmp_sidecar_path_for(&img), dir.path().join("DSC_0001.xmp"));
+    }
+
+    #[test]
+    fn path_helpers_for_extensionless_and_dotted_names() {
+        assert_eq!(
+            xmp_sidecar_path_for(Path::new("photos/IMG_0001")),
+            Path::new("photos/IMG_0001.xmp")
+        );
+        assert_eq!(
+            edit_document_path_for(Path::new("photos/IMG_0001.ARW")),
+            Path::new("photos/IMG_0001.ARW.rawsuite-develop.json")
+        );
+        assert_eq!(
+            edit_document_path_for(Path::new("photos/my.photo.ARW")),
+            Path::new("photos/my.photo.ARW.rawsuite-develop.json")
+        );
+    }
+
+    #[test]
+    fn load_edit_document_missing_and_corrupt() {
+        let dir = tempdir().unwrap();
+        let img = dir.path().join("DSC_0002.ARW");
+        assert_eq!(load_edit_document(&img).unwrap(), None);
+
+        let sidecar = edit_document_path_for(&img);
+        fs::write(&sidecar, "{ corrupt json").unwrap();
+        assert!(load_edit_document(&img).is_err(), "corrupt sidecar must error, not vanish");
+    }
+
+    #[test]
+    fn escape_xml_attr_escapes_ampersand_first() {
+        assert_eq!(escape_xml_attr("a&b"), "a&amp;b");
+        assert_eq!(escape_xml_attr("&amp;"), "&amp;amp;", "pre-escaped text is re-escaped");
+        assert_eq!(escape_xml_attr("\"<>'"), "&quot;&lt;&gt;'");
+        assert_eq!(escape_xml_attr("plain"), "plain");
+        assert_eq!(escape_xml_attr(""), "");
+    }
 }

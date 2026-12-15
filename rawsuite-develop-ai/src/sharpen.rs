@@ -785,9 +785,11 @@ mod tests {
             .join("resources")
             .join("ai")
             .join(crate::SCUNET_GAN_MODEL_FILE);
-        if !model.is_file() {
-            return;
-        }
+        assert!(
+            model.is_file(),
+            "expected bundled AI model at {} (run git lfs pull)",
+            model.display()
+        );
         let mut rgb = Vec::with_capacity(64 * 64 * 3);
         for y in 0..64 {
             for x in 0..64 {
@@ -838,9 +840,11 @@ mod tests {
             .join("resources")
             .join("ai")
             .join(NAFNET_SIDD_MODEL_FILE);
-        if !model.is_file() {
-            return;
-        }
+        assert!(
+            model.is_file(),
+            "expected bundled AI model at {} (run git lfs pull)",
+            model.display()
+        );
         let mut rgb = Vec::with_capacity(64 * 64 * 3);
         for y in 0..64 {
             for x in 0..64 {

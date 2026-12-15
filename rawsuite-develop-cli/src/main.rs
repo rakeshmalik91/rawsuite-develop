@@ -24,14 +24,14 @@ struct Cli {
     command: Commands,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CliFormat {
     Jpeg,
     Png,
     Tiff16,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum CliToneMapper {
     Agx,
     Sigmoid,
@@ -64,28 +64,28 @@ enum Commands {
         #[arg(long, default_value_t = 92)]
         quality: u8,
         /// Exposure compensation in EV stops.
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         exposure: Option<f32>,
         /// White balance color temperature in Kelvin.
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         temperature: Option<f32>,
         /// White balance tint (-150..150).
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         tint: Option<f32>,
         /// Contrast (-100..100).
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         contrast: Option<f32>,
         /// Highlights (-100..100).
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         highlights: Option<f32>,
         /// Shadows (-100..100).
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         shadows: Option<f32>,
         /// Saturation (-100..100).
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         saturation: Option<f32>,
         /// Vibrance (-100..100).
-        #[arg(long)]
+        #[arg(long, allow_negative_numbers = true)]
         vibrance: Option<f32>,
         /// Display tone mapper.
         #[arg(long, value_enum)]
@@ -481,5 +481,176 @@ mod tests {
         )
         .unwrap();
         assert!(out_path.exists());
+    }
+
+    #[test]
+    fn infer_format_from_extension_defaults_and_explicit_override() {
+        let q = 88;
+        assert_eq!(
+            infer_format(Path::new("out.jpg"), None, q),
+            ExportFormat::Jpeg { quality: q }
+        );
+        assert_eq!(
+            infer_format(Path::new("out.jpeg"), None, q),
+            ExportFormat::Jpeg { quality: q }
+        );
+        assert_eq!(infer_format(Path::new("out.png"), None, q), ExportFormat::Png);
+        assert_eq!(infer_format(Path::new("out.tif"), None, q), ExportFormat::Tiff16);
+        assert_eq!(infer_format(Path::new("out.tiff"), None, q), ExportFormat::Tiff16);
+        assert_eq!(infer_format(Path::new("out.PNG"), None, q), ExportFormat::Png);
+        assert_eq!(infer_format(Path::new("out.TIFF"), None, q), ExportFormat::Tiff16);
+
+        // Unknown / missing extensions fall back to JPEG.
+        for name in ["out.dng", "out.raw", "out", "out.xyz"] {
+            assert_eq!(
+                infer_format(Path::new(name), None, q),
+                ExportFormat::Jpeg { quality: q },
+                "{name}"
+            );
+        }
+
+        // Explicit format always wins over the extension.
+        assert_eq!(
+            infer_format(Path::new("out.jpg"), Some(CliFormat::Png), q),
+            ExportFormat::Png
+        );
+        assert_eq!(
+            infer_format(Path::new("out.png"), Some(CliFormat::Jpeg), 55),
+            ExportFormat::Jpeg { quality: 55 }
+        );
+        assert_eq!(
+            infer_format(Path::new("out.jpg"), Some(CliFormat::Tiff16), q),
+            ExportFormat::Tiff16
+        );
+
+        // Quality is passed through unclamped (encoder clamps downstream).
+        assert_eq!(
+            infer_format(Path::new("out.jpg"), None, 0),
+            ExportFormat::Jpeg { quality: 0 }
+        );
+        assert_eq!(
+            infer_format(Path::new("out.jpg"), None, 255),
+            ExportFormat::Jpeg { quality: 255 }
+        );
+    }
+
+    #[test]
+    fn cli_tone_mapper_maps_to_core_choice() {
+        assert_eq!(ToneMapperChoice::from(CliToneMapper::Agx), ToneMapperChoice::AgX);
+        assert_eq!(
+            ToneMapperChoice::from(CliToneMapper::Sigmoid),
+            ToneMapperChoice::Sigmoid
+        );
+        assert_eq!(
+            ToneMapperChoice::from(CliToneMapper::Neutral),
+            ToneMapperChoice::Neutral
+        );
+    }
+
+    type ParsedRender = (
+        PathBuf,
+        PathBuf,
+        Option<CliFormat>,
+        u8,
+        Option<f32>,
+        u32,
+        bool,
+        bool,
+        Option<CliToneMapper>,
+    );
+
+    fn parse_render(args: &[&str]) -> Result<ParsedRender, clap::Error> {
+        let mut full: Vec<&str> = vec!["rawsuite-develop-cli", "render"];
+        full.extend_from_slice(args);
+        let cli = Cli::try_parse_from(full)?;
+        match cli.command {
+            Commands::Render {
+                input,
+                out,
+                format,
+                quality,
+                exposure,
+                tile_size,
+                synthetic,
+                no_sidecar,
+                tone_mapper,
+                ..
+            } => Ok((input, out, format, quality, exposure, tile_size, synthetic, no_sidecar, tone_mapper)),
+            _ => panic!("expected render subcommand"),
+        }
+    }
+
+    #[test]
+    fn cli_render_defaults() {
+        let (input, out, format, quality, exposure, tile_size, synthetic, no_sidecar, tone_mapper) =
+            parse_render(&["photo.arw", "--out", "o.jpg"]).expect("minimal render parses");
+        assert_eq!(input, PathBuf::from("photo.arw"));
+        assert_eq!(out, PathBuf::from("o.jpg"));
+        assert_eq!(format, None);
+        assert_eq!(quality, 92);
+        assert_eq!(exposure, None);
+        assert_eq!(tile_size, 1024);
+        assert!(!synthetic);
+        assert!(!no_sidecar);
+        assert_eq!(tone_mapper, None);
+    }
+
+    #[test]
+    fn cli_render_explicit_values_and_short_out_flag() {
+        let (_, _, format, quality, exposure, tile_size, synthetic, no_sidecar, tone_mapper) =
+            parse_render(&[
+                "photo.arw", "-o", "o.png", "--format", "png", "--quality", "100",
+                "--exposure", "-1.5", "--tile-size", "512", "--synthetic", "--no-sidecar",
+                "--tone-mapper", "neutral",
+            ])
+            .expect("full render parses");
+        assert!(matches!(format, Some(CliFormat::Png)));
+        assert_eq!(quality, 100);
+        assert_eq!(exposure, Some(-1.5));
+        assert_eq!(tile_size, 512);
+        assert!(synthetic && no_sidecar);
+        assert!(matches!(tone_mapper, Some(CliToneMapper::Neutral)));
+    }
+
+    #[test]
+    fn cli_bench_and_info_defaults() {
+        let cli = Cli::try_parse_from(["rawsuite-develop-cli", "bench", "photo.arw"])
+            .expect("bench parses");
+        match cli.command {
+            Commands::Bench { input, iterations, synthetic } => {
+                assert_eq!(input, PathBuf::from("photo.arw"));
+                assert_eq!(iterations, 10);
+                assert!(!synthetic);
+            }
+            _ => panic!("expected bench subcommand"),
+        }
+
+        let cli = Cli::try_parse_from(["rawsuite-develop-cli", "info", "photo.arw"])
+            .expect("info parses");
+        match cli.command {
+            Commands::Info { input } => assert_eq!(input, PathBuf::from("photo.arw")),
+            _ => panic!("expected info subcommand"),
+        }
+    }
+
+    #[test]
+    fn cli_rejects_invalid_invocations() {
+        let cases: Vec<Vec<&str>> = vec![
+            vec!["rawsuite-develop-cli", "render", "photo.arw"], // missing --out
+            vec!["rawsuite-develop-cli", "render", "--out", "o.jpg"], // missing input
+            vec!["rawsuite-develop-cli", "render", "photo.arw", "--out", "o.jpg", "--bogus"],
+            vec!["rawsuite-develop-cli", "render", "photo.arw", "--out", "o.jpg", "--format", "gif"],
+            vec!["rawsuite-develop-cli", "render", "photo.arw", "--out", "o.jpg", "--tone-mapper", "bogus"],
+            vec!["rawsuite-develop-cli", "render", "photo.arw", "--out", "o.jpg", "--quality", "300"],
+            vec!["rawsuite-develop-cli", "render", "photo.arw", "--out", "o.jpg", "--quality", "abc"],
+            vec!["rawsuite-develop-cli", "render", "photo.arw", "--out", "o.jpg", "--exposure", "abc"],
+            vec!["rawsuite-develop-cli", "frobnicate", "photo.arw"],
+            vec!["rawsuite-develop-cli", "info"],
+            vec!["rawsuite-develop-cli", "bench"],
+            vec!["rawsuite-develop-cli"],
+        ];
+        for args in cases {
+            assert!(Cli::try_parse_from(&args).is_err(), "must reject: {args:?}");
+        }
     }
 }

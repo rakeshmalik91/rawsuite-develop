@@ -1121,4 +1121,341 @@ mod tests {
         assert_eq!(rad_cov[2 * 5 + 2], 255);
         assert_eq!(rad_cov[0], 0);
     }
+
+    fn brush_mask(id: u64, label: &str, strokes: Vec<BrushStroke>) -> MaskLayer {
+        MaskLayer {
+            id,
+            label: label.to_string(),
+            kind: crate::params::MaskKind::Brush,
+            develop_override: DevelopParams::default(),
+            local_adjustments_enabled: false,
+            enabled: true,
+            brush_strokes: strokes,
+            linear_gradient: None,
+            radial_gradient: None,
+            segmentation: None,
+            segmentation_model_id: None,
+            segmentation_feather: 0.0,
+            invert: false,
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn compress_mask_raster_roundtrips_through_rasterize() {
+        let coverage: Vec<u8> = (0..16).map(|i| (i * 17) as u8).collect();
+        let raster = compress_mask_raster(4, 4, &coverage).expect("compress");
+        assert_eq!((raster.width, raster.height), (4, 4));
+        assert!(!raster.compressed_coverage.is_empty());
+
+        let layer = brush_mask(1, "seg", Vec::new());
+        let layer = MaskLayer {
+            segmentation: Some(raster),
+            ..layer
+        };
+        let restored = rasterize_mask_layer(&layer, 4, 4).expect("rasterize seg");
+        assert_eq!(restored, coverage);
+    }
+
+    #[test]
+    fn compress_mask_raster_error_cases() {
+        assert_eq!(
+            compress_mask_raster(0, 4, &[]),
+            Err(MaskError::InvalidDimensions)
+        );
+        assert_eq!(
+            compress_mask_raster(4, 0, &[]),
+            Err(MaskError::InvalidDimensions)
+        );
+        assert_eq!(
+            compress_mask_raster(4, 4, &[0u8; 15]),
+            Err(MaskError::BufferMismatch)
+        );
+        assert_eq!(
+            compress_mask_raster(4, 4, &[0u8; 17]),
+            Err(MaskError::BufferMismatch)
+        );
+        // >64M pixels is rejected before the length check (no huge alloc).
+        assert_eq!(
+            compress_mask_raster(8000, 8001, &[]),
+            Err(MaskError::InvalidDimensions)
+        );
+    }
+
+    #[test]
+    fn merge_and_intersect_mask_layers_union_and_intersection() {
+        let left = brush_mask(
+            1,
+            "Left",
+            vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.25, 0.5]],
+                radius: 0.25,
+                hardness: 1.0,
+            }],
+        );
+        let right = brush_mask(
+            2,
+            "Right",
+            vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.75, 0.5]],
+                radius: 0.25,
+                hardness: 1.0,
+            }],
+        );
+
+        let merged = merge_mask_layers(&[left.clone(), right.clone()], 42, 20, 20).expect("merge");
+        assert_eq!(merged.id, 42);
+        assert_eq!(merged.label, "Left + Right");
+        assert_eq!(merged.kind, crate::params::MaskKind::AiSelection);
+        assert!(merged.segmentation.is_some());
+        let merged_cov = rasterize_mask_layer(&merged, 20, 20).expect("merged raster");
+        // Both lobes covered in the union...
+        assert!(merged_cov[10 * 20 + 5] > 0);
+        assert!(merged_cov[10 * 20 + 15] > 0);
+
+        let intersected =
+            intersect_mask_layers(&[left, right], 7, 20, 20).expect("intersect");
+        assert_eq!(intersected.id, 7);
+        assert_eq!(intersected.label, "Left & Right");
+        let inter_cov = rasterize_mask_layer(&intersected, 20, 20).expect("inter raster");
+        let left_cov = rasterize_mask_layer(
+            &brush_mask(
+                1,
+                "Left",
+                vec![BrushStroke {
+                    subtract: false,
+                    points: vec![[0.25, 0.5]],
+                    radius: 0.25,
+                    hardness: 1.0,
+                }],
+            ),
+            20,
+            20,
+        )
+        .unwrap();
+        // Intersection is everywhere <= the left mask alone.
+        assert!(inter_cov.iter().zip(&left_cov).all(|(i, l)| i <= l));
+        // The far-right lobe is only in `right`, so the intersection is empty there.
+        assert_eq!(inter_cov[10 * 20 + 18], 0);
+    }
+
+    #[test]
+    fn merge_mask_layers_rejects_empty_and_zero_dims() {
+        assert_eq!(
+            merge_mask_layers(&[], 1, 20, 20),
+            Err(MaskError::InvalidDimensions)
+        );
+        let one = brush_mask(1, "One", vec![stroke(false, vec![[0.5, 0.5]])]);
+        assert_eq!(
+            merge_mask_layers(std::slice::from_ref(&one), 1, 0, 20),
+            Err(MaskError::InvalidDimensions)
+        );
+        assert_eq!(
+            intersect_mask_layers(&[one], 1, 20, 0),
+            Err(MaskError::InvalidDimensions)
+        );
+    }
+
+    #[test]
+    fn merge_mask_layers_blank_labels_fall_back_to_count_label() {
+        let a = brush_mask(1, "  ", vec![stroke(false, vec![[0.5, 0.5]])]);
+        let b = brush_mask(2, "", vec![stroke(false, vec![[0.5, 0.5]])]);
+        let merged = merge_mask_layers(&[a, b], 3, 10, 10).expect("merge blank");
+        assert_eq!(merged.label, "Merged (2)");
+    }
+
+    #[test]
+    fn uv_mapping_identity_region_and_roundtrip() {
+        let identity = CropParams::default();
+        assert_eq!(
+            output_uv_to_source_uv([0.3, 0.7], 4000, 3000, &identity),
+            [0.3, 0.7]
+        );
+        assert_eq!(
+            source_uv_to_output_uv([0.3, 0.7], 4000, 3000, &identity),
+            [0.3, 0.7]
+        );
+
+        // Pure region crop (no rotation/scale): output (0,0) is region origin.
+        let region_crop = CropParams {
+            region: Some(CropRegion {
+                x: 0.25,
+                y: 0.1,
+                width: 0.5,
+                height: 0.8,
+            }),
+            ..CropParams::default()
+        };
+        let mapped = output_uv_to_source_uv([0.0, 0.0], 4000, 3000, &region_crop);
+        assert!((mapped[0] - 0.25).abs() < 1e-6 && (mapped[1] - 0.1).abs() < 1e-6);
+        let mapped = output_uv_to_source_uv([1.0, 1.0], 4000, 3000, &region_crop);
+        assert!((mapped[0] - 0.75).abs() < 1e-6 && (mapped[1] - 0.9).abs() < 1e-6);
+
+        // Full transform (rotation + scale + shear): source->output->source
+        // round-trips back to the start point.
+        let transformed = CropParams {
+            region: Some(CropRegion {
+                x: 0.1,
+                y: 0.05,
+                width: 0.8,
+                height: 0.9,
+            }),
+            rotation_degrees: 7.0,
+            scale_x: 1.25,
+            scale_y: 0.8,
+            shear_x: 0.05,
+            shear_y: -0.03,
+            ..CropParams::default()
+        };
+        for point in [[0.2, 0.3], [0.5, 0.5], [0.8, 0.65]] {
+            let output = source_uv_to_output_uv(point, 6000, 4000, &transformed);
+            let back = output_uv_to_source_uv(output, 6000, 4000, &transformed);
+            assert!((back[0] - point[0]).abs() < 1e-4, "{point:?} -> {output:?} -> {back:?}");
+            assert!((back[1] - point[1]).abs() < 1e-4, "{point:?} -> {output:?} -> {back:?}");
+        }
+    }
+
+    #[test]
+    fn uv_mapping_custom_rotation_center_is_honored() {
+        let crop = CropParams {
+            rotation_degrees: 90.0,
+            ..CropParams::default()
+        };
+        // Rotating about the (0.25, 0.5) center instead of the default center
+        // moves the mapping.
+        let default_center = output_uv_to_source_uv([0.6, 0.5], 1000, 1000, &crop);
+        let custom = output_uv_to_source_uv_with_center(
+            [0.6, 0.5],
+            1000,
+            1000,
+            &crop,
+            Some([0.25, 0.5]),
+        );
+        assert!(
+            (custom[0] - default_center[0]).abs() > 0.05
+                || (custom[1] - default_center[1]).abs() > 0.05,
+            "custom center must change the mapping: {default_center:?} vs {custom:?}"
+        );
+        // The center itself is a fixed point of the rotation.
+        let center_fixed = output_uv_to_source_uv_with_center(
+            [0.25, 0.5],
+            1000,
+            1000,
+            &crop,
+            Some([0.25, 0.5]),
+        );
+        assert!((center_fixed[0] - 0.25).abs() < 1e-6);
+        assert!((center_fixed[1] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apply_masked_rgb_and_rgba8_blend_values() {
+        let original = vec![0.0f32, 1.0, 0.5];
+        let processed = vec![1.0f32, 0.0, 0.5];
+        // Full coverage -> processed; zero coverage -> original.
+        assert_eq!(
+            apply_masked_rgb(&original, &processed, &[255]).unwrap(),
+            processed
+        );
+        assert_eq!(
+            apply_masked_rgb(&original, &processed, &[0]).unwrap(),
+            original
+        );
+        // 128/255 coverage interpolates linearly.
+        let mid = apply_masked_rgb(&original, &processed, &[128]).unwrap();
+        let amount = 128.0f32 / 255.0;
+        assert!((mid[0] - amount).abs() < 1e-6);
+        assert!((mid[1] - (1.0 - amount)).abs() < 1e-6);
+        assert_eq!(mid[2], 0.5);
+
+        // Empty buffers are a valid no-op blend.
+        assert_eq!(
+            apply_masked_rgb(&[], &[], &[]),
+            Ok(Vec::<f32>::new())
+        );
+
+        let base = vec![0u8, 100, 200, 255];
+        let local = vec![255u8, 100, 0, 0];
+        assert_eq!(apply_masked_rgba8(&base, &local, &[255]).unwrap(), local);
+        assert_eq!(apply_masked_rgba8(&base, &local, &[0]).unwrap(), base);
+        let blended = apply_masked_rgba8(&base, &local, &[128]).unwrap();
+        assert!((blended[0] as i32 - 128).abs() <= 1);
+        assert_eq!(blended[1], 100, "equal channels stay put");
+    }
+
+    #[test]
+    fn apply_masked_error_cases() {
+        assert_eq!(
+            apply_masked_rgb(&[0.0; 3], &[0.0; 6], &[0]),
+            Err(MaskError::BufferMismatch)
+        );
+        assert_eq!(
+            apply_masked_rgb(&[0.0; 4], &[0.0; 4], &[0, 0]),
+            Err(MaskError::BufferMismatch),
+            "length not a multiple of 3"
+        );
+        assert_eq!(
+            apply_masked_rgb(&[0.0; 6], &[0.0; 6], &[0]),
+            Err(MaskError::BufferMismatch),
+            "coverage length must equal pixel count"
+        );
+        assert_eq!(
+            apply_masked_rgba8(&[0u8; 4], &[0u8; 8], &[0]),
+            Err(MaskError::BufferMismatch)
+        );
+        assert_eq!(
+            apply_masked_rgba8(&[0u8; 4], &[0u8; 4], &[0, 0]),
+            Err(MaskError::BufferMismatch)
+        );
+    }
+
+    #[test]
+    fn rasterize_for_output_identity_matches_source_raster() {
+        let layer = brush_mask(
+            1,
+            "Dot",
+            vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.5, 0.5]],
+                radius: 0.2,
+                hardness: 1.0,
+            }],
+        );
+        let src = rasterize_mask_layer(&layer, 20, 20).unwrap();
+        let out =
+            rasterize_mask_layer_for_output(&layer, 20, 20, 20, 20, &CropParams::default())
+                .unwrap();
+        assert_eq!(out, src);
+
+        // Zero output dims are rejected.
+        assert_eq!(
+            rasterize_mask_layer_for_output(&layer, 20, 20, 0, 20, &CropParams::default()),
+            Err(MaskError::InvalidDimensions)
+        );
+        assert_eq!(
+            rasterize_mask_layer_for_output(&layer, 20, 20, 20, 0, &CropParams::default()),
+            Err(MaskError::InvalidDimensions)
+        );
+    }
+
+    #[test]
+    fn rasterize_for_output_downscale_preserves_center_coverage() {
+        let layer = brush_mask(
+            1,
+            "Dot",
+            vec![BrushStroke {
+                subtract: false,
+                points: vec![[0.5, 0.5]],
+                radius: 0.3,
+                hardness: 1.0,
+            }],
+        );
+        let out = rasterize_mask_layer_for_output(&layer, 40, 40, 10, 10, &CropParams::default())
+            .unwrap();
+        assert_eq!(out.len(), 100);
+        assert!(out[5 * 10 + 5] > 200, "center stays covered when downscaled");
+        assert_eq!(out[0], 0, "corner outside the brush stays empty");
+    }
 }

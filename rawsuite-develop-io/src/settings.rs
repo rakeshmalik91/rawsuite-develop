@@ -149,4 +149,105 @@ mod tests {
         save_ui_state(&paths, &ui).unwrap();
         assert_eq!(load_ui_state(&paths), ui);
     }
+
+    #[test]
+    fn with_root_layout_places_everything_under_root() {
+        let root = PathBuf::from("C:/tmp/rawsuite-develop-root");
+        let paths = AppPaths::with_root(&root);
+        assert_eq!(paths.data_dir, root);
+        assert_eq!(paths.cache_dir, root.join("cache"));
+        assert_eq!(paths.presets_dir, root.join("presets"));
+        assert_eq!(paths.lens_profiles_dir, root.join("lens-profiles"));
+        assert_eq!(paths.settings_file, root.join("settings.json"));
+        assert_eq!(paths.ui_state_file, root.join("ui-state.json"));
+        assert_eq!(paths.recent_file, root.join("recent.json"));
+    }
+
+    #[test]
+    fn loaders_return_defaults_when_files_are_missing() {
+        let dir = tempdir().unwrap();
+        let paths = AppPaths::with_root(dir.path().join("never-created"));
+        assert_eq!(load_settings(&paths), AppSettings::default());
+        assert_eq!(load_ui_state(&paths), UiState::default());
+        assert!(load_recent_folders(&paths).is_empty());
+    }
+
+    #[test]
+    fn loaders_return_defaults_when_files_are_corrupt() {
+        let dir = tempdir().unwrap();
+        let paths = AppPaths::with_root(dir.path());
+        fs::create_dir_all(&paths.data_dir).unwrap();
+        for file in [&paths.settings_file, &paths.ui_state_file, &paths.recent_file] {
+            fs::write(file, "{ this is not json !!").unwrap();
+        }
+        assert_eq!(load_settings(&paths), AppSettings::default());
+        assert_eq!(load_ui_state(&paths), UiState::default());
+        assert!(load_recent_folders(&paths).is_empty());
+
+        // Valid JSON of the wrong shape also falls back to defaults.
+        fs::write(&paths.settings_file, "[1, 2, 3]").unwrap();
+        assert_eq!(load_settings(&paths), AppSettings::default());
+        fs::write(&paths.recent_file, r#"{"not":"a list"}"#).unwrap();
+        assert!(load_recent_folders(&paths).is_empty());
+    }
+
+    #[test]
+    fn recent_folders_roundtrip_including_empty() {
+        let dir = tempdir().unwrap();
+        let paths = AppPaths::with_root(dir.path());
+
+        save_recent_folders(&paths, &[]).unwrap();
+        assert!(load_recent_folders(&paths).is_empty());
+
+        let folders = vec![
+            PathBuf::from("/photos/one"),
+            PathBuf::from("/photos/two"),
+            PathBuf::from("C:/photos/three"),
+        ];
+        save_recent_folders(&paths, &folders).unwrap();
+        assert_eq!(load_recent_folders(&paths), folders);
+    }
+
+    #[test]
+    fn saves_create_missing_data_dir_hierarchy() {
+        let dir = tempdir().unwrap();
+        let nested = dir.path().join("a/b/c/rawsuite-develop");
+        let paths = AppPaths::with_root(&nested);
+        assert!(!nested.exists());
+
+        save_settings(&paths, &AppSettings::default()).unwrap();
+        assert!(paths.settings_file.is_file());
+        save_ui_state(&paths, &UiState::default()).unwrap();
+        assert!(paths.ui_state_file.is_file());
+        save_recent_folders(&paths, &[]).unwrap();
+        assert!(paths.recent_file.is_file());
+    }
+
+    #[test]
+    fn partial_settings_json_keeps_explicit_values_and_defaults_rest() {
+        let dir = tempdir().unwrap();
+        let paths = AppPaths::with_root(dir.path());
+        fs::create_dir_all(&paths.data_dir).unwrap();
+        fs::write(
+            &paths.settings_file,
+            r#"{"default_tone_mapper":"Sigmoid","demosaic_quality":"Amaze"}"#,
+        )
+        .unwrap();
+        let loaded = load_settings(&paths);
+        assert_eq!(
+            loaded.default_tone_mapper,
+            rawsuite_develop_core::ToneMapperChoice::Sigmoid
+        );
+        assert_eq!(
+            loaded.demosaic_quality,
+            rawsuite_develop_core::DemosaicQuality::Amaze
+        );
+        // Everything not mentioned matches a fresh default profile.
+        let expected = AppSettings {
+            default_tone_mapper: rawsuite_develop_core::ToneMapperChoice::Sigmoid,
+            demosaic_quality: rawsuite_develop_core::DemosaicQuality::Amaze,
+            ..Default::default()
+        };
+        assert_eq!(loaded, expected);
+    }
 }

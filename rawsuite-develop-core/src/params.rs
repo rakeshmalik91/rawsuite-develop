@@ -1391,4 +1391,363 @@ mod tests {
         assert_eq!(partial.fullscreen_panels.folders.pos, Some([12.0, 90.0]));
         assert!(partial.fullscreen_panels.inspector.open);
     }
+
+    #[test]
+    fn supported_ai_model_ids_accept_only_pinned_constants() {
+        for id in [
+            AI_DENOISE_MODEL_ID,
+            AI_DENOISE_SCUNET_PSNR_MODEL_ID,
+            AI_DENOISE_SCUNET_GAN_MODEL_ID,
+            AI_DENOISE_NAFNET_SIDD_MODEL_ID,
+        ] {
+            assert!(is_supported_ai_denoise_model_id(id), "{id}");
+        }
+        for id in [
+            AI_SHARPEN_FAST_MODEL_ID,
+            AI_SHARPEN_REDS_MODEL_ID,
+            AI_SHARPEN_SCUNET_GAN_MODEL_ID,
+            AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID,
+            AI_SHARPEN_RESTORMER_MOTION_MODEL_ID,
+            AI_SHARPEN_MODEL_ID,
+        ] {
+            assert!(is_supported_ai_sharpen_model_id(id), "{id}");
+        }
+        for id in ["", "scunet", "unknown/model@v9", "rawsuite/fast_deconvolution_v1 "] {
+            assert!(!is_supported_ai_denoise_model_id(id), "{id:?}");
+            assert!(!is_supported_ai_sharpen_model_id(id), "{id:?}");
+        }
+        // Cross-family ids are not interchangeable (the shared ScuNET-GAN
+        // revision string is intentionally supported by both families).
+        assert!(!is_supported_ai_denoise_model_id(AI_SHARPEN_FAST_MODEL_ID));
+        assert!(!is_supported_ai_sharpen_model_id(AI_DENOISE_SCUNET_PSNR_MODEL_ID));
+        assert!(is_supported_ai_denoise_model_id(AI_DENOISE_SCUNET_GAN_MODEL_ID));
+        assert!(is_supported_ai_sharpen_model_id(AI_DENOISE_SCUNET_GAN_MODEL_ID));
+        // Defaults must always be supported models.
+        assert!(is_supported_ai_denoise_model_id(
+            &AiDenoiseParams::default().model_id
+        ));
+        assert!(is_supported_ai_sharpen_model_id(
+            &AiSharpenParams::default().model_id
+        ));
+    }
+
+    #[test]
+    fn ai_params_effective_mask_ids_prefer_multi_over_legacy() {
+        let mut denoise = AiDenoiseParams::default();
+        assert_eq!(denoise.effective_mask_ids(), Vec::<u64>::new());
+
+        denoise.mask_id = Some(7);
+        assert_eq!(denoise.effective_mask_ids(), vec![7], "legacy fallback");
+
+        denoise.mask_ids = vec![1, 2, 3];
+        assert_eq!(denoise.effective_mask_ids(), vec![1, 2, 3], "multi wins over legacy");
+
+        denoise.mask_ids.clear();
+        denoise.mask_id = None;
+        assert_eq!(denoise.effective_mask_ids(), Vec::<u64>::new());
+
+        // Sharpen shares the same precedence logic.
+        let sharpen = AiSharpenParams {
+            mask_id: Some(9),
+            mask_ids: vec![4, 5],
+            ..Default::default()
+        };
+        assert_eq!(sharpen.effective_mask_ids(), vec![4, 5]);
+    }
+
+    #[test]
+    fn ai_params_mask_opacity_defaults_and_clamps() {
+        let mut denoise = AiDenoiseParams::default();
+        assert_eq!(denoise.mask_opacity(42), 1.0, "absent mask defaults to full opacity");
+        denoise.mask_opacities.insert(42, 0.25);
+        assert_eq!(denoise.mask_opacity(42), 0.25);
+        denoise.mask_opacities.insert(42, 1.5);
+        assert_eq!(denoise.mask_opacity(42), 1.0, "clamped above");
+        denoise.mask_opacities.insert(42, -0.5);
+        assert_eq!(denoise.mask_opacity(42), 0.0, "clamped below");
+        // Other masks are unaffected.
+        assert_eq!(denoise.mask_opacity(7), 1.0);
+
+        let mut sharpen = AiSharpenParams::default();
+        sharpen.mask_opacities.insert(1, 0.0);
+        assert_eq!(sharpen.mask_opacity(1), 0.0);
+        assert_eq!(sharpen.mask_opacity(2), 1.0);
+    }
+
+    #[test]
+    fn ai_params_remove_mask_id_clears_all_three_stores() {
+        let mut denoise = AiDenoiseParams {
+            mask_id: Some(2),
+            mask_ids: vec![1, 2, 3],
+            mask_opacities: HashMap::from([(1, 0.5), (2, 0.75), (3, 1.0)]),
+            ..Default::default()
+        };
+        denoise.remove_mask_id(2);
+        assert_eq!(denoise.mask_ids, vec![1, 3]);
+        assert_eq!(denoise.mask_id, None, "legacy id cleared when it matches");
+        assert!(!denoise.mask_opacities.contains_key(&2));
+        assert_eq!(denoise.mask_opacity(1), 0.5);
+
+        // Removing an absent id is a no-op; removing the legacy-only id works.
+        denoise.remove_mask_id(99);
+        assert_eq!(denoise.mask_ids, vec![1, 3]);
+        denoise.mask_id = Some(1);
+        denoise.remove_mask_id(1);
+        assert_eq!(denoise.mask_id, None);
+        assert_eq!(denoise.mask_ids, vec![3]);
+
+        let mut sharpen = AiSharpenParams {
+            mask_id: Some(5),
+            mask_ids: vec![5],
+            mask_opacities: HashMap::from([(5, 0.3)]),
+            ..Default::default()
+        };
+        sharpen.remove_mask_id(5);
+        assert!(sharpen.mask_ids.is_empty());
+        assert_eq!(sharpen.mask_id, None);
+        assert!(sharpen.mask_opacities.is_empty());
+    }
+
+    #[test]
+    fn eval_tone_curve_edge_cases_stay_in_unit_range() {
+        // Empty curve is the identity (with x clamped).
+        assert_eq!(eval_tone_curve(&[], 0.25), 0.25);
+        assert_eq!(eval_tone_curve(&[], -1.0), 0.0);
+        assert_eq!(eval_tone_curve(&[], 2.0), 1.0);
+
+        // Single point is a constant at its clamped y.
+        assert_eq!(eval_tone_curve(&[[0.5, 0.3]], 0.0), 0.3);
+        assert_eq!(eval_tone_curve(&[[0.5, 0.3]], 1.0), 0.3);
+        assert_eq!(eval_tone_curve(&[[0.5, 2.0]], 0.5), 1.0);
+        assert_eq!(eval_tone_curve(&[[0.5, -1.0]], 0.5), 0.0);
+
+        // Outside the control range the end values hold.
+        let curve = [[0.2, 0.1], [0.8, 0.9]];
+        assert_eq!(eval_tone_curve(&curve, 0.0), 0.1);
+        assert_eq!(eval_tone_curve(&curve, 1.0), 0.9);
+
+        // Exact knots evaluate to their y (Catmull-Rom passes through knots).
+        let knots = [[0.0, 0.0], [0.5, 0.25], [1.0, 1.0]];
+        assert!((eval_tone_curve(&knots, 0.5) - 0.25).abs() < 1e-6);
+
+        // A steep S-curve never overshoots outside 0..=1 on a dense sweep.
+        let steep = [[0.0, 0.0], [0.4, 0.05], [0.6, 0.95], [1.0, 1.0]];
+        for i in 0..=100 {
+            let y = eval_tone_curve(&steep, i as f32 / 100.0);
+            assert!((0.0..=1.0).contains(&y), "x={i}% y={y}");
+        }
+    }
+
+    #[test]
+    fn bake_tone_curve_lut_sorts_input_and_matches_eval() {
+        // Reversed identity points still bake to an approximately-identity,
+        // monotonic LUT (Catmull-Rom deviates slightly from linear mid-segment).
+        let lut = bake_tone_curve_lut(&[[1.0, 1.0], [0.0, 0.0]]);
+        assert_eq!(lut[0], 0.0);
+        assert_eq!(lut[255], 1.0);
+        let max_deviation = lut
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| (slot - i as f32 / 255.0).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_deviation < 0.05, "max deviation from identity: {max_deviation}");
+        assert!(lut.windows(2).all(|w| w[1] >= w[0]));
+
+        let curve = [[0.0, 0.1], [0.5, 0.4], [1.0, 0.9]];
+        let lut = bake_tone_curve_lut(&curve);
+        assert!((lut[0] - 0.1).abs() < 1e-6);
+        assert!((lut[255] - 0.9).abs() < 1e-6);
+        assert!((lut[128] - eval_tone_curve(&curve, 128.0 / 255.0)).abs() < 1e-6);
+        // Monotonic input stays monotonic in the LUT.
+        assert!(lut.windows(2).all(|w| w[1] >= w[0] - 1e-6));
+    }
+
+    #[test]
+    fn combine_tone_curve_composition_and_ai_fields_untouched() {
+        let identity = vec![[0.0, 0.0], [1.0, 1.0]];
+        let lift = vec![[0.0, 0.2], [1.0, 1.0]];
+
+        // Global custom + delta identity keeps the global curve.
+        let global = DevelopParams {
+            tone_curve: lift.clone(),
+            ..Default::default()
+        };
+        let delta_identity = DevelopParams {
+            tone_curve: identity.clone(),
+            ..Default::default()
+        };
+        assert_eq!(
+            combine_develop_params(&global, &delta_identity).tone_curve,
+            lift
+        );
+
+        // Global identity + delta custom adopts the delta curve.
+        let global_identity = DevelopParams {
+            tone_curve: identity.clone(),
+            ..Default::default()
+        };
+        let delta_custom = DevelopParams {
+            tone_curve: vec![[0.0, 0.0], [0.5, 0.25], [1.0, 1.0]],
+            ..Default::default()
+        };
+        assert_eq!(
+            combine_develop_params(&global_identity, &delta_custom).tone_curve,
+            delta_custom.tone_curve
+        );
+
+        // Both custom: the composed curve approximates delta(global(x)).
+        let both = combine_develop_params(&global, &delta_custom);
+        assert_eq!(both.tone_curve.len(), 17);
+        let expected_at_half = eval_tone_curve(
+            &delta_custom.tone_curve,
+            eval_tone_curve(&lift, 0.5),
+        );
+        let composed_at_half = eval_tone_curve(&both.tone_curve, 0.5);
+        assert!(
+            (composed_at_half - expected_at_half).abs() < 0.02,
+            "composed {composed_at_half} vs expected {expected_at_half}"
+        );
+
+        // AI fields are not combined: the global settings pass through.
+        let mut global_ai = DevelopParams::default();
+        global_ai.ai_denoise.enabled = true;
+        global_ai.ai_denoise.strength = 0.9;
+        let mut delta_ai = DevelopParams::default();
+        delta_ai.ai_denoise.enabled = false;
+        delta_ai.ai_denoise.strength = 0.1;
+        let combined = combine_develop_params(&global_ai, &delta_ai);
+        assert!(combined.ai_denoise.enabled);
+        assert_eq!(combined.ai_denoise.strength, 0.9);
+    }
+
+    #[test]
+    fn combine_white_balance_is_relative_to_5500_and_clamped() {
+        // Delta temperature is relative: 5500 + (6500 - 5500) = 6500.
+        let global = DevelopParams::default();
+        let mut delta = DevelopParams::default();
+        delta.white_balance.temperature = 6500.0;
+        let combined = combine_develop_params(&global, &delta);
+        assert_eq!(combined.white_balance.temperature, 6500.0);
+
+        // Default delta (5500) leaves the global temperature unchanged.
+        let mut warm = DevelopParams::default();
+        warm.white_balance.temperature = 4200.0;
+        let combined = combine_develop_params(&warm, &DevelopParams::default());
+        assert_eq!(combined.white_balance.temperature, 4200.0);
+
+        // Extreme deltas clamp to the 2000..=12000 display range.
+        let mut hot = DevelopParams::default();
+        hot.white_balance.temperature = 12_000.0;
+        let mut delta_hot = DevelopParams::default();
+        delta_hot.white_balance.temperature = 12_000.0;
+        assert_eq!(
+            combine_develop_params(&hot, &delta_hot).white_balance.temperature,
+            12_000.0
+        );
+        let mut cold = DevelopParams::default();
+        cold.white_balance.temperature = 2000.0;
+        let mut delta_cold = DevelopParams::default();
+        delta_cold.white_balance.temperature = 2000.0;
+        assert_eq!(
+            combine_develop_params(&cold, &delta_cold).white_balance.temperature,
+            2000.0
+        );
+    }
+
+    #[test]
+    fn color_label_xmp_strings_roundtrip_and_tolerate_case_and_space() {
+        for (label, xmp) in [
+            (ColorLabel::Red, "red"),
+            (ColorLabel::Yellow, "Yellow"),
+            (ColorLabel::Green, "GREEN"),
+            (ColorLabel::Blue, "blue"),
+            (ColorLabel::Purple, "magenta"),
+            (ColorLabel::Purple, "Purple"),
+        ] {
+            assert_eq!(ColorLabel::from_xmp_str(xmp), Some(label));
+        }
+        // Canonical XMP spellings round-trip through as_xmp_str.
+        for label in [
+            ColorLabel::Red,
+            ColorLabel::Yellow,
+            ColorLabel::Green,
+            ColorLabel::Blue,
+            ColorLabel::Purple,
+        ] {
+            assert_eq!(ColorLabel::from_xmp_str(label.as_xmp_str()), Some(label));
+        }
+        assert_eq!(ColorLabel::Purple.as_xmp_str(), "Purple");
+        assert_eq!(
+            ColorLabel::from_xmp_str("  green  "),
+            Some(ColorLabel::Green),
+            "surrounding whitespace tolerated"
+        );
+        for unknown in ["", "orange", "pick", "none"] {
+            assert_eq!(ColorLabel::from_xmp_str(unknown), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn clamp_crop_region_no_region_and_zero_dims_are_noops() {
+        let mut crop = CropParams::default();
+        let before = crop.clone();
+        clamp_crop_region_to_transform(&mut crop, 6000, 4000);
+        assert_eq!(crop, before, "no region -> nothing to clamp");
+
+        let mut cropped = CropParams {
+            region: Some(CropRegion {
+                x: 0.1,
+                y: 0.1,
+                width: 0.5,
+                height: 0.5,
+            }),
+            rotation_degrees: 45.0,
+            ..Default::default()
+        };
+        let before = cropped.clone();
+        clamp_crop_region_to_transform(&mut cropped, 0, 4000);
+        assert_eq!(cropped, before, "zero width -> unchanged");
+        clamp_crop_region_to_transform(&mut cropped, 6000, 0);
+        assert_eq!(cropped, before, "zero height -> unchanged");
+    }
+
+    #[test]
+    fn clamp_crop_region_identity_transform_stays_put() {
+        let mut crop = CropParams {
+            region: Some(CropRegion {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+            }),
+            ..Default::default()
+        };
+        let before = crop.clone();
+        clamp_crop_region_to_transform(&mut crop, 6000, 4000);
+        assert_eq!(crop, before, "an interior region fits the identity transform");
+    }
+
+    #[test]
+    fn clamp_crop_region_rotated_full_frame_shrinks_and_is_idempotent() {
+        let mut crop = CropParams {
+            region: Some(CropRegion {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            }),
+            rotation_degrees: 45.0,
+            ..Default::default()
+        };
+        clamp_crop_region_to_transform(&mut crop, 1000, 1000);
+        let region = crop.region.as_ref().expect("region retained");
+        assert!(region.width > 0.5 && region.width < 0.75, "width {}", region.width);
+        assert!((region.width - region.height).abs() < 1e-6, "square shrinks evenly");
+        assert!((region.x + region.width * 0.5 - 0.5).abs() < 1e-6, "center preserved");
+
+        // Clamping an already-fitting region is stable.
+        let settled = crop.clone();
+        clamp_crop_region_to_transform(&mut crop, 1000, 1000);
+        assert_eq!(crop, settled);
+    }
 }

@@ -897,4 +897,125 @@ mod tests {
         #[cfg(all(unix, not(target_os = "macos")))]
         assert_eq!(runtime, Path::new("models/libonnxruntime.so"));
     }
+
+    #[test]
+    fn blend_linear_rgb_endpoints_extrapolation_and_truncation() {
+        let original = vec![0.0f32, 10.0, 20.0];
+        let processed = vec![10.0f32, 10.0, 0.0];
+        assert_eq!(blend_linear_rgb(&original, &processed, 0.0), original);
+        assert_eq!(blend_linear_rgb(&original, &processed, 1.0), processed);
+        assert_eq!(
+            blend_linear_rgb(&original, &processed, 0.5),
+            vec![5.0, 10.0, 10.0]
+        );
+        // Negative strength extrapolates away from the processed value.
+        assert_eq!(
+            blend_linear_rgb(&original, &processed, -1.0),
+            vec![-10.0, 10.0, 40.0]
+        );
+        // Zip semantics: output stops at the shorter input.
+        assert_eq!(blend_linear_rgb(&original, &processed[..2], 1.0).len(), 2);
+        assert!(blend_linear_rgb(&[], &[], 1.0).is_empty());
+        assert!(blend_linear_rgb(&original, &[], 1.0).is_empty());
+    }
+
+    #[test]
+    fn hann_window_shapes_and_floors() {
+        assert!(hann_window(0).is_empty());
+        assert_eq!(hann_window(1), vec![1.0]);
+        // Length 2 has only endpoints, both at the 1e-3 floor.
+        let w2 = hann_window(2);
+        assert_eq!(w2.len(), 2);
+        assert!(w2.iter().all(|v| (*v - 1e-3).abs() < 1e-6));
+
+        let w = hann_window(9);
+        assert_eq!(w.len(), 9);
+        // Endpoints sit at the 1e-3 floor instead of exact zero.
+        assert!((w[0] - 1e-3).abs() < 1e-6);
+        assert!((w[8] - 1e-3).abs() < 1e-6);
+        // Center reaches the peak; the window is symmetric.
+        assert!((w[4] - 1.0).abs() < 1e-6);
+        for i in 0..4 {
+            assert!((w[i] - w[8 - i]).abs() < 1e-6, "symmetry at {i}");
+            assert!(w[i] < w[i + 1], "rising edge at {i}");
+        }
+        // Even lengths peak just below 1.0 between the two center taps.
+        let even = hann_window(8);
+        assert!(even.iter().all(|v| *v >= 1e-3 && *v <= 1.0));
+        assert!(even.iter().cloned().fold(0.0f32, f32::max) > 0.9);
+    }
+
+    #[test]
+    fn align_up_rounds_to_divisor_multiples() {
+        assert_eq!(align_up(0, 8), 0);
+        assert_eq!(align_up(1, 8), 8);
+        assert_eq!(align_up(8, 8), 8);
+        assert_eq!(align_up(9, 8), 16);
+        assert_eq!(align_up(7, 1), 7);
+        assert_eq!(align_up(1025, 16), 1040);
+    }
+
+    #[test]
+    fn reflect_index_mirrors_at_both_edges() {
+        assert_eq!(reflect_index(0, 1), 0);
+        assert_eq!(reflect_index(123, 1), 0);
+        assert_eq!(reflect_index(7, 0), 0);
+
+        // In-range indices are unchanged.
+        for i in 0..5usize {
+            assert_eq!(reflect_index(i, 5), i);
+        }
+        // Period is 2*(len-1)=8 for len 5: 5->3, 6->2, 7->1, 8->0, 9->1, ...
+        let expected = [0usize, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4];
+        for (i, want) in expected.iter().enumerate() {
+            assert_eq!(reflect_index(i, 5), *want, "index {i}");
+        }
+        // Signed variant mirrors negative indices the same way.
+        assert_eq!(reflect_signed_index(-1, 5), 1);
+        assert_eq!(reflect_signed_index(-4, 5), 4);
+        assert_eq!(reflect_signed_index(-5, 5), 3);
+        assert_eq!(reflect_signed_index(-8, 5), 0);
+        assert_eq!(reflect_signed_index(6, 5), 2);
+        // Both variants agree on non-negative inputs.
+        for i in 0..20usize {
+            assert_eq!(reflect_index(i, 6), reflect_signed_index(i as isize, 6));
+        }
+    }
+
+    #[test]
+    fn robust_exposure_scale_edges_and_clamps() {
+        assert_eq!(compute_robust_exposure_scale(&[]), 1.0);
+        assert_eq!(
+            compute_robust_exposure_scale(&[-1.0, -2.0, f32::NAN, f32::INFINITY]),
+            1.0,
+            "no finite non-negative samples -> 1.0"
+        );
+        // Uniform scene at 2.0 -> 99.5th percentile is 2.0.
+        assert_eq!(compute_robust_exposure_scale(&vec![2.0; 100]), 2.0);
+        // Bright scenes clamp at 4.0; dark/zero scenes clamp at 1.0.
+        assert_eq!(compute_robust_exposure_scale(&vec![100.0; 100]), 4.0);
+        assert_eq!(compute_robust_exposure_scale(&vec![0.0; 100]), 1.0);
+        assert_eq!(compute_robust_exposure_scale(&vec![0.5; 100]), 1.0);
+
+        // Isolated hot pixels do not move the 99.5th percentile much:
+        // 10000 samples at 0.18 plus one at 1000 must stay below 1.0.
+        let mut rgb = vec![0.18f32; 10_003];
+        rgb[123] = 1000.0;
+        let scale = compute_robust_exposure_scale(&rgb);
+        assert_eq!(scale, 1.0, "hot pixel must not blow up exposure scale");
+    }
+
+    #[test]
+    fn denoised_value_and_lib_filenames() {
+        assert_eq!(blend_denoised_value(1.0, 3.0, 0.0), 1.0);
+        assert_eq!(blend_denoised_value(1.0, 3.0, 0.25), 1.5);
+        assert_eq!(blend_denoised_value(1.0, 3.0, 2.0), 5.0);
+
+        #[cfg(target_os = "windows")]
+        assert_eq!(onnxruntime_lib_filename(), "onnxruntime.dll");
+        #[cfg(target_os = "macos")]
+        assert_eq!(onnxruntime_lib_filename(), "libonnxruntime.dylib");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(onnxruntime_lib_filename(), "libonnxruntime.so");
+    }
 }

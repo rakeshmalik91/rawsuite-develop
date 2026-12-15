@@ -6,18 +6,42 @@ use rawsuite_develop_io::{ExportFormat, RawDecoder, RawlerDecoder, export_image}
 use tempfile::tempdir;
 
 fn rawsuite_pick_test_images_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("RAWSUITE_TEST_IMAGES_DIR") {
+        return PathBuf::from(dir);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rawsuite-pick/resources/test-images")
+}
+
+fn corpus_required() -> bool {
+    std::env::var("RAWSUITE_TEST_IMAGES_REQUIRED").is_ok_and(|v| v == "1")
 }
 
 #[test]
 fn end_to_end_gpu_render_across_arw_dng_jpeg_pano_and_png() {
     let dir = rawsuite_pick_test_images_dir();
     if !dir.is_dir() {
+        assert!(
+            !corpus_required(),
+            "test-images corpus not found at {} \
+             (set RAWSUITE_TEST_IMAGES_DIR or check out rawsuite-pick alongside)",
+            dir.display()
+        );
         return;
     }
 
-    let Ok(ctx) = GpuContext::new_blocking() else {
-        return;
+    let ctx = match GpuContext::new_blocking() {
+        Ok(ctx) => ctx,
+        Err(err) => {
+            // Windows CI runners always expose a WARP software adapter, so a
+            // missing GPU there is a real failure. Other runners without an
+            // adapter skip (logged) instead of failing the suite.
+            assert!(
+                !(corpus_required() && cfg!(windows)),
+                "GPU context unavailable on Windows CI runner: {err}"
+            );
+            eprintln!("skipping GPU render test (no GPU adapter): {err}");
+            return;
+        }
     };
     let pipe = ProxyPipeline::new(&ctx);
     let tiled = TiledPipeline::new(&pipe);
@@ -44,11 +68,15 @@ fn end_to_end_gpu_render_across_arw_dng_jpeg_pano_and_png() {
         ("DSC00224.JPEG", ExportFormat::Png, "jpeg_upper_out.png"),
     ];
 
+    let case_count = cases.len();
+    let mut rendered = 0usize;
     for (src_name, fmt, out_name) in cases {
         let src = dir.join(src_name);
-        if !src.is_file() {
-            continue;
-        }
+        assert!(
+            src.is_file(),
+            "expected corpus file {} to exist (run git lfs pull in rawsuite-pick)",
+            src.display()
+        );
         let raw = decoder
             .decode(&src)
             .unwrap_or_else(|e| panic!("failed decoding {src_name}: {e}"));
@@ -72,5 +100,7 @@ fn end_to_end_gpu_render_across_arw_dng_jpeg_pano_and_png() {
             .unwrap_or_else(|e| panic!("failed exporting {out_name}: {e}"));
         let meta = std::fs::metadata(&out_path).unwrap();
         assert!(meta.len() > 1000, "{out_name} unexpectedly small");
+        rendered += 1;
     }
+    assert_eq!(rendered, case_count, "every corpus case must render end-to-end");
 }

@@ -399,4 +399,283 @@ mod tests {
         assert_eq!(h.current_state().develop.color_grain, 0.0);
         assert!(!h.current_state().develop.ai_sharpen.enabled);
     }
+
+    fn label_after(mutate: impl FnOnce(&mut EditDocument)) -> String {
+        let mut next = make_doc(0.0);
+        mutate(&mut next);
+        let mut h = HistoryStack::new(make_doc(0.0));
+        h.push_state(next);
+        h.labels().last().expect("label").clone()
+    }
+
+    #[test]
+    fn undo_and_redo_report_no_movement_at_the_ends() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+        assert_eq!(h.labels(), &["Initial State"]);
+        assert!(!h.undo());
+        assert!(!h.redo());
+        assert_eq!(h.current_index(), 0);
+
+        h.push_state(make_doc(1.0));
+        assert!(!h.redo(), "already at the newest state");
+        assert!(h.undo());
+        assert!(!h.undo(), "already at the oldest state");
+        assert_eq!(h.current_index(), 0);
+        assert!(h.redo());
+        assert_eq!(h.current_index(), 1);
+    }
+
+    #[test]
+    fn push_after_undo_truncates_the_redo_future() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+        h.push_state(make_doc(1.0));
+        h.push_state(make_doc(2.0));
+        assert_eq!(h.len(), 3);
+
+        assert!(h.undo());
+        let mut divergent = make_doc(0.0);
+        divergent.develop.contrast = 10.0;
+        h.push_state(divergent);
+
+        assert_eq!(h.len(), 3, "the +2 EV future must be discarded");
+        assert_eq!(h.states().len(), h.labels().len());
+        assert!(!h.can_redo());
+        assert!(!h.redo());
+        assert_eq!(h.current_state().develop.contrast, 10.0);
+        assert_eq!(h.current_state().develop.exposure, 0.0);
+    }
+
+    #[test]
+    fn jump_to_rejects_out_of_range_and_current_indices() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+        h.push_state(make_doc(1.0));
+
+        assert!(!h.jump_to(1), "jumping to the current index is a no-op");
+        assert!(!h.jump_to(99), "out-of-range jump must fail");
+        assert_eq!(h.current_index(), 1);
+
+        assert!(h.jump_to(0));
+        assert!(!h.jump_to(0));
+        assert_eq!(h.current_index(), 0);
+    }
+
+    #[test]
+    fn from_parts_seeds_degenerate_inputs_and_clamps_current() {
+        // Empty parts seed a single default document.
+        let seeded = HistoryStack::from_parts(Vec::new(), Vec::new(), 0);
+        assert_eq!(seeded.len(), 1);
+        assert_eq!(seeded.labels(), &["Initial State"]);
+        assert_eq!(seeded.current_index(), 0);
+        assert!(seeded.current_state().source_path.as_os_str().is_empty());
+
+        // Label/state length mismatch reseeds from the first state alone.
+        let mismatched = HistoryStack::from_parts(
+            vec![make_doc(3.0)],
+            vec!["stale".to_string(), "extra".to_string()],
+            0,
+        );
+        assert_eq!(mismatched.len(), 1);
+        assert_eq!(mismatched.labels(), &["Initial State"]);
+        assert_eq!(mismatched.current_state().develop.exposure, 3.0);
+
+        // Current beyond the end clamps to the newest state.
+        let clamped = HistoryStack::from_parts(
+            vec![make_doc(0.0), make_doc(1.0)],
+            vec!["Initial State".to_string(), "Exposure: +1.00 EV".to_string()],
+            42,
+        );
+        assert_eq!(clamped.current_index(), 1);
+        assert_eq!(clamped.current_state().develop.exposure, 1.0);
+
+        // Matching parts round-trip untouched.
+        let exact = HistoryStack::from_parts(
+            vec![make_doc(0.0)],
+            vec!["Custom Label".to_string()],
+            0,
+        );
+        assert_eq!(exact.labels(), &["Custom Label"]);
+        assert!(!exact.is_empty());
+    }
+
+    #[test]
+    fn coalesce_truncates_redo_and_empty_drag_still_pushes() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+        h.push_state(make_doc(1.0));
+        assert!(h.undo());
+
+        h.begin_coalesce("Exposure");
+        assert_eq!(h.len(), 2, "drag entry appended at the tip");
+        assert!(!h.can_redo(), "redo future gone once a drag starts");
+
+        // Ending without pushes keeps the entry: undo returns to the same
+        // pre-drag values from an identical duplicated state.
+        h.end_coalesce();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h.labels()[1], "Exposure");
+        assert!(h.undo());
+        assert_eq!(h.current_state().develop.exposure, 0.0);
+        assert!(h.redo());
+        assert_eq!(h.current_state().develop.exposure, 0.0);
+    }
+
+    #[test]
+    fn end_coalesce_without_begin_is_a_no_op() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+        h.end_coalesce();
+        assert_eq!(h.len(), 1);
+
+        h.push_state(make_doc(2.0));
+        assert_eq!(h.len(), 2, "push after a stray end appends normally");
+        assert_eq!(h.current_index(), 1);
+    }
+
+    #[test]
+    fn describe_edit_delta_labels_develop_fields() {
+        assert_eq!(
+            label_after(|d| d.develop.white_balance.temperature = 6500.0),
+            "Temp: 6500 K"
+        );
+        assert_eq!(
+            label_after(|d| d.develop.white_balance.tint = 12.0),
+            "Tint: +12"
+        );
+        assert_eq!(
+            label_after(|d| d.develop.white_balance.tint = -7.0),
+            "Tint: -7"
+        );
+        assert_eq!(label_after(|d| d.develop.exposure = -0.5), "Exposure: -0.50 EV");
+        assert_eq!(label_after(|d| d.develop.contrast = -20.0), "Contrast: -20");
+        assert_eq!(label_after(|d| d.develop.highlights = 40.0), "Highlights: +40");
+        assert_eq!(label_after(|d| d.develop.shadows = -40.0), "Shadows: -40");
+        assert_eq!(label_after(|d| d.develop.whites = 25.0), "Whites: +25");
+        assert_eq!(label_after(|d| d.develop.blacks = -25.0), "Blacks: -25");
+        assert_eq!(label_after(|d| d.develop.saturation = 30.0), "Saturation: +30");
+        assert_eq!(label_after(|d| d.develop.vibrance = -10.0), "Vibrance: -10");
+        assert_eq!(label_after(|d| d.develop.clarity = 15.0), "Clarity: +15");
+        assert_eq!(label_after(|d| d.develop.dehaze = 15.0), "Dehaze: +15");
+        assert_eq!(label_after(|d| d.develop.sharpen = 60.0), "Sharpen: 60");
+        assert_eq!(label_after(|d| d.develop.denoise = 30.0), "Denoise: 30");
+        assert_eq!(label_after(|d| d.develop.texture = 15.0), "Texture: +15");
+        assert_eq!(label_after(|d| d.develop.structure = 15.0), "Structure: +15");
+        assert_eq!(label_after(|d| d.develop.grain = 20.0), "Grain: 20");
+        assert_eq!(label_after(|d| d.develop.vignette = -30.0), "Vignette: -30");
+    }
+
+    #[test]
+    fn describe_edit_delta_labels_ai_tone_curve_mapper_crop_and_mask() {
+        assert_eq!(label_after(|d| d.develop.ai_denoise.enabled = true), "AI Denoise On");
+        assert_eq!(
+            label_after(|d| d.develop.ai_denoise.strength = 0.65),
+            "AI Denoise Strength: 65"
+        );
+        assert_eq!(
+            label_after(|d| d.develop.ai_denoise.model_id = "other-model".to_string()),
+            "AI Denoise Model"
+        );
+        assert_eq!(
+            label_after(|d| d.develop.ai_sharpen.strength = 0.5),
+            "AI Sharpen Strength: 50"
+        );
+        assert_eq!(
+            label_after(|d| d.develop.ai_sharpen.model_id = "other-model".to_string()),
+            "AI Sharpen Model"
+        );
+        assert_eq!(
+            label_after(|d| {
+                d.develop.tone_curve = vec![[0.0, 0.1], [1.0, 1.0]];
+            }),
+            "Tone Curve"
+        );
+        assert_eq!(
+            label_after(|d| d.tone_mapper = crate::params::ToneMapperChoice::Sigmoid),
+            "Tone Mapper: Sigmoid"
+        );
+        assert_eq!(
+            label_after(|d| d.crop.rotation_degrees = 2.5),
+            "Rotate: 2.5°"
+        );
+        assert_eq!(
+            label_after(|d| d.crop.rotation_degrees = -1.25),
+            "Rotate: -1.2°"
+        );
+        assert_eq!(
+            label_after(|d| {
+                d.crop.region = Some(crate::params::CropRegion {
+                    x: 0.1,
+                    y: 0.1,
+                    width: 0.8,
+                    height: 0.8,
+                });
+            }),
+            "Crop"
+        );
+        assert_eq!(
+            label_after(|d| {
+                d.masks.push(crate::params::MaskLayer {
+                    id: 7,
+                    label: "Brush 1".to_string(),
+                    kind: crate::params::MaskKind::Brush,
+                    develop_override: crate::params::DevelopParams::default(),
+                    local_adjustments_enabled: false,
+                    enabled: true,
+                    brush_strokes: vec![crate::params::BrushStroke {
+                        subtract: false,
+                        radius: 0.1,
+                        hardness: 0.5,
+                        points: vec![[0.5, 0.5]],
+                    }],
+                    linear_gradient: None,
+                    radial_gradient: None,
+                    segmentation: None,
+                    segmentation_model_id: None,
+                    segmentation_feather: 4.0 / 1024.0,
+                    invert: false,
+                    opacity: 1.0,
+                });
+            }),
+            "Mask"
+        );
+    }
+
+    #[test]
+    fn describe_edit_delta_multi_change_reset_and_fallback_labels() {
+        // More than one change gets a "(+N)" suffix on the first label.
+        assert_eq!(
+            label_after(|d| {
+                d.develop.exposure = 1.0;
+                d.develop.contrast = 10.0;
+                d.develop.saturation = 5.0;
+            }),
+            "Exposure: +1.00 EV (+2)"
+        );
+
+        // Returning develop+crop to defaults from a multi-field state is a reset.
+        let mut h = HistoryStack::new(make_doc(0.0));
+        let mut dirty = make_doc(0.0);
+        dirty.develop.exposure = 1.0;
+        dirty.develop.contrast = 10.0;
+        h.push_state(dirty);
+        h.push_state(make_doc(0.0));
+        assert_eq!(h.labels().last().map(String::as_str), Some("Reset All Develop"));
+
+        // Sub-threshold exposure delta (epsilon 1e-4) falls back to "Edit".
+        assert_eq!(label_after(|d| d.develop.exposure = 0.00005), "Edit");
+        // No change at all also falls back to "Edit".
+        assert_eq!(label_after(|_| {}), "Edit");
+    }
+
+    #[test]
+    fn stack_invariants_hold_across_operations() {
+        let mut h = HistoryStack::new(make_doc(0.0));
+        assert!(!h.is_empty());
+        assert_eq!(h.len(), 1);
+        assert_eq!(h.states().len(), h.labels().len());
+
+        h.push_state(make_doc(1.0));
+        h.undo();
+        h.redo();
+        assert_eq!(h.states().len(), h.labels().len());
+        assert_eq!(h.len(), 2);
+        assert!(!h.is_empty());
+    }
 }

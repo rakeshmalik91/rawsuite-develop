@@ -24,6 +24,29 @@ jobs:
         with:
           lfs: true
 
+      # The format/GPU integration tests decode the shared corpus from the
+      # sibling RawSuitePick repo. Checking it out (with LFS) and requiring it
+      # via RAWSUITE_TEST_IMAGES_REQUIRED keeps those tests from silently
+      # passing without coverage when the corpus is absent.
+      - name: Checkout RawSuitePick test corpus
+        uses: actions/checkout@v5
+        with:
+          repository: rakeshmalik91/rawsuite-pick
+          path: rawsuite-pick-sibling
+          lfs: true
+
+      - name: Install FFmpeg (Linux, for HEIC decode tests)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ffmpeg
+
+      - name: Install FFmpeg (macOS, for HEIC decode tests)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Install FFmpeg (Windows, for HEIC decode tests)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -85,6 +108,9 @@ jobs:
 
       - name: Run workspace tests
         run: cargo test --workspace
+        env:
+          RAWSUITE_TEST_IMAGES_DIR: ${{ github.workspace }}/rawsuite-pick-sibling/resources/test-images
+          RAWSUITE_TEST_IMAGES_REQUIRED: "1"
 
       - name: CLI smoke check
         run: cargo run -p rawsuite-develop-cli -- --help

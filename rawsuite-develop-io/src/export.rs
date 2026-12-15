@@ -708,4 +708,265 @@ mod tests {
             assert!(raw_text.contains("rawsuite:Structure=\"+20\""));
         }
     }
+
+    #[test]
+    fn crc32_ieee_matches_known_check_value() {
+        assert_eq!(crc32_ieee(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32_ieee(b""), 0);
+        assert_eq!(
+            crc32_ieee(b"The quick brown fox jumps over the lazy dog"),
+            0x414F_A339
+        );
+    }
+
+    #[test]
+    fn export_format_extensions_and_serde_all_variants() {
+        assert_eq!(ExportFormat::Jpeg { quality: 1 }.default_extension(), "jpg");
+        assert_eq!(ExportFormat::Png.default_extension(), "png");
+        assert_eq!(ExportFormat::Tiff16.default_extension(), "tiff");
+        assert_eq!(ExportFormat::Dng.default_extension(), "dng");
+
+        for format in [
+            ExportFormat::Jpeg { quality: 33 },
+            ExportFormat::Png,
+            ExportFormat::Tiff16,
+            ExportFormat::Dng,
+        ] {
+            let json = serde_json::to_string(&format).unwrap();
+            assert_eq!(serde_json::from_str::<ExportFormat>(&json).unwrap(), format);
+        }
+    }
+
+    #[test]
+    fn export_image_buffer_mismatch_reports_expected_and_actual() {
+        let dir = tempdir().unwrap();
+        let out = dir.path().join("bad.jpg");
+        let err = export_image(&[0u8; 4], 2, 2, ExportFormat::Png, &out)
+            .expect_err("short buffer rejected");
+        assert!(matches!(
+            err,
+            ExportError::InvalidBufferSize {
+                expected: 16,
+                actual: 4
+            }
+        ));
+        assert_eq!(err.to_string(), "invalid buffer size: expected 16 elements, got 4");
+        assert!(!out.exists(), "no file is created on mismatch");
+
+        let big = dir.path().join("bad16.tiff");
+        let err = export_image_u16(&[0u16; 3], 2, 2, ExportFormat::Tiff16, &big)
+            .expect_err("short u16 buffer rejected");
+        match err {
+            ExportError::InvalidBufferSize { expected, actual } => {
+                assert_eq!((expected, actual), (16, 3));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        assert!(!big.exists());
+    }
+
+    #[test]
+    fn export_image_creates_parent_directories() {
+        let dir = tempdir().unwrap();
+        let nested = dir.path().join("a/b/c/out.jpg");
+        let rgba8 = vec![90u8; 2 * 2 * 4];
+        export_image(&rgba8, 2, 2, ExportFormat::Jpeg { quality: 80 }, &nested)
+            .expect("nested export");
+        assert!(nested.is_file());
+        assert!(std::fs::metadata(&nested).unwrap().len() > 0);
+    }
+
+    #[test]
+    fn bytemuck_cast_u16_slice_is_native_endian_bytes() {
+        let values = [0x1234u16, 0xABCD, 0x0000, 0xFFFF];
+        let bytes = bytemuck_cast_u16_slice(&values);
+        assert_eq!(bytes.len(), 8);
+        let mut expected = Vec::new();
+        for v in values {
+            expected.extend_from_slice(&v.to_ne_bytes());
+        }
+        assert_eq!(bytes, expected.as_slice());
+        assert!(bytemuck_cast_u16_slice(&[]).is_empty());
+    }
+
+    #[test]
+    fn should_copy_exif_field_develop_filter_matrix() {
+        let field = |tag: Tag, ifd_num: In, value: Value| Field {
+            tag,
+            ifd_num,
+            value,
+        };
+        let ascii = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
+
+        assert!(should_copy_exif_field(&field(Tag::Make, In::PRIMARY, ascii("SONY"))));
+        assert!(should_copy_exif_field(&field(
+            Tag::DateTimeOriginal,
+            In::PRIMARY,
+            ascii("2024:05:01 12:34:56")
+        )));
+
+        assert!(!should_copy_exif_field(&field(
+            Tag::Make,
+            In::THUMBNAIL,
+            ascii("SONY")
+        )));
+
+        // Develop stamps its own Software/DateTime/Orientation on export, so
+        // source values are filtered along with the structural tags.
+        for tag in [
+            Tag::ImageWidth,
+            Tag::ImageLength,
+            Tag::BitsPerSample,
+            Tag::Compression,
+            Tag::PhotometricInterpretation,
+            Tag::StripOffsets,
+            Tag::SamplesPerPixel,
+            Tag::RowsPerStrip,
+            Tag::StripByteCounts,
+            Tag::PlanarConfiguration,
+            Tag::TileOffsets,
+            Tag::TileByteCounts,
+            Tag::JPEGInterchangeFormat,
+            Tag::JPEGInterchangeFormatLength,
+            Tag::MakerNote,
+            Tag::Orientation,
+            Tag::XResolution,
+            Tag::YResolution,
+            Tag::ResolutionUnit,
+            Tag::Software,
+            Tag::DateTime,
+        ] {
+            assert!(
+                !should_copy_exif_field(&field(tag, In::PRIMARY, Value::Short(vec![1]))),
+                "{tag:?} must be filtered"
+            );
+        }
+
+        assert!(!should_copy_exif_field(&field(
+            Tag::Make,
+            In::PRIMARY,
+            Value::Undefined(vec![0u8; 257], 0)
+        )));
+        assert!(should_copy_exif_field(&field(
+            Tag::Make,
+            In::PRIMARY,
+            Value::Undefined(vec![0u8; 256], 0)
+        )));
+    }
+
+    #[test]
+    fn build_export_exif_bytes_without_source_is_minimal_and_valid() {
+        let bytes = build_export_exif_bytes(None).expect("minimal exif bytes");
+        let parsed = Reader::new()
+            .read_from_container(&mut Cursor::new(bytes))
+            .expect("minimal exif parses");
+        assert!(parsed
+            .get_field(Tag::Software, In::PRIMARY)
+            .unwrap()
+            .display_value()
+            .to_string()
+            .contains("RawSuite: Develop"));
+        assert_eq!(
+            parsed
+                .get_field(Tag::Orientation, In::PRIMARY)
+                .and_then(|f| f.value.get_uint(0)),
+            Some(1)
+        );
+        assert!(parsed.get_field(Tag::DateTime, In::PRIMARY).is_some());
+
+        // A missing source behaves exactly like no source.
+        let dir = tempdir().unwrap();
+        let missing = dir.path().join("nope.arw");
+        let from_missing = extract_clean_exif_bytes(&missing).expect("missing -> minimal");
+        let reparsed = Reader::new()
+            .read_from_container(&mut Cursor::new(from_missing))
+            .unwrap();
+        assert!(reparsed.get_field(Tag::Software, In::PRIMARY).is_some());
+    }
+
+    #[test]
+    fn build_export_xmp_packet_without_develop_omits_crs_attrs() {
+        let xml = build_export_xmp_packet(None);
+        assert!(xml.starts_with("<?xpacket begin=\"\u{feff}\""));
+        assert!(xml.ends_with("<?xpacket end=\"w\"?>"));
+        assert!(xml.contains("xmp:CreatorTool=\"RawSuite: Develop"));
+        assert!(xml.contains("xmpMM:History"));
+        assert!(xml.contains("xmp:ModifyDate="));
+        assert!(!xml.contains("crs:Exposure2012"), "no develop -> no crs attrs");
+        assert!(!xml.contains("rawsuite:AiDenoiseEnabled"));
+    }
+
+    #[test]
+    fn build_export_xmp_packet_with_develop_emits_formatted_attrs() {
+        let dev = rawsuite_develop_core::DevelopParams {
+            exposure: -1.25,
+            ai_denoise: rawsuite_develop_core::AiDenoiseParams {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let xml = build_export_xmp_packet(Some(&dev));
+        assert!(xml.contains("crs:Temperature=\"5500\""), "{xml}");
+        assert!(xml.contains("crs:Exposure2012=\"-1.25\""), "{xml}");
+        assert!(xml.contains("crs:Contrast2012=\"+0\""), "{xml}");
+        assert!(xml.contains("rawsuite:AiDenoiseEnabled=\"true\""), "{xml}");
+        assert!(xml.contains("rawsuite:AiSharpenEnabled=\"false\""), "{xml}");
+    }
+
+    #[test]
+    fn embed_exif_and_xmp_no_ops_leave_files_unchanged() {
+        let dir = tempdir().unwrap();
+        let rgba8 = vec![140u8; 2 * 2 * 4];
+        let jpg = dir.path().join("a.jpg");
+        let png = dir.path().join("a.png");
+        let tiff = dir.path().join("a.tiff");
+        export_image(&rgba8, 2, 2, ExportFormat::Jpeg { quality: 85 }, &jpg).unwrap();
+        export_image(&rgba8, 2, 2, ExportFormat::Png, &png).unwrap();
+        export_image(&rgba8, 2, 2, ExportFormat::Tiff16, &tiff).unwrap();
+        let fake_jpg = dir.path().join("fake.jpg");
+        std::fs::write(&fake_jpg, b"not a jpeg").unwrap();
+        let fake_png = dir.path().join("fake.png");
+        std::fs::write(&fake_png, vec![0u8; 64]).unwrap();
+
+        let files: Vec<(std::path::PathBuf, Vec<u8>)> = [&jpg, &png, &tiff, &fake_jpg, &fake_png]
+            .iter()
+            .map(|p| (p.to_path_buf(), std::fs::read(p).unwrap()))
+            .collect();
+
+        // Empty EXIF / unsupported extension / bogus contents: silent no-ops.
+        embed_exif_bytes(&jpg, &[]).unwrap();
+        embed_exif_bytes(&tiff, &[0xAA; 32]).unwrap();
+        embed_exif_bytes(&fake_jpg, &[0xAA; 32]).unwrap();
+        embed_exif_bytes(&fake_png, &[0xAA; 32]).unwrap();
+        embed_exif_bytes(&jpg, &vec![0u8; 70_000]).unwrap();
+
+        // XMP: unsupported ext, fake contents, oversized JPEG payload.
+        embed_xmp_bytes(&tiff, "<x/>").unwrap();
+        embed_xmp_bytes(&fake_jpg, "<x/>").unwrap();
+        embed_xmp_bytes(&fake_png, "<x/>").unwrap();
+        embed_xmp_bytes(&jpg, &"x".repeat(70_000)).unwrap();
+
+        for (path, before) in &files {
+            assert_eq!(&std::fs::read(path).unwrap(), before, "{} changed", path.display());
+        }
+
+        // Missing JPEG/PNG output files surface an IO error from embed_*.
+        assert!(embed_exif_bytes(&dir.path().join("gone.jpg"), &[1, 2, 3]).is_err());
+        assert!(embed_xmp_bytes(&dir.path().join("gone.png"), "<x/>").is_err());
+    }
+
+    #[test]
+    fn copy_exif_from_missing_source_still_succeeds() {
+        let dir = tempdir().unwrap();
+        let out = dir.path().join("out.jpg");
+        let rgba8 = vec![70u8; 2 * 2 * 4];
+        export_image(&rgba8, 2, 2, ExportFormat::Jpeg { quality: 85 }, &out).unwrap();
+        copy_exif_from_source(&dir.path().join("missing.arw"), &out)
+            .expect("missing source still stamps export metadata");
+        let parsed = Reader::new()
+            .read_from_container(&mut BufReader::new(File::open(&out).unwrap()))
+            .unwrap();
+        assert!(parsed.get_field(Tag::Software, In::PRIMARY).is_some());
+    }
 }

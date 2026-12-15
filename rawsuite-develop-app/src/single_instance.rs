@@ -216,4 +216,77 @@ mod tests {
         drop(guard);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn ipc_command_serde_roundtrips_both_shapes() {
+        for command in [
+            IpcCommand::Focus,
+            IpcCommand::OpenPaths(vec![
+                PathBuf::from("/photos/a.arw"),
+                PathBuf::from("/photos/b.cr2"),
+            ]),
+            IpcCommand::OpenPaths(Vec::new()),
+        ] {
+            let json = serde_json::to_string(&command).unwrap();
+            assert_eq!(
+                serde_json::from_str::<IpcCommand>(&json).unwrap(),
+                command
+            );
+        }
+        assert!(serde_json::from_str::<IpcCommand>("garbage").is_err());
+        assert!(serde_json::from_str::<IpcCommand>("").is_err());
+    }
+
+    #[test]
+    fn guard_drop_removes_ipc_port_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "rawsuite_develop_si_guard_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let port_path = dir.join("ipc.port");
+
+        let guard = match acquire_or_forward(&dir, &[], None) {
+            InstanceStart::Primary(g) => g,
+            InstanceStart::ForwardedToExisting => {
+                panic!("first instance in a fresh dir must be Primary")
+            }
+        };
+        assert!(port_path.is_file(), "primary must publish its IPC port");
+
+        drop(guard);
+        assert!(!port_path.exists(), "dropping the guard must remove the port file");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clean_windows_verbatim_path_strips_prefixes() {
+        assert_eq!(
+            clean_windows_verbatim_path(PathBuf::from(r"\\?\C:\photos\a.arw")),
+            PathBuf::from(r"C:\photos\a.arw")
+        );
+        assert_eq!(
+            clean_windows_verbatim_path(PathBuf::from(r"\\?\UNC\server\share\a.arw")),
+            PathBuf::from(r"\\server\share\a.arw")
+        );
+        for path in [r"C:\photos\a.arw", r"\\server\share\a.arw", r"relative\a.arw"] {
+            assert_eq!(
+                clean_windows_verbatim_path(PathBuf::from(path)),
+                PathBuf::from(path)
+            );
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn clean_windows_verbatim_path_is_identity_off_windows() {
+        let path = PathBuf::from("C:/photos/a.arw");
+        assert_eq!(clean_windows_verbatim_path(path.clone()), path);
+    }
 }

@@ -460,5 +460,195 @@ mod tests {
         let inv = mat3_invert(&LINEAR_SRGB_TO_XYZ).expect("invertible");
         let prod = mat3_multiply(&LINEAR_SRGB_TO_XYZ, &inv);
         assert_mat3_identity(&prod);
+        // And in the opposite multiplication order.
+        assert_mat3_identity(&mat3_multiply(&inv, &LINEAR_SRGB_TO_XYZ));
+    }
+
+    fn assert_vec3_near(actual: [f32; 3], expected: [f32; 3], tol: f32) {
+        for i in 0..3 {
+            assert!(
+                (actual[i] - expected[i]).abs() < tol,
+                "component {i}: {} vs {}",
+                actual[i],
+                expected[i]
+            );
+        }
+    }
+
+    const IDENTITY3: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    #[test]
+    fn mat3_multiply_and_transform_with_identity() {
+        assert_eq!(mat3_multiply(&IDENTITY3, &XYZ_TO_LINEAR_REC2020), XYZ_TO_LINEAR_REC2020);
+        assert_eq!(mat3_multiply(&XYZ_TO_LINEAR_REC2020, &IDENTITY3), XYZ_TO_LINEAR_REC2020);
+        assert_eq!(mat3_transform(&IDENTITY3, &[1.0, -2.0, 3.5]), [1.0, -2.0, 3.5]);
+        assert_eq!(mat3_transform(&XYZ_TO_LINEAR_REC2020, &[0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
+        // CAT16 forward/inverse constants are mutual inverses.
+        assert_mat3_identity(&mat3_multiply(&CAT16_INVERSE, &CAT16_FORWARD));
+        assert_mat3_identity(&mat3_multiply(&CAT16_FORWARD, &CAT16_INVERSE));
+    }
+
+    #[test]
+    fn mat3_invert_rejects_singular_and_tiny_determinants() {
+        assert_eq!(mat3_invert(&[[0.0; 3]; 3]), None);
+        // Row 2 duplicates row 1 -> determinant exactly zero.
+        assert_eq!(
+            mat3_invert(&[[1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+            None
+        );
+        // Determinant 1e-15 is below the 1e-12 singularity threshold.
+        assert_eq!(
+            mat3_invert(&[[1e-5, 0.0, 0.0], [0.0, 1e-5, 0.0], [0.0, 0.0, 1e-5]]),
+            None
+        );
+        let inv = mat3_invert(&[[2.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 4.0]])
+            .expect("diagonal invertible");
+        assert_vec3_near(inv[0], [0.5, 0.0, 0.0], 1e-6);
+        assert_vec3_near(inv[1], [0.0, 1.0 / 3.0, 0.0], 1e-6);
+        assert_vec3_near(inv[2], [0.0, 0.0, 0.25], 1e-6);
+    }
+
+    #[test]
+    fn xy_to_xyz_known_white_and_degenerate_y() {
+        assert_eq!(xy_to_xyz([0.3, 0.0]), [0.0, 1.0, 0.0]);
+        assert_eq!(xy_to_xyz([0.3, 1e-11]), [0.0, 1.0, 0.0]);
+        // D65 xy (0.3127, 0.3290) -> XYZ approx (0.9505, 1.0, 1.0888).
+        assert_vec3_near(xy_to_xyz(D65_XY), [0.9505, 1.0, 1.0888], 1e-3);
+        // Equal-energy white E (1/3, 1/3) -> XYZ (1, 1, 1).
+        assert_vec3_near(xy_to_xyz([1.0 / 3.0, 1.0 / 3.0]), [1.0, 1.0, 1.0], 1e-6);
+    }
+
+    #[test]
+    fn chromatic_adaptation_maps_source_white_to_destination_white() {
+        let d50 = [0.3457f32, 0.3585f32];
+        let m = chromatic_adaptation_matrix(D65_XY, d50);
+        let adapted = mat3_transform(&m, &xy_to_xyz(D65_XY));
+        assert_vec3_near(adapted, xy_to_xyz(d50), 2e-3);
+
+        // Reverse adaptation round-trips back to the source white.
+        let back = chromatic_adaptation_matrix(d50, D65_XY);
+        let restored = mat3_transform(&back, &adapted);
+        assert_vec3_near(restored, xy_to_xyz(D65_XY), 2e-3);
+    }
+
+    #[test]
+    fn cct_to_xy_clamps_range_and_sweep_is_sane() {
+        assert_eq!(cct_to_xy(0.0), cct_to_xy(1667.0));
+        assert_eq!(cct_to_xy(100_000.0), cct_to_xy(25_000.0));
+
+        let mut prev_x = f32::INFINITY;
+        for temp in [1800.0, 2500.0, 3200.0, 4000.0, 5000.0, 6500.0, 8000.0, 12_000.0] {
+            let (x, y) = cct_to_xy(temp);
+            assert!((0.15..0.65).contains(&x), "{temp}K x={x}");
+            assert!((0.10..0.55).contains(&y), "{temp}K y={y}");
+            assert!(x < prev_x, "{temp}K x must decrease along the locus, got {x} after {prev_x}");
+            prev_x = x;
+        }
+        // Tungsten and candlelight x values are warmer (larger) than daylight.
+        assert!(cct_to_xy(2000.0).0 > cct_to_xy(6500.0).0);
+    }
+
+    #[test]
+    fn cct_tint_roundtrip_zero_and_direction_and_clamp() {
+        for temp in [3200.0, 5500.0, 6500.0] {
+            let (x, y) = cct_to_xy(temp);
+            let tinted = cct_tint_to_xy(temp, 0.0);
+            assert!((tinted[0] - x).abs() < 1e-4, "{temp}K x {} vs {x}", tinted[0]);
+            assert!((tinted[1] - y).abs() < 1e-4, "{temp}K y {} vs {y}", tinted[1]);
+        }
+
+        let magenta = cct_tint_to_xy(5500.0, 150.0);
+        let green = cct_tint_to_xy(5500.0, -150.0);
+        let neutral = cct_tint_to_xy(5500.0, 0.0);
+        assert!(magenta[1] < neutral[1], "positive tint lowers y (magenta)");
+        assert!(green[1] > neutral[1], "negative tint raises y (green)");
+
+        // Tint clamps at +-150.
+        assert_eq!(cct_tint_to_xy(5500.0, 999.0), magenta);
+        assert_eq!(cct_tint_to_xy(5500.0, -999.0), green);
+    }
+
+    #[test]
+    fn srgb_transfer_roundtrips_and_endpoints() {
+        assert_eq!(srgb_to_linear(0.0), 0.0);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
+        assert_eq!(linear_to_srgb(0.0), 0.0);
+        assert!((linear_to_srgb(1.0) - 1.0).abs() < 1e-6);
+        assert_eq!(linear_to_srgb(-0.5), 0.0, "negative clamps to 0");
+        assert!((linear_to_srgb(2.0) - 1.0).abs() < 1e-6, "over-range clamps to 1");
+
+        for i in 0..=100 {
+            let c = i as f32 / 100.0;
+            let roundtrip = linear_to_srgb(srgb_to_linear(c));
+            assert!((roundtrip - c).abs() < 1e-4, "srgb roundtrip at {c}: {roundtrip}");
+            let linear_roundtrip = srgb_to_linear(linear_to_srgb(c));
+            assert!(
+                (linear_roundtrip - c).abs() < 1e-4,
+                "linear roundtrip at {c}: {linear_roundtrip}"
+            );
+        }
+
+        // The piecewise breakpoint is continuous on both sides.
+        assert!((srgb_to_linear(0.04045) - 0.0031308).abs() < 1e-5);
+        assert!((linear_to_srgb(0.0031308) - 0.04045).abs() < 1e-4);
+        assert!(srgb_to_linear(0.5) < 0.5 && srgb_to_linear(0.5) > 0.2);
+    }
+
+    #[test]
+    fn smoothstep_clamps_and_midpoint() {
+        assert_eq!(smoothstep(0.0, 1.0, -1.0), 0.0);
+        assert_eq!(smoothstep(0.0, 1.0, 2.0), 1.0);
+        assert_eq!(smoothstep(2.0, 4.0, 3.0), 0.5);
+        assert!((smoothstep(0.0, 1.0, 0.25) - 0.15625).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apply_develop_default_params_are_bit_exact_noop() {
+        let mut rgb = vec![0.18f32, 0.25, 0.4, 0.9, 0.05, 0.01];
+        let before = rgb.clone();
+        apply_develop_to_linear_rgb(&mut rgb, &DevelopParams::default(), WorkingColorSpace::LinearRec2020);
+        assert_eq!(rgb, before);
+
+        // Empty buffers are accepted with non-default params too.
+        let mut empty: Vec<f32> = Vec::new();
+        let p = DevelopParams {
+            exposure: 1.0,
+            ..Default::default()
+        };
+        apply_develop_to_linear_rgb(&mut empty, &p, WorkingColorSpace::ACEScg);
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn apply_develop_exposure_doubles_mid_gray_and_saturation_removes_color() {
+        let p = DevelopParams {
+            exposure: 1.0,
+            ..Default::default()
+        };
+        let mut rgb = vec![0.18f32, 0.18, 0.18];
+        apply_develop_to_linear_rgb(&mut rgb, &p, WorkingColorSpace::LinearRec2020);
+        for &channel in &rgb {
+            assert!((channel - 0.36).abs() < 0.03, "+1EV on 0.18 -> {channel}");
+        }
+
+        let p = DevelopParams {
+            saturation: -100.0,
+            ..Default::default()
+        };
+        let mut rgb = vec![0.40f32, 0.20, 0.10];
+        apply_develop_to_linear_rgb(&mut rgb, &p, WorkingColorSpace::LinearRec2020);
+        let spread = rgb.iter().cloned().fold(0.0f32, f32::max)
+            - rgb.iter().cloned().fold(f32::INFINITY, f32::min);
+        assert!(spread < 0.02, "zero saturation must desaturate: {rgb:?}");
+        assert!(rgb.iter().all(|v| *v >= 0.0));
+    }
+
+    #[test]
+    fn xyz_to_working_matrix_covers_both_spaces() {
+        assert_eq!(
+            xyz_to_working_matrix(WorkingColorSpace::LinearRec2020),
+            XYZ_TO_LINEAR_REC2020
+        );
+        assert_eq!(xyz_to_working_matrix(WorkingColorSpace::ACEScg), XYZ_TO_ACESCG);
     }
 }
