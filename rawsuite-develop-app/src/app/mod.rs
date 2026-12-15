@@ -693,7 +693,8 @@ pub struct RawSuiteDevelopApp {
     crop_fit_pending: bool,
     cage_transform_mode: bool,
     cage_drag: Option<(CageDragKind, Pos2, CropParams)>,
-    crop_rotate_start: Option<(Pos2, f32)>,
+    crop_rotate_start: Option<(Pos2, f32, Option<rawsuite_develop_core::CropRegion>)>,
+    rotation_drag_start_region: Option<Option<rawsuite_develop_core::CropRegion>>,
     straighten_mode: bool,
     straighten_drag: Option<(Pos2, Pos2)>,
     gradient_drag: Option<(u64, GradientHandleKind)>,
@@ -1001,6 +1002,7 @@ impl RawSuiteDevelopApp {
             cage_transform_mode: false,
             cage_drag: None,
             crop_rotate_start: None,
+            rotation_drag_start_region: None,
             straighten_mode: false,
             straighten_drag: None,
             gradient_drag: None,
@@ -2831,6 +2833,7 @@ impl RawSuiteDevelopApp {
     }
 
     fn end_drag_if_any(&mut self) {
+        self.rotation_drag_start_region = None;
         if self.active_drag_group.take().is_some() {
             self.history.end_coalesce();
         }
@@ -2911,10 +2914,9 @@ impl RawSuiteDevelopApp {
         }
         let states = self.history.states();
         let labels = self.history.labels();
-        let keep_start = states.len().saturating_sub(50);
-        self.doc.edit_history = states[keep_start..]
+        self.doc.edit_history = states
             .iter()
-            .zip(labels[keep_start..].iter())
+            .zip(labels.iter())
             .map(|(st, lbl)| rawsuite_develop_core::HistoryEntry {
                 label: lbl.clone(),
                 develop: st.develop.clone(),
@@ -2922,7 +2924,7 @@ impl RawSuiteDevelopApp {
                 tone_mapper: st.tone_mapper,
             })
             .collect();
-        self.doc.edit_history_index = self.history.current_index().saturating_sub(keep_start);
+        self.doc.edit_history_index = self.history.current_index();
         self.history_cache
             .insert(path.clone(), self.history.clone());
         if let Err(err) = save_edit_document(&path, &self.doc) {

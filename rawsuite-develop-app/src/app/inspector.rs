@@ -386,15 +386,24 @@ impl RawSuiteDevelopApp {
                 let resp = ui.add(
                     egui::Slider::new(&mut rot, -180.0..=180.0)
                         .text("Angle °")
-                        .step_by(0.1),
+                        .fixed_decimals(1),
                 );
+                let slider_interacted =
+                    resp.dragged() || resp.clicked() || resp.has_focus() || resp.lost_focus();
                 if resp.double_clicked() {
                     self.doc.crop.rotation_degrees = 0.0;
                     self.constrain_crop_to_image();
                     self.crop_fit_pending = true;
                     self.mark_dirty_and_push_history_labeled(None, Some("Reset Rotation"));
-                } else if resp.changed() {
+                } else if resp.changed() && slider_interacted {
+                    if self.active_drag_group.as_deref() != Some("rotation") {
+                        self.rotation_drag_start_region = Some(self.doc.crop.region.clone());
+                    }
+                    if let Some(start_region) = &self.rotation_drag_start_region {
+                        self.doc.crop.region = start_region.clone();
+                    }
                     self.doc.crop.rotation_degrees = rot;
+                    self.constrain_crop_to_image();
                     self.mark_dirty_and_push_history(Some("rotation"));
                 }
                 if resp.drag_stopped() {
@@ -3258,13 +3267,17 @@ impl RawSuiteDevelopApp {
         let mut val = *accessor(&mut self.doc.crop);
         ui.horizontal(|ui| {
             let response = ui.add(egui::Slider::new(&mut val, range).text(label));
+            let slider_interacted = response.dragged()
+                || response.clicked()
+                || response.has_focus()
+                || response.lost_focus();
             if response.double_clicked() {
                 *accessor(&mut self.doc.crop) = default_val;
                 self.constrain_crop_to_image();
                 self.crop_fit_pending = true;
                 let label = format!("Reset {label}");
                 self.mark_dirty_and_push_history_labeled(None, Some(&label));
-            } else if response.changed() {
+            } else if response.changed() && slider_interacted {
                 *accessor(&mut self.doc.crop) = val;
                 self.mark_dirty_and_push_history(Some(group));
             }
@@ -3628,5 +3641,29 @@ mod tests {
         assert!((norm_to_ai_strength(0.5, 500.0) - 100.0).abs() < 1e-6);
         assert!((norm_to_ai_strength(0.75, 500.0) - 300.0).abs() < 1e-6);
         assert!((norm_to_ai_strength(1.0, 500.0) - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn angle_slider_does_not_mutate_unrounded_rotation_on_render() {
+        let ctx = egui::Context::default();
+        let mut stored_rot = -28.774536_f32;
+        let mut applied = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut rot = stored_rot;
+            let resp = ui.add(
+                egui::Slider::new(&mut rot, -180.0..=180.0)
+                    .text("Angle °")
+                    .fixed_decimals(1),
+            );
+            let slider_interacted =
+                resp.dragged() || resp.clicked() || resp.has_focus() || resp.lost_focus();
+            if resp.changed() && slider_interacted {
+                stored_rot = rot;
+                applied = true;
+            }
+        });
+        out.textures_delta.clear();
+        assert!(!applied);
+        assert!((stored_rot - (-28.774536_f32)).abs() < 1e-6);
     }
 }

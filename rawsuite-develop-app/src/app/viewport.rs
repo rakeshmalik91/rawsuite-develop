@@ -959,12 +959,17 @@ impl RawSuiteDevelopApp {
             if self.crop_drag.take().is_some() {
                 self.end_drag_if_any();
             }
+            self.crop_rotate_start = None;
             self.crop_drag_aspect = None;
         } else if response.drag_started_by(egui::PointerButton::Primary) {
             if let Some(pos) = response.interact_pointer_pos() {
                 self.crop_drag = hit_kind(pos, crop_rect);
                 self.crop_rotate_start = if self.crop_drag == Some(CropDragKind::Rotate) {
-                    Some((pos, self.doc.crop.rotation_degrees))
+                    Some((
+                        pos,
+                        self.doc.crop.rotation_degrees,
+                        self.doc.crop.region.clone(),
+                    ))
                 } else {
                     None
                 };
@@ -996,9 +1001,10 @@ impl RawSuiteDevelopApp {
 
                 match kind {
                     CropDragKind::Rotate => {
-                        if let (Some((start_pos, start_rot)), Some(cur_pos)) =
-                            (self.crop_rotate_start, response.interact_pointer_pos())
-                        {
+                        if let (Some((start_pos, start_rot, start_region)), Some(cur_pos)) = (
+                            self.crop_rotate_start.clone(),
+                            response.interact_pointer_pos(),
+                        ) {
                             let c = crop_rect.center();
                             let a0 = (start_pos.y - c.y).atan2(start_pos.x - c.x);
                             let a1 = (cur_pos.y - c.y).atan2(cur_pos.x - c.x);
@@ -1009,6 +1015,7 @@ impl RawSuiteDevelopApp {
                             while deg < -180.0 {
                                 deg += 360.0;
                             }
+                            self.doc.crop.region = start_region;
                             self.doc.crop.rotation_degrees = deg;
                         }
                     }
@@ -1143,6 +1150,7 @@ impl RawSuiteDevelopApp {
                 }
 
                 if kind == CropDragKind::Rotate {
+                    self.constrain_crop_to_image();
                     self.mark_dirty_and_push_history(Some("crop_rotate"));
                 } else {
                     self.doc.crop.region = Some(r.clone());
@@ -1169,6 +1177,7 @@ impl RawSuiteDevelopApp {
         }
 
         // Recompute rect after drag
+        let r = self.doc.crop.region.clone().unwrap_or(r);
         let crop_rect = Rect::from_min_size(
             Pos2::new(
                 img_rect.left() + r.x * img_rect.width(),
@@ -1606,7 +1615,7 @@ impl RawSuiteDevelopApp {
             let sy = ny * half_h * crop.scale_y;
             let shx = sx + crop.shear_x * ny * half_w;
             let shy = sy + crop.shear_y * nx * half_h;
-            let (sin, cos) = crop.rotation_degrees.to_radians().sin_cos();
+            let (sin, cos) = (-crop.rotation_degrees).to_radians().sin_cos();
             let rx = shx * cos - shy * sin;
             let ry = shx * sin + shy * cos;
             Pos2::new(center.x + rx, center.y + ry)
@@ -1671,7 +1680,7 @@ impl RawSuiteDevelopApp {
                 (self.cage_drag.clone(), response.interact_pointer_pos())
             {
                 let shift = ui.input(|i| i.modifiers.shift);
-                let (sin, cos) = start_crop.rotation_degrees.to_radians().sin_cos();
+                let (sin, cos) = (-start_crop.rotation_degrees).to_radians().sin_cos();
                 let to_local = |p: Pos2| -> Vec2 {
                     let d = p - center;
                     Vec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos)
@@ -1723,14 +1732,16 @@ impl RawSuiteDevelopApp {
                     CageDragKind::Rotate => {
                         let a0 = (start_pos.y - center.y).atan2(start_pos.x - center.x);
                         let a1 = (cur_pos.y - center.y).atan2(cur_pos.x - center.x);
-                        let mut deg = start_crop.rotation_degrees + (a1 - a0).to_degrees();
+                        let mut deg = start_crop.rotation_degrees - (a1 - a0).to_degrees();
                         while deg > 180.0 {
                             deg -= 360.0;
                         }
                         while deg < -180.0 {
                             deg += 360.0;
                         }
+                        self.doc.crop.region = start_crop.region.clone();
                         self.doc.crop.rotation_degrees = deg;
+                        self.constrain_crop_to_image();
                     }
                 }
                 self.mark_dirty_and_push_history(Some("cage_transform"));
