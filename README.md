@@ -38,6 +38,18 @@ cargo build --release --workspace
 
 Release binaries: `target/release/rawsuite-develop.exe` and `target/release/rawsuite-develop-cli.exe`.
 
+## Releases
+
+Versions use `YYYY.MM.DD`. Releases are built and published by GitHub Actions:
+dispatch the **Release** workflow manually (**Actions → Release → Run
+workflow**; `version` defaults to today's UTC date) or push a dotted numeric
+tag such as `2026.12.15`. It builds Windows/Linux/macOS and publishes one
+release with zip + MSI + tarball + deb + AppImage + dmg plus a combined
+`checksums.txt`.
+
+Windows-only local packaging via `.\package-release.bat` is documented in
+[docs/releasing.md](docs/releasing.md).
+
 ## Quick Start
 
 ```powershell
