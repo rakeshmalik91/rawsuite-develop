@@ -805,6 +805,7 @@ pub struct RawSuiteDevelopApp {
     pending_export_overwrite: Option<(ExportFormat, PathBuf)>,
     pending_trash_path: Option<PathBuf>,
     pending_delete_mask: Option<(u64, String)>,
+    pending_clear_sidecar_path: Option<PathBuf>,
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
@@ -1108,6 +1109,7 @@ impl RawSuiteDevelopApp {
             pending_export_overwrite: None,
             pending_trash_path: None,
             pending_delete_mask: None,
+            pending_clear_sidecar_path: None,
             export_dialog,
             settings_tab: SettingsTab::General,
             dir_tree_cache: HashMap::new(),
@@ -1642,6 +1644,75 @@ impl RawSuiteDevelopApp {
             self.mask_stroke_active = false;
         }
         self.mark_dirty_and_push_history_labeled(None, Some("Delete Mask"));
+    }
+
+    fn confirm_clear_sidecar(&mut self) {
+        let Some(path) = self.pending_clear_sidecar_path.take() else {
+            return;
+        };
+        let removed = match file_ops::remove_sidecars_for_image(&path) {
+            Ok(n) => n,
+            Err(err) => {
+                self.show_toast(err, true);
+                return;
+            }
+        };
+        self.clear_in_memory_edits_for_path(&path);
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("image");
+        if removed > 0 {
+            self.show_toast(
+                format!("Cleared history and moved {removed} sidecar(s) for {filename} to Trash"),
+                false,
+            );
+        } else {
+            self.show_toast(format!("Cleared edits and history for {filename}"), false);
+        }
+    }
+
+    fn clear_in_memory_edits_for_path(&mut self, path: &Path) {
+        self.end_drag_if_any();
+        self.cancel_mask_detection();
+        self.history_cache.remove(path);
+
+        if self.doc.source_path == path {
+            let source_id = compute_source_id(path).unwrap_or(SourceId {
+                filename: path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("unknown")
+                    .to_string(),
+                file_size: 0,
+                partial_hash: [0; 16],
+            });
+            let mut fresh = EditDocument::new(path.to_path_buf(), source_id);
+            fresh.tone_mapper = self.default_tone_mapper_for_path(path);
+            fresh.ensure_layers();
+            self.doc = fresh.clone();
+            self.history = HistoryStack::new(fresh);
+            self.ensure_selected_layer();
+            self.doc_dirty = false;
+            self.active_drag_group = None;
+            self.hidden_mask_overlays.clear();
+            self.mask_overlay_key = None;
+            self.mask_editor_selected = None;
+            self.mask_paint_mode = false;
+            self.mask_stroke_active = false;
+            if let Some(loaded) = &mut self.loaded {
+                loaded.dirty_gpu = true;
+            }
+        }
+
+        for item in &mut self.filmstrip {
+            if item.path == path {
+                item.rating = 0;
+                item.pick_flag = PickFlag::Unmarked;
+                item.has_edits = false;
+                item.export_status = ExportStatus::None;
+            }
+        }
     }
 
     fn confirm_trash_file(&mut self) {
@@ -4881,6 +4952,54 @@ impl eframe::App for RawSuiteDevelopApp {
                 self.confirm_delete_mask();
             } else if cancel || !open {
                 self.pending_delete_mask = None;
+            }
+        }
+
+        if let Some(path) = self.pending_clear_sidecar_path.clone() {
+            let filename = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("image");
+            let mut open = true;
+            let mut confirm = false;
+            let mut cancel = false;
+            egui::Window::new("Clear Edits & Sidecar")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(&ctx, |ui| {
+                    ui.label(format!(
+                        "Reset all edits, clear history, and move sidecar files (.rawsuite-develop.json / .xmp) for '{filename}' to Trash?"
+                    ));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Clear & Remove").color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(180, 45, 45)),
+                            )
+                            .on_hover_text("Press Enter or D to confirm, Esc to cancel")
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                    });
+                });
+            if ctx.input(|i| i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::Enter)) {
+                confirm = true;
+            } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+            if confirm {
+                self.confirm_clear_sidecar();
+            } else if cancel || !open {
+                self.pending_clear_sidecar_path = None;
             }
         }
 

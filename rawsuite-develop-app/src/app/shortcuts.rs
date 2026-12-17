@@ -39,6 +39,23 @@ impl RawSuiteDevelopApp {
             }
             return;
         }
+        if self.pending_clear_sidecar_path.is_some() {
+            let mut confirm = false;
+            let mut cancel = false;
+            ctx.input(|i| {
+                if i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::Enter) {
+                    confirm = true;
+                } else if i.key_pressed(egui::Key::Escape) {
+                    cancel = true;
+                }
+            });
+            if confirm {
+                self.confirm_clear_sidecar();
+            } else if cancel {
+                self.pending_clear_sidecar_path = None;
+            }
+            return;
+        }
         let mut undo_req = false;
         let mut redo_req = false;
         let mut copy_file_req = false;

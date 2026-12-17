@@ -164,12 +164,31 @@ pub(super) fn move_to_os_trash(path: &Path) -> Result<(), String> {
 
 pub(super) fn trash_file_with_sidecars(path: &Path) -> Result<(), String> {
     move_to_os_trash(path)?;
-    for sidecar in [xmp_sidecar_path_for(path), develop_json_sidecar_path(path)] {
+    let _ = remove_sidecars_for_image(path);
+    Ok(())
+}
+
+pub(super) fn sidecar_candidates_for_image(path: &Path) -> Vec<PathBuf> {
+    let mut candidates = vec![develop_json_sidecar_path(path), xmp_sidecar_path_for(path)];
+    if let Some(found_xmp) = rawsuite_develop_io::find_xmp_for_image(path)
+        && !candidates.contains(&found_xmp)
+    {
+        candidates.push(found_xmp);
+    }
+    candidates
+}
+
+/// Moves any existing `.rawsuite-develop.json` and `.xmp` sidecar files for `path`
+/// to the OS Trash and returns the number of removed files.
+pub(super) fn remove_sidecars_for_image(path: &Path) -> Result<usize, String> {
+    let mut removed = 0usize;
+    for sidecar in sidecar_candidates_for_image(path) {
         if sidecar.is_file() {
-            let _ = move_to_os_trash(&sidecar);
+            move_to_os_trash(&sidecar)?;
+            removed += 1;
         }
     }
-    Ok(())
+    Ok(removed)
 }
 
 #[cfg(windows)]
@@ -389,6 +408,30 @@ mod tests {
         assert!(moved.is_file());
         assert!(xmp_sidecar_path_for(&moved).is_file());
         assert!(develop_json_sidecar_path(&moved).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidecar_candidates_for_image_includes_json_and_xmp_forms() {
+        let dir = make_temp_dir("sidecar_candidates");
+        let img = dir.join("DSC001.ARW");
+        let appended_xmp = dir.join("DSC001.ARW.xmp");
+        std::fs::write(&img, b"raw").unwrap();
+        std::fs::write(&appended_xmp, b"<xmp/>").unwrap();
+
+        let candidates = sidecar_candidates_for_image(&img);
+        assert_eq!(
+            candidates,
+            vec![
+                develop_json_sidecar_path(&img),
+                xmp_sidecar_path_for(&img),
+                appended_xmp,
+            ]
+        );
+        assert_eq!(
+            remove_sidecars_for_image(&dir.join("missing.ARW")).unwrap(),
+            0
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

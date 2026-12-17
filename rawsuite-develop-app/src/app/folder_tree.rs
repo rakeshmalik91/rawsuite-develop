@@ -756,7 +756,10 @@ impl RawSuiteDevelopApp {
             }
             hdr_hist.body(|ui| {
                 let mut jump_idx: Option<usize> = None;
-                ui.horizontal(|ui| {
+                let has_active_image = !self.doc.source_path.as_os_str().is_empty()
+                    && self.doc.source_path != Path::new("synthetic-demo.arw")
+                    && self.doc.source_path.exists();
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
                         .clicked()
@@ -778,6 +781,15 @@ impl RawSuiteDevelopApp {
                         .clicked()
                     {
                         jump_idx = Some(0);
+                    }
+                    if ui
+                        .add_enabled(has_active_image, egui::Button::new("🗑 Clear Sidecar"))
+                        .on_hover_text(
+                            "Clear all edits and history and remove sidecar files (.rawsuite-develop.json / .xmp) for the active image",
+                        )
+                        .clicked()
+                    {
+                        self.pending_clear_sidecar_path = Some(self.doc.source_path.clone());
                     }
                 });
                 ui.label(
