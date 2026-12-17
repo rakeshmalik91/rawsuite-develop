@@ -3249,7 +3249,8 @@ impl RawSuiteDevelopApp {
 }
 
 impl eframe::App for RawSuiteDevelopApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        win_shell::set_window_handle(frame);
         let ctx = ui.ctx().clone();
         if self.pending_startup_fullscreen {
             self.pending_startup_fullscreen = false;

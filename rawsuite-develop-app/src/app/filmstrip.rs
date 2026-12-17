@@ -48,6 +48,7 @@ impl RawSuiteDevelopApp {
         let has_current_folder = self.current_folder.is_some();
 
         egui::ScrollArea::horizontal()
+            .id_salt(("develop_filmstrip_scroll", self.tabs[self.active_tab_idx].id))
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
@@ -73,7 +74,11 @@ impl RawSuiteDevelopApp {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                         }
                         if selected && self.scroll_filmstrip_to_selected {
-                            ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center));
+                            ui.scroll_to_rect_animation(
+                                rect.expand(24.0),
+                                Some(egui::Align::Center),
+                                egui::style::ScrollAnimation::none(),
+                            );
                             self.scroll_filmstrip_to_selected = false;
                         }
                         if ui.is_rect_visible(rect) {
@@ -302,22 +307,42 @@ impl RawSuiteDevelopApp {
                 self.select_index(idx);
             }
         }
-        if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx())
-            && !win_shell::maybe_start_external_file_drag(ui.ctx(), &[drag_path.as_ref().clone()])
-            && let Some(pointer) = ui.ctx().pointer_interact_pos()
-        {
-            let name = drag_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("file");
-            egui::Area::new(egui::Id::unique("develop_thumb_drag_preview"))
-                .interactable(false)
-                .fixed_pos(pointer + Vec2::new(14.0, 14.0))
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.label(RichText::new(format!("Move {name}")).size(11.5));
+        if let Some(drag_path) = egui::DragAndDrop::payload::<PathBuf>(ui.ctx()) {
+            let drag_in_selection = self.selected_indices.iter().any(|&i| {
+                self.filmstrip
+                    .get(i)
+                    .is_some_and(|it| &it.path == drag_path.as_ref())
+            });
+            let drag_paths: Vec<PathBuf> = if drag_in_selection && self.selected_indices.len() > 1
+            {
+                self.selected_indices
+                    .iter()
+                    .filter_map(|&i| self.filmstrip.get(i).map(|it| it.path.clone()))
+                    .collect()
+            } else {
+                vec![drag_path.as_ref().clone()]
+            };
+            if !win_shell::maybe_start_external_file_drag(ui.ctx(), &drag_paths)
+                && let Some(pointer) = ui.ctx().pointer_interact_pos()
+            {
+                let label = if drag_paths.len() > 1 {
+                    format!("Move {} files", drag_paths.len())
+                } else {
+                    let name = drag_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("file");
+                    format!("Move {name}")
+                };
+                egui::Area::new(egui::Id::unique("develop_thumb_drag_preview"))
+                    .interactable(false)
+                    .fixed_pos(pointer + Vec2::new(14.0, 14.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.label(RichText::new(label).size(11.5));
+                        });
                     });
-                });
+            }
         }
         if let Some((idx, path, op)) = ctx_action {
             match op {

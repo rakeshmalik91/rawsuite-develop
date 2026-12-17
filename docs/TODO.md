@@ -7,6 +7,13 @@
 
 ---
 
+### 16-12-2026
+
+- [x] Pick & Develop app:
+  - [x] Allow dragging thumbnails from filmstrip and drop anywhere outside the app (e.g. on file explorer, desktop, browser etc.). dragging on explorer or desktop should copy the file. (to be implemented with cross-platform support)
+  - [x] BUG: sometimes, after opening the app, while navingating to last opened image, it is scrolling multiple times to reach the image
+  - [x] BUG: develop app shows portrait images in landscape orientation 
+
 ### 13-12-2026
 
 - [x] EXIF data section is too long for RAW images, try grouping things into collapsable area in it

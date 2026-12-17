@@ -296,6 +296,34 @@ pub trait RawDecoder: Send + Sync {
     fn supported_extensions(&self) -> &[&str];
 }
 
+fn read_exif_orientation(path: &Path) -> u16 {
+    let Ok(file) = std::fs::File::open(path) else {
+        return 1;
+    };
+    let mut reader = std::io::BufReader::new(file);
+    exif::Reader::new()
+        .read_from_container(&mut reader)
+        .ok()
+        .and_then(|ex| {
+            ex.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+                .and_then(|f| f.value.get_uint(0))
+        })
+        .unwrap_or(1) as u16
+}
+
+fn apply_exif_orientation_dynamic(img: DynamicImage, orient: u16) -> DynamicImage {
+    match orient {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.rotate90().fliph(),
+        6 => img.rotate90(),
+        7 => img.rotate270().fliph(),
+        8 => img.rotate270(),
+        _ => img,
+    }
+}
+
 fn open_raster_dynamic_image(path: &Path) -> Result<DynamicImage, DecodeError> {
     let ext = path
         .extension()
@@ -305,10 +333,12 @@ fn open_raster_dynamic_image(path: &Path) -> Result<DynamicImage, DecodeError> {
     if ext == "heic" || ext == "heif" {
         return decode_heic_via_ffmpeg(path);
     }
-    ImageReader::open(path)?
+    let img = ImageReader::open(path)?
         .with_guessed_format()?
         .decode()
-        .map_err(|e| DecodeError::DecodeFailed(e.to_string()))
+        .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?;
+    let orient = read_exif_orientation(path);
+    Ok(apply_exif_orientation_dynamic(img, orient))
 }
 
 fn decode_heic_via_ffmpeg(path: &Path) -> Result<DynamicImage, DecodeError> {
@@ -409,6 +439,8 @@ impl RawDecoder for RawlerDecoder {
                     .or_else(|| decoder.preview_image(&raw_source, &params).ok().flatten())
                 {
                     let metadata = read_exif_metadata(path);
+                    let orient = read_exif_orientation(path);
+                    let embedded = apply_exif_orientation_dynamic(embedded, orient);
                     let preview_jpeg = extract_preview_jpeg_bytes(decoder.as_ref(), &raw_source, &params);
                     return Ok(dynamic_image_to_linear_raw(
                         embedded,
@@ -511,7 +543,13 @@ impl RawDecoder for RawlerDecoder {
         };
 
         // Apply EXIF orientation if needed.
-        let orient = raw_img.orientation.to_u16();
+        let orient = resolve_raw_orientation(
+            raw_img.orientation.to_u16(),
+            decoder.as_ref(),
+            &raw_source,
+            &params,
+            path,
+        );
         let (width, height) = apply_orientation_f32(&mut data, width, height, orient);
 
         let preview_jpeg = extract_preview_jpeg_bytes(decoder.as_ref(), &raw_source, &params);
@@ -703,7 +741,9 @@ pub fn decode_thumbnail_rgba(
             .or_else(|| decoder.preview_image(&raw_source, &params).ok().flatten())
             .or_else(|| decoder.full_image(&raw_source, &params).ok().flatten())
         {
-            embedded
+            let orient =
+                resolve_raw_orientation(1, decoder.as_ref(), &raw_source, &params, path);
+            apply_exif_orientation_dynamic(embedded, orient)
         } else {
             let raw = RawlerDecoder::new().decode(path)?;
             let (pw, ph, linear_rgb) = raw.build_linear_proxy_rgb(max_edge);
@@ -914,55 +954,61 @@ fn downscale_and_orient_thumb_rgba(
     (ow, oh, oriented.into_raw())
 }
 
+fn resolve_raw_orientation(
+    raw_img_orient: u16,
+    decoder: &dyn rawler::decoders::Decoder,
+    raw_source: &RawSource,
+    params: &RawDecodeParams,
+    path: &Path,
+) -> u16 {
+    if (2..=8).contains(&raw_img_orient) {
+        return raw_img_orient;
+    }
+    if let Ok(meta) = decoder.raw_metadata(raw_source, params)
+        && let Some(orient) = meta.exif.orientation
+        && (2..=8).contains(&orient)
+    {
+        return orient;
+    }
+    let exif_orient = read_exif_orientation(path);
+    if (2..=8).contains(&exif_orient) {
+        exif_orient
+    } else {
+        1
+    }
+}
+
 fn apply_orientation_f32(data: &mut Vec<f32>, w: u32, h: u32, orient: u16) -> (u32, u32) {
     let w = w as usize;
     let h = h as usize;
-    match orient {
-        3 => {
-            // 180 deg
-            let mut out = vec![0.0_f32; data.len()];
-            for y in 0..h {
-                for x in 0..w {
-                    let s = (y * w + x) * 3;
-                    let d = ((h - 1 - y) * w + (w - 1 - x)) * 3;
-                    out[d..d + 3].copy_from_slice(&data[s..s + 3]);
-                }
-            }
-            *data = out;
-            (w as u32, h as u32)
-        }
-        6 => {
-            // 90 deg CW: new_w = h, new_h = w
-            let mut out = vec![0.0_f32; data.len()];
-            for y in 0..h {
-                for x in 0..w {
-                    let s = (y * w + x) * 3;
-                    let nx = h - 1 - y;
-                    let ny = x;
-                    let d = (ny * h + nx) * 3;
-                    out[d..d + 3].copy_from_slice(&data[s..s + 3]);
-                }
-            }
-            *data = out;
-            (h as u32, w as u32)
-        }
-        8 => {
-            // 270 deg CW (90 deg CCW): new_w = h, new_h = w
-            let mut out = vec![0.0_f32; data.len()];
-            for y in 0..h {
-                for x in 0..w {
-                    let s = (y * w + x) * 3;
-                    let nx = y;
-                    let ny = w - 1 - x;
-                    let d = (ny * h + nx) * 3;
-                    out[d..d + 3].copy_from_slice(&data[s..s + 3]);
-                }
-            }
-            *data = out;
-            (h as u32, w as u32)
-        }
-        _ => (w as u32, h as u32),
+    if !(2..=8).contains(&orient) || w == 0 || h == 0 || data.len() != w * h * 3 {
+        return (w as u32, h as u32);
     }
+    let (new_w, new_h) = if matches!(orient, 5..=8) {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    let mut out = vec![0.0_f32; data.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let (nx, ny) = match orient {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (h - 1 - y, x),
+                7 => (h - 1 - y, w - 1 - x),
+                8 => (y, w - 1 - x),
+                _ => (x, y),
+            };
+            let s = (y * w + x) * 3;
+            let d = (ny * new_w + nx) * 3;
+            out[d..d + 3].copy_from_slice(&data[s..s + 3]);
+        }
+    }
+    *data = out;
+    (new_w as u32, new_h as u32)
 }
 
 /// Deterministic synthetic test RAW decoder for headless verification, benchmarks, and CI.
@@ -1549,5 +1595,52 @@ mod tests {
         let (pw, ph, rgb) = img.build_linear_proxy_rgb(32);
         assert_eq!((pw, ph), (32, 24));
         assert!(rgb.iter().all(|v| (*v - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn decode_raster_applies_exif_orientation_to_portrait_jpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let jpg_path = dir.path().join("portrait_orient6.jpg");
+        let landscape = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            8,
+            4,
+            image::Rgb([180, 90, 40]),
+        ));
+        landscape.save(&jpg_path).unwrap();
+
+        let mut writer = exif::experimental::Writer::new();
+        let orient = exif::Field {
+            tag: exif::Tag::Orientation,
+            ifd_num: exif::In::PRIMARY,
+            value: exif::Value::Short(vec![6]),
+        };
+        writer.push_field(&orient);
+        let mut exif_buf = std::io::Cursor::new(Vec::new());
+        writer.write(&mut exif_buf, false).unwrap();
+        crate::export::embed_exif_bytes(&jpg_path, exif_buf.get_ref()).unwrap();
+
+        let decoded = RawlerDecoder::new().decode(&jpg_path).unwrap();
+        assert_eq!((decoded.width, decoded.height), (4, 8));
+    }
+
+    #[test]
+    fn apply_orientation_f32_handles_all_eight_exif_orientations() {
+        let base = vec![
+            1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 3.0, 0.0, 0.0, // row 0: 1, 2, 3
+            4.0, 0.0, 0.0, 5.0, 0.0, 0.0, 6.0, 0.0, 0.0, // row 1: 4, 5, 6
+        ];
+        let mut r6 = base.clone();
+        assert_eq!(apply_orientation_f32(&mut r6, 3, 2, 6), (2, 3));
+        assert_eq!(r6[0], 4.0);
+        assert_eq!(r6[3], 1.0);
+
+        let mut r8 = base.clone();
+        assert_eq!(apply_orientation_f32(&mut r8, 3, 2, 8), (2, 3));
+        assert_eq!(r8[0], 3.0);
+        assert_eq!(r8[3], 6.0);
+
+        let mut r3 = base.clone();
+        assert_eq!(apply_orientation_f32(&mut r3, 3, 2, 3), (3, 2));
+        assert_eq!(r3[0], 6.0);
     }
 }
