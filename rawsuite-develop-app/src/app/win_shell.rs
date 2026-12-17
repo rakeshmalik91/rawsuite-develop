@@ -656,11 +656,16 @@ mod linux_dnd {
 /// selected extension both opens in RawSuite: Develop by default and gets
 /// the "Edit in RawSuite: Develop" Explorer context menu.
 pub(super) const RAW_IMAGE_EXTS: &[&str] = &[
-    ".arw", ".cr2", ".cr3", ".crw", ".dng", ".erf", ".fff", ".iiq", ".kdc", ".mrw", ".nef", ".nrw",
-    ".orf", ".ori", ".pef", ".raf", ".raw", ".rw2", ".rwl", ".sr2", ".srf", ".srw", ".x3f", ".3fr",
+    ".arw", ".cr2", ".cr3", ".crw", ".dng", ".gpr", ".erf", ".fff", ".iiq", ".kdc", ".dcr", ".k25",
+    ".mrw", ".nef", ".nrw", ".orf", ".ori", ".pef", ".raf", ".raw", ".rw2", ".rwl", ".sr2", ".srf",
+    ".srw", ".x3f", ".3fr", ".mef", ".mos",
 ];
 pub(super) const STANDARD_IMAGE_EXTS: &[&str] = &[
-    ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".heif",
+    ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".gif", ".webp", ".avif", ".heic", ".heif", ".bmp",
+    ".dib", ".tif", ".tiff", ".jp2", ".j2k", ".jpf", ".jxl", ".tga", ".icb", ".vda", ".pcx",
+    ".ppm", ".pgm", ".pbm", ".pnm", ".exr", ".hdr", ".rgbe", ".pfm", ".dpx", ".cin", ".dds",
+    ".ktx", ".ktx2", ".psd", ".psb", ".xcf", ".afphoto", ".kra", ".clip", ".pdn", ".ora", ".cpt",
+    ".ico", ".cur", ".icns", ".qoi", ".fits", ".fit", ".dcm", ".dicom",
 ];
 pub(super) const FILE_TYPE_GROUPS: &[(&str, &[&str])] = &[
     ("RAW images", RAW_IMAGE_EXTS),
