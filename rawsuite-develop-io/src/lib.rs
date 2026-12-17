@@ -1,5 +1,6 @@
 pub mod error;
 pub mod export;
+pub mod extended_formats;
 pub mod focus_point;
 pub mod raw;
 pub mod settings;

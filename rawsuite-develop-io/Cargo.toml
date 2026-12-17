@@ -9,7 +9,24 @@ rawsuite-develop-core = { path = "../rawsuite-develop-core" }
 blake3 = "1.8"
 chrono = { version = "0.4", features = ["serde"] }
 directories = "6.0"
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff"] }
+flate2 = "1.0"
+image = { version = "0.25.10", default-features = false, features = [
+    "bmp",
+    "dds",
+    "exr",
+    "gif",
+    "hdr",
+    "ico",
+    "jpeg",
+    "png",
+    "pnm",
+    "qoi",
+    "rayon",
+    "tga",
+    "tiff",
+    "webp",
+] }
+jxl-oxide = "0.12"
 kamadak-exif = "0.6.2"
 log = "0.4"
 quick-xml = "0.41.0"

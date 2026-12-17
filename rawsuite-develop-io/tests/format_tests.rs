@@ -61,15 +61,42 @@ fn detects_all_supported_formats_in_test_corpus() {
     ];
     let expected_raster = [
         "2025.06.15.perf.png",
+        "artwork.ora",
+        "bike.jxl",
+        "detail-16.avif",
         "DSC00224.JPEG",
         "DSC09830-Enhanced-NR.jpg",
         "IMG_0504.HEIC",
         "IMG_6961.PNG",
+        "painting.kra",
+        "photo.bmp",
+        "photo.cur",
+        "photo.dds",
+        "photo.dpx",
+        "photo.exr",
+        "photo.fits",
+        "photo.gif",
+        "photo.hdr",
+        "photo.heif",
+        "photo.icns",
+        "photo.ico",
+        "photo.jfif",
+        "photo.jp2",
+        "photo.jpe",
+        "photo.pbm",
+        "photo.pcx",
+        "photo.pfm",
+        "photo.pgm",
+        "photo.ppm",
+        "photo.psd",
+        "photo.qoi",
+        "photo.tga",
+        "photo.tif",
+        "photo.tiff",
+        "photo.webp",
         "PXL_20250924_070901136.PANO.jpg",
-        "sample.heif",
-        "sample.tif",
-        "sample.tiff",
     ];
+    let excluded_non_develop = ["vector.svg", "vector.svgz", "clip.mp4", "clip.mov"];
 
     for name in expected_raw {
         let p = dir.join(name);
@@ -78,11 +105,25 @@ fn detects_all_supported_formats_in_test_corpus() {
         assert!(is_raw_extension(&p));
     }
 
+    let decoder = RawlerDecoder::new();
     for name in expected_raster {
         let p = dir.join(name);
         assert!(p.is_file(), "missing test file {}", p.display());
         assert!(is_supported_image(&p));
         assert!(!is_raw_extension(&p));
+        let decoded = decoder
+            .decode(&p)
+            .unwrap_or_else(|e| panic!("failed decoding {name}: {e}"));
+        assert!(decoded.width > 0 && decoded.height > 0, "{name}");
+        let (tw, th, rgba) = decode_thumbnail_rgba(&p, 256)
+            .unwrap_or_else(|e| panic!("failed thumbnail for {name}: {e}"));
+        assert!(tw > 0 && th > 0 && !rgba.is_empty(), "{name}");
+    }
+
+    for name in excluded_non_develop {
+        let p = dir.join(name);
+        assert!(p.is_file(), "missing test file {}", p.display());
+        assert!(!is_supported_image(&p), "Develop should exclude {name}");
     }
 }
 

@@ -19,12 +19,19 @@ const HEADER_PROBE_BYTES: usize = 256 * 1024;
 
 /// Known camera RAW file extensions supported via `rawler`.
 pub const RAW_EXTENSIONS: &[&str] = &[
-    "arw", "cr2", "cr3", "crw", "dng", "erf", "fff", "iiq", "kdc", "mrw", "nef", "nrw", "orf",
-    "ori", "pef", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f", "3fr",
+    "arw", "cr2", "cr3", "crw", "dng", "gpr", "erf", "fff", "iiq", "kdc", "dcr", "k25", "mef",
+    "mos", "mrw", "nef", "nrw", "orf", "ori", "pef", "raf", "raw", "rw2", "rwl", "sr2", "srf",
+    "srw", "x3f", "3fr",
 ];
 
-/// Standard raster image extensions supported via `image` (plus FFmpeg fallback for HEIC/HEIF).
-pub const RASTER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif"];
+/// Standard raster, HDR, layered, and scientific image extensions supported by Develop.
+pub const RASTER_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "avif", "heic", "heif", "bmp", "dib",
+    "tif", "tiff", "jp2", "j2k", "jpf", "jxl", "tga", "icb", "vda", "pcx", "ppm", "pgm", "pbm",
+    "pnm", "exr", "hdr", "rgbe", "pfm", "dpx", "cin", "dds", "ktx", "ktx2", "psd", "psb", "xcf",
+    "afphoto", "kra", "clip", "pdn", "ora", "cpt", "ico", "cur", "icns", "qoi", "fits", "fit",
+    "dcm", "dicom",
+];
 
 /// Returns `true` if `path` has a supported RAW or raster extension.
 pub fn is_supported_image(path: &Path) -> bool {
@@ -330,13 +337,18 @@ fn open_raster_dynamic_image(path: &Path) -> Result<DynamicImage, DecodeError> {
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    if ext == "heic" || ext == "heif" {
-        return decode_heic_via_ffmpeg(path);
-    }
-    let img = ImageReader::open(path)?
-        .with_guessed_format()?
-        .decode()
-        .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?;
+    let img = if let Some(extended) = crate::extended_formats::decode_extended_image(path, &ext)
+        .map_err(DecodeError::DecodeFailed)?
+    {
+        extended
+    } else if crate::extended_formats::should_try_ffmpeg_image(&ext) {
+        decode_heic_via_ffmpeg(path)?
+    } else {
+        ImageReader::open(path)?
+            .with_guessed_format()?
+            .decode()
+            .map_err(|e| DecodeError::DecodeFailed(e.to_string()))?
+    };
     let orient = read_exif_orientation(path);
     Ok(apply_exif_orientation_dynamic(img, orient))
 }

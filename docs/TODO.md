@@ -9,10 +9,12 @@
 
 ### 16-12-2026
 
+- [x] Develop app:
+  - [x] BUG: shows portrait images in landscape orientation 
 - [x] Pick & Develop app:
   - [x] Allow dragging thumbnails from filmstrip and drop anywhere outside the app (e.g. on file explorer, desktop, browser etc.). dragging on explorer or desktop should copy the file. (to be implemented with cross-platform support)
   - [x] BUG: sometimes, after opening the app, while navingating to last opened image, it is scrolling multiple times to reach the image
-  - [x] BUG: develop app shows portrait images in landscape orientation 
+  - [x] add support for all these file types on both apps: D:\Projects\rawsuite-pick\docs\references. develop app doesnt require video & vector graphics. remove the sample.* files in D:\Projects\rawsuite-pick\resources\test-images. find real example for all types and add tests for them.
 
 ### 13-12-2026
 
