@@ -4320,7 +4320,8 @@ impl eframe::App for RawSuiteDevelopApp {
                         ui.label(
                             RichText::new(format!(
                                 "v{} · {}",
-                                env!("CARGO_PKG_VERSION"),
+                                option_env!("RAWSUITE_BUILD_VERSION")
+                                    .unwrap_or(env!("CARGO_PKG_VERSION")),
                                 self.gpu_summary
                             ))
                             .size(11.0)
