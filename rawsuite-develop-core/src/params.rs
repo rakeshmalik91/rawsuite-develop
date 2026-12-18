@@ -939,7 +939,7 @@ pub struct ExportWindowParams {
     pub filename_template: String,
     #[serde(default)]
     pub batch_overwrite_existing: bool,
-    #[serde(default)]
+    #[serde(skip)]
     pub ai_upscale_2x: bool,
 }
 

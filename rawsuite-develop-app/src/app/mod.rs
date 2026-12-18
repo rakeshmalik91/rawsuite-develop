@@ -1833,6 +1833,7 @@ impl RawSuiteDevelopApp {
         }
         self.ui_state.was_synthetic_demo = false;
         self.ui_state_dirty = true;
+        self.export_dialog.ai_upscale_2x = false;
         self.load_image_document(&item.path);
         self.request_decode(item.path, false);
     }
@@ -4458,6 +4459,9 @@ impl eframe::App for RawSuiteDevelopApp {
                         if self.export_dialog.format_kind != ExportFormatKind::Dng {
                             ui.add_space(4.0);
                             let allow_upscale_toggle = current_upscale_limit_err.is_none();
+                            if !allow_upscale_toggle {
+                                self.export_dialog.ai_upscale_2x = false;
+                            }
                             ui.add_enabled_ui(allow_upscale_toggle, |ui| {
                                 let resp = ui.checkbox(
                                     &mut self.export_dialog.ai_upscale_2x,
