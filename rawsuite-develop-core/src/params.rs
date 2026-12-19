@@ -856,7 +856,11 @@ pub enum UiFilmstripFilter {
     #[default]
     All,
     Picked,
+    Rated0Plus,
     Rated1Plus,
+    Rated2Plus,
+    Rated3Plus,
+    Rated4Plus,
     Edited,
 }
 
@@ -1155,7 +1159,7 @@ impl Default for UiState {
             clipping_overlay: false,
             focus_peaking: false,
             show_focus_point: true,
-            filmstrip_filter: UiFilmstripFilter::All,
+            filmstrip_filter: UiFilmstripFilter::Rated0Plus,
             fit_to_screen: true,
             zoom: default_zoom(),
             open_folder: None,

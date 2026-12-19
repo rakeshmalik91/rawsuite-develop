@@ -12,10 +12,9 @@
 - [ ] make app hostabable on a local network that shares the app screen in fullscreen mode, to be accessible from ipad like touch devices from browser. i.e. app windowed mode will be visible on desktop as it is and fullscreen mode will be share over local network.
 - [ ] make fullscreen Controls panel configurable on settings menu (which buttons to show from an extended list, keep current list default, shape: horizontal list or circular). add a seperate tab in settings for it. 
 - [ ] in compare mode, make set of layers configurable on left side. default to no layers applied. add a layers small floating multiselect dropdown over left image
-- [ ] BUG: change show rated items *1+ to a dropdown list 0+ to 4+ . replace * with svg star
 - [ ] Pick & Develop app: 
   - [ ] have logs for each launch in seperate files. retain last 10 files
-  - [ ] BUG: crashed, to check why. keep crash & freeze logs seperate folders
+  - [ ] BUG: crashed, to check why. keep crash & freeze logs in seperate folders
 - [x] show mask overlay, focus point, peak etc on both sides for compare mode, not just right side
 - [x] BUG: in fullscreen mode when Controls is collpased, clicking only on the arrow expands it, allow from whele box. verify similar behaviour in other fullscreen mode collapsed panels.
 - [x] both Pick & Develop app: replace all icons with proper vector icons instead of emoji or ascii characters. place the vectors in resources

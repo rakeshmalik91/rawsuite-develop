@@ -419,12 +419,44 @@ impl RawSuiteDevelopApp {
             {
                 self.ui_state.filmstrip_filter = FilmstripFilter::Picked;
             }
-            ui.selectable_value(
-                &mut self.ui_state.filmstrip_filter,
-                FilmstripFilter::Rated1Plus,
-                "* 1+",
-            )
-            .on_hover_text("Show Rated Images (1+ stars)");
+            let mut next_rated = self.ui_state.filmstrip_filter;
+            egui::ComboBox::from_id_salt("filmstrip_rated_filter")
+                .width(32.0)
+                .selected_text(match next_rated {
+                    FilmstripFilter::Rated0Plus => "0+",
+                    FilmstripFilter::Rated1Plus => "1+",
+                    FilmstripFilter::Rated2Plus => "2+",
+                    FilmstripFilter::Rated3Plus => "3+",
+                    FilmstripFilter::Rated4Plus => "4+",
+                    _ => "1+",
+                })
+                .show_ui(ui, |ui| {
+                    for (variant, label) in [
+                        (FilmstripFilter::Rated0Plus, "0+"),
+                        (FilmstripFilter::Rated1Plus, "1+"),
+                        (FilmstripFilter::Rated2Plus, "2+"),
+                        (FilmstripFilter::Rated3Plus, "3+"),
+                        (FilmstripFilter::Rated4Plus, "4+"),
+                    ] {
+                        let selected = next_rated == variant;
+                        if ui
+                            .selectable_label(
+                                selected,
+                                (
+                                    self.icons.image("star", 12.0, Color32::WHITE),
+                                    label,
+                                ),
+                            )
+                            .clicked()
+                        {
+                            next_rated = variant;
+                        }
+                    }
+                });
+            if next_rated != self.ui_state.filmstrip_filter {
+                self.ui_state.filmstrip_filter = next_rated;
+                self.ui_state_dirty = true;
+            }
             if ui
                 .selectable_label(
                     self.ui_state.filmstrip_filter == FilmstripFilter::Edited,

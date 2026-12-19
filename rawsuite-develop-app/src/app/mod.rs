@@ -3110,7 +3110,11 @@ impl RawSuiteDevelopApp {
             .filter_map(|(i, item)| match self.ui_state.filmstrip_filter {
                 FilmstripFilter::All => Some(i),
                 FilmstripFilter::Picked => (item.pick_flag == PickFlag::Picked).then_some(i),
+                FilmstripFilter::Rated0Plus => Some(i),
                 FilmstripFilter::Rated1Plus => (item.rating >= 1).then_some(i),
+                FilmstripFilter::Rated2Plus => (item.rating >= 2).then_some(i),
+                FilmstripFilter::Rated3Plus => (item.rating >= 3).then_some(i),
+                FilmstripFilter::Rated4Plus => (item.rating >= 4).then_some(i),
                 FilmstripFilter::Edited => item.has_edits.then_some(i),
             })
             .collect()
