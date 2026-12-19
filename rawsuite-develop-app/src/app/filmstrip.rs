@@ -138,23 +138,52 @@ impl RawSuiteDevelopApp {
                                 );
                             }
 
-                            let badge = match item.pick_flag {
-                                PickFlag::Picked => "✓",
-                                PickFlag::Rejected => "✕",
-                                PickFlag::Unmarked => "○",
-                            };
-                            let stars = if item.rating > 0 {
-                                format!(" {}*", item.rating)
-                            } else {
-                                String::new()
-                            };
-                            let edit_dot = if item.has_edits { " ●" } else { "" };
-                            let text = format!("{badge} {}{stars}{edit_dot}", item.filename);
-
                             let label_rect = Rect::from_min_max(
                                 Pos2::new(rect.min.x + 5.0, rect.max.y - label_h),
                                 Pos2::new(rect.max.x - 5.0, rect.max.y - 2.0),
                             );
+                            let (badge_icon, badge_color) = match item.pick_flag {
+                                PickFlag::Picked => ("check", Color32::from_rgb(52, 211, 153)),
+                                PickFlag::Rejected => ("x", Color32::from_rgb(248, 113, 113)),
+                                PickFlag::Unmarked => ("circle", Color32::from_rgb(148, 163, 184)),
+                            };
+                            let stars = if item.rating > 0 {
+                                format!(" *{}", item.rating)
+                            } else {
+                                String::new()
+                            };
+                            let text = format!("{}{}", item.filename, stars);
+                            let label_font = egui::FontId::proportional(11.0);
+                            let icon_size = 11.0;
+                            let icon_rect = Rect::from_min_size(
+                                label_rect.min + Vec2::new(0.0, (label_rect.height() - icon_size) / 2.0),
+                                Vec2::splat(icon_size),
+                            );
+                            self.icons.paint(ui.painter(), badge_icon, icon_rect, badge_color);
+                            let text_x = label_rect.min.x + icon_size + 4.0;
+                            let text_color = if selected {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(205, 210, 218)
+                            };
+                            let galley =
+                                ui.painter().layout_no_wrap(text.clone(), label_font.clone(), text_color);
+                            ui.painter().with_clip_rect(label_rect).galley(
+                                Pos2::new(
+                                    text_x,
+                                    label_rect.center().y - galley.size().y / 2.0,
+                                ),
+                                galley.clone(),
+                                text_color,
+                            );
+                            if item.has_edits {
+                                let dot_x = text_x + galley.size().x + 4.0;
+                                ui.painter().circle_filled(
+                                    Pos2::new(dot_x, label_rect.center().y),
+                                    3.0,
+                                    Color32::from_rgb(148, 163, 184),
+                                );
+                            }
                             if item.export_status != ExportStatus::None {
                                 let (exp_txt, exp_bg) = match item.export_status {
                                     ExportStatus::Exported => {
@@ -179,17 +208,6 @@ impl RawSuiteDevelopApp {
                                     Color32::WHITE,
                                 );
                             }
-                            ui.painter().with_clip_rect(label_rect).text(
-                                Pos2::new(label_rect.min.x, label_rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                text,
-                                egui::FontId::proportional(11.0),
-                                if selected {
-                                    Color32::WHITE
-                                } else {
-                                    Color32::from_rgb(205, 210, 218)
-                                },
-                            );
                         }
 
                         let item_name = item.filename.clone();
@@ -225,7 +243,13 @@ impl RawSuiteDevelopApp {
                                 ctx_action = Some((idx, item_path.clone(), "reset"));
                                 ui.close();
                             }
-                            if ui.button("Save Sidecar").clicked() {
+                            if ui
+                                .button((
+                                    self.icons.image("floppy", 14.0, Color32::WHITE),
+                                    " Save Sidecar",
+                                ))
+                                .clicked()
+                            {
                                 ctx_action = Some((idx, item_path.clone(), "save"));
                                 ui.close();
                             }
@@ -257,7 +281,13 @@ impl RawSuiteDevelopApp {
                                 ctx_action = Some((idx, item_path.clone(), "open_pick"));
                                 ui.close();
                             }
-                            if ui.button("📂 Open Containing Folder").clicked() {
+                            if ui
+                                .button((
+                                    self.icons.image("folder_open", 14.0, Color32::WHITE),
+                                    " Open Containing Folder",
+                                ))
+                                .clicked()
+                            {
                                 ctx_action = Some((idx, item_path.clone(), "reveal"));
                                 ui.close();
                             }

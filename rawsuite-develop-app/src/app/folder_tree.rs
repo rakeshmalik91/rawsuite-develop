@@ -359,7 +359,11 @@ impl RawSuiteDevelopApp {
                 .unwrap_or((false, false));
             let parent_dir = parent_folder_for(current_folder.as_deref());
             if ui
-                .add_enabled(can_back, egui::Button::new("◀").small())
+                .add_enabled(
+                can_back,
+                egui::Button::new(self.icons.image("arrow_left", 12.0, Color32::WHITE))
+                    .small(),
+            )
                 .on_hover_text("Back to previous folder")
                 .clicked()
                 && let Some(prev) = self
@@ -370,7 +374,11 @@ impl RawSuiteDevelopApp {
                 self.open_folder_with_history(&prev, None, false);
             }
             if ui
-                .add_enabled(can_forward, egui::Button::new("▶").small())
+                .add_enabled(
+                can_forward,
+                egui::Button::new(self.icons.image("arrow_right", 12.0, Color32::WHITE))
+                    .small(),
+            )
                 .on_hover_text("Forward to next folder")
                 .clicked()
                 && let Some(next) = self
@@ -381,7 +389,11 @@ impl RawSuiteDevelopApp {
                 self.open_folder_with_history(&next, None, false);
             }
             if ui
-                .add_enabled(parent_dir.is_some(), egui::Button::new("▲").small())
+                .add_enabled(
+                parent_dir.is_some(),
+                egui::Button::new(self.icons.image("arrow_up", 12.0, Color32::WHITE))
+                    .small(),
+            )
                 .on_hover_text("Up to parent folder")
                 .clicked()
                 && let Some(parent) = parent_dir
@@ -390,7 +402,7 @@ impl RawSuiteDevelopApp {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .small_button("↻")
+                    .small_button(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
                     .on_hover_text("Refresh folder tree")
                     .clicked()
                 {
@@ -400,7 +412,7 @@ impl RawSuiteDevelopApp {
                 }
                 if current_folder.is_some()
                     && ui
-                        .small_button("◎")
+                        .small_button(self.icons.image("target", 12.0, Color32::WHITE))
                         .on_hover_text("Scroll to current folder")
                         .clicked()
                 {
@@ -608,14 +620,26 @@ impl RawSuiteDevelopApp {
                     ui.close();
                 }
                 if ui
-                    .add_enabled(has_paste_file, egui::Button::new("📋 Paste File"))
-                    .clicked()
+                    .add_enabled(
+                            has_paste_file,
+                            egui::Button::new((
+                                self.icons.image("paste", 14.0, Color32::WHITE),
+                                " Paste File",
+                            )),
+                        )
+                        .clicked()
                 {
                     tree_state.paste_to_dir = Some(dir.to_path_buf());
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("📂 Open Folder in Explorer").clicked() {
+                if ui
+                    .button((
+                        self.icons.image("folder_open", 14.0, Color32::WHITE),
+                        " Open Folder in Explorer",
+                    ))
+                    .clicked()
+                {
                     open_folder_in_explorer(dir);
                     ui.close();
                 }
@@ -775,7 +799,10 @@ impl RawSuiteDevelopApp {
                     if ui
                         .add_enabled(
                             self.history.current_index() > 0,
-                            egui::Button::new("⏮ Initial"),
+                            egui::Button::new((
+                                self.icons.image("arrow_left", 14.0, Color32::WHITE),
+                                " Initial",
+                            )),
                         )
                         .on_hover_text("Jump back to the initial state")
                         .clicked()
@@ -783,7 +810,10 @@ impl RawSuiteDevelopApp {
                         jump_idx = Some(0);
                     }
                     if ui
-                        .add_enabled(has_active_image, egui::Button::new("🗑 Clear Sidecar"))
+                        .add_enabled(has_active_image, egui::Button::new((
+                                self.icons.image("trash", 14.0, Color32::WHITE),
+                                " Clear Sidecar",
+                            )))
                         .on_hover_text(
                             "Clear all edits and history and remove sidecar files (.rawsuite-develop.json / .xmp) for the active image",
                         )

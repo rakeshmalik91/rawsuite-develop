@@ -46,6 +46,7 @@ mod file_ops;
 mod filmstrip;
 mod folder_tree;
 mod fullscreen;
+mod icons;
 mod inspector;
 mod mask_worker;
 mod shortcuts;
@@ -822,6 +823,7 @@ pub struct RawSuiteDevelopApp {
     scroll_folder_tree_to_active: bool,
     splash_started_at: Instant,
     splash_logo: Option<TextureHandle>,
+    icons: icons::Icons,
     gpu_summary: String,
 
     _instance_guard: Option<SingleInstanceGuard>,
@@ -1126,6 +1128,7 @@ impl RawSuiteDevelopApp {
             scroll_folder_tree_to_active: true,
             splash_started_at: Instant::now(),
             splash_logo,
+            icons: icons::Icons::load(&cc.egui_ctx),
             gpu_summary,
             _instance_guard: instance_guard,
             ipc_rx,
@@ -2640,7 +2643,17 @@ impl RawSuiteDevelopApp {
                     before_uniforms.rot_center_y =
                         r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
                 }
-                pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+                let before_overlays =
+                    self.ui_state.clipping_overlay || self.ui_state.focus_peaking;
+                let before_pass_count = if before_overlays { 2 } else { 1 };
+                for pass in 0..before_pass_count {
+                    let with_overlays = before_overlays && pass == 1;
+                    before_uniforms.clipping_overlay =
+                        u32::from(with_overlays && self.ui_state.clipping_overlay);
+                    before_uniforms.focus_peaking =
+                        u32::from(with_overlays && self.ui_state.focus_peaking);
+                    pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+                }
             }
 
             let overlays_active = self.ui_state.clipping_overlay || self.ui_state.focus_peaking;
@@ -3784,7 +3797,7 @@ impl eframe::App for RawSuiteDevelopApp {
         if self.show_settings_modal {
             let mut open = self.show_settings_modal;
             let settings_size = Vec2::new(880.0, 580.0);
-            egui::Window::new("⚙ Settings")
+            egui::Window::new("Settings")
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -4475,7 +4488,7 @@ impl eframe::App for RawSuiteDevelopApp {
                             if self.export_dialog.ai_upscale_2x {
                                 ui.label(
                                     RichText::new(
-                                        "⚠ AI Upscale 2× is enabled — output dimensions will be doubled (max 4096px / 12.0 MP input).",
+                                        "AI Upscale 2× is enabled — output dimensions will be doubled (max 4096px / 12.0 MP input).",
                                     )
                                     .size(11.0)
                                     .strong()

@@ -1,3 +1,4 @@
+use super::icons::Icons;
 use super::*;
 use rawsuite_develop_core::FullscreenPanelGeometry;
 
@@ -22,8 +23,9 @@ impl RawSuiteDevelopApp {
                     screen.top() + 10.0,
                 )
             });
+        let controls_id = egui::Id::unique("develop_fullscreen_controls");
         if let Some(ir) = egui::Window::new("Controls")
-            .id(egui::Id::unique("develop_fullscreen_controls"))
+            .id(controls_id)
             .frame(fullscreen_window_frame(ctx, opacity))
             .default_pos(init_pos)
             .max_width((screen.width() - 20.0).max(280.0))
@@ -47,14 +49,22 @@ impl RawSuiteDevelopApp {
                                 .on_hover_text("RawSuite: Develop");
                             }
                             let selected_idx = self.selected_idx;
-                            if touch_button(ui, "‹ Prev", selected_idx.is_some_and(|idx| idx > 0))
-                                .clicked()
+                            if icon_button(
+                                ui,
+                                &self.icons,
+                                "arrow_left",
+                                "Previous [←]",
+                                selected_idx.is_some_and(|idx| idx > 0),
+                            )
+                            .clicked()
                             {
                                 self.step_selection(-1);
                             }
-                            if touch_button(
+                            if icon_button(
                                 ui,
-                                "Next ›",
+                                &self.icons,
+                                "arrow_right",
+                                "Next [→]",
                                 selected_idx.is_some_and(|idx| idx + 1 < self.filmstrip.len()),
                             )
                             .clicked()
@@ -66,19 +76,33 @@ impl RawSuiteDevelopApp {
                                 .and_then(|idx| self.filmstrip.get(idx))
                                 .map(|item| item.path.clone())
                                 .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
-                            if touch_button(ui, "Pick", pick_path.is_some())
-                                .on_hover_text("Open current image in RawSuite: Pick")
-                                .clicked()
-                                && let Some(path) = pick_path
+                            if icon_button(
+                                ui,
+                                &self.icons,
+                                "arrow_up",
+                                "Open in RawSuite: Pick",
+                                pick_path.is_some(),
+                            )
+                            .clicked()
                             {
-                                self.open_in_rawsuite_pick(&path);
+                                if let Some(path) = pick_path {
+                                    self.open_in_rawsuite_pick(&path);
+                                }
                             }
 
                             let mode_label = match self.ui_state.view_mode {
                                 ViewMode::Develop => "Develop",
                                 ViewMode::SplitCompare => "Before / After",
                             };
-                            if touch_button(ui, mode_label, true).clicked() {
+                            if icon_button(
+                                ui,
+                                &self.icons,
+                                "compare",
+                                &format!("Toggle {mode_label} [\\]"),
+                                true,
+                            )
+                            .clicked()
+                            {
                                 self.ui_state.view_mode = match self.ui_state.view_mode {
                                     ViewMode::Develop => ViewMode::SplitCompare,
                                     ViewMode::SplitCompare => ViewMode::Develop,
@@ -89,17 +113,12 @@ impl RawSuiteDevelopApp {
                                 }
                             }
 
-                            if touch_button(
-                                ui,
-                                if self.crop_mode {
-                                    "Finish Crop [C]"
-                                } else {
-                                    "Crop [C]"
-                                },
-                                true,
-                            )
-                            .clicked()
-                            {
+                            let crop_tip = if self.crop_mode {
+                                "Finish Crop [C]"
+                            } else {
+                                "Crop [C]"
+                            };
+                            if icon_button(ui, &self.icons, "scissors", crop_tip, true).clicked() {
                                 self.crop_mode = !self.crop_mode;
                                 self.crop_drag = None;
                                 self.crop_drag_aspect = None;
@@ -112,8 +131,33 @@ impl RawSuiteDevelopApp {
                                 }
                             }
 
-                            let filmstrip_toggled = toggle_panel_button(
+                            if icon_button(
                                 ui,
+                                &self.icons,
+                                "undo",
+                                "Undo [Ctrl+Z]",
+                                self.history.can_undo(),
+                            )
+                            .clicked()
+                            {
+                                self.undo();
+                            }
+                            if icon_button(
+                                ui,
+                                &self.icons,
+                                "redo",
+                                "Redo [Ctrl+Y]",
+                                self.history.can_redo(),
+                            )
+                            .clicked()
+                            {
+                                self.redo();
+                            }
+
+                            let filmstrip_toggled = panel_icon_button(
+                                ui,
+                                &self.icons,
+                                "filmstrip",
                                 "Filmstrip [B]",
                                 &mut self.ui_state.fullscreen_panels.filmstrip.open,
                             );
@@ -121,17 +165,23 @@ impl RawSuiteDevelopApp {
                             {
                                 self.scroll_filmstrip_to_selected = true;
                             }
-                            if toggle_panel_button(
+                            if panel_icon_button(
                                 ui,
+                                &self.icons,
+                                "folder",
                                 "Folders [O]",
                                 &mut self.ui_state.fullscreen_panels.folders.open,
-                            ) || toggle_panel_button(
+                            ) || panel_icon_button(
                                 ui,
+                                &self.icons,
+                                "info",
                                 "Develop [I]",
                                 &mut self.ui_state.fullscreen_panels.inspector.open,
                             ) || filmstrip_toggled
-                                || toggle_panel_button(
+                                || panel_icon_button(
                                     ui,
+                                    &self.icons,
+                                    "layers",
                                     "Workspaces",
                                     &mut self.ui_state.fullscreen_panels.tabs.open,
                                 )
@@ -139,7 +189,7 @@ impl RawSuiteDevelopApp {
                                 self.ui_state_dirty = true;
                             }
 
-                            if touch_button(ui, "Exit", true).clicked() {
+                            if icon_button(ui, &self.icons, "x", "Exit [Esc]", true).clicked() {
                                 self.set_fullscreen(ctx, false);
                             }
 
@@ -163,6 +213,23 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             if new_collapsed {
+                // Re-open Controls by clicking anywhere on the collapsed title bar,
+                // not just the collapse arrow.
+                let title_clicked = ctx
+                    .read_response(controls_id.with("__title_click"))
+                    .map(|r| r.clicked())
+                    .unwrap_or(false);
+                if title_clicked {
+                    if let Some(mut state) = egui::containers::collapsing_header::CollapsingState::load(
+                        ctx,
+                        controls_id.with("collapsing"),
+                    ) {
+                        state.set_open(true);
+                        state.store(ctx);
+                    }
+                    self.ui_state.fullscreen_panels.controls_collapsed = false;
+                    self.ui_state_dirty = true;
+                }
                 let active_name = self
                     .selected_idx
                     .and_then(|idx| self.filmstrip.get(idx))
@@ -326,8 +393,9 @@ fn show_persisted_fullscreen_window(
     let alpha = fullscreen_overlay_alpha(opacity);
 
     let mut changed = false;
+    let window_id = egui::Id::unique(spec.id);
     if let Some(ir) = egui::Window::new(spec.title)
-        .id(egui::Id::unique(spec.id))
+        .id(window_id)
         .frame(fullscreen_window_frame(ctx, opacity))
         .default_pos(init_pos)
         .default_size(init_size)
@@ -355,6 +423,25 @@ fn show_persisted_fullscreen_window(
             state.collapsed = new_collapsed;
             changed = true;
         }
+        if new_collapsed {
+            // Re-open the panel by clicking anywhere on the collapsed title bar,
+            // not just the collapse arrow.
+            let title_clicked = ctx
+                .read_response(window_id.with("__title_click"))
+                .map(|r| r.clicked())
+                .unwrap_or(false);
+            if title_clicked {
+                if let Some(mut cs) = egui::containers::collapsing_header::CollapsingState::load(
+                    ctx,
+                    window_id.with("collapsing"),
+                ) {
+                    cs.set_open(true);
+                    cs.store(ctx);
+                }
+                state.collapsed = false;
+                changed = true;
+            }
+        }
         if !new_collapsed && rect.height() >= 80.0 {
             let new_size = [rect.width(), rect.height()];
             if state.size != Some(new_size) {
@@ -370,27 +457,67 @@ fn show_persisted_fullscreen_window(
     changed
 }
 
-fn touch_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
-    ui.add_enabled(
+fn icon_button(
+    ui: &mut egui::Ui,
+    icons: &Icons,
+    icon: &str,
+    tooltip: &str,
+    enabled: bool,
+) -> egui::Response {
+    let tint = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(100, 116, 139)
+    };
+    let fill = if enabled {
+        Color32::from_rgb(30, 41, 59)
+    } else {
+        Color32::from_rgb(45, 58, 82)
+    };
+    let mut resp = ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).size(16.0).strong())
+        egui::Button::new(icons.image(icon, 22.0, tint))
+            .fill(fill)
             .corner_radius(CornerRadius::same(10))
-            .min_size(Vec2::new(82.0, 56.0)),
-    )
+            .min_size(Vec2::new(40.0, 40.0)),
+    );
+    if enabled {
+        resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    resp.on_hover_text(tooltip)
 }
 
-fn toggle_panel_button(ui: &mut egui::Ui, label: &str, open: &mut bool) -> bool {
-    let response = ui.add(
-        egui::Button::new(RichText::new(label).size(15.0).strong())
+fn panel_icon_button(
+    ui: &mut egui::Ui,
+    icons: &Icons,
+    icon: &str,
+    tooltip: &str,
+    open: &mut bool,
+) -> bool {
+    let tint = if *open {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(226, 232, 240)
+    };
+    let fill = if *open {
+        Color32::from_rgb(71, 85, 105)
+    } else {
+        Color32::from_rgb(30, 41, 59)
+    };
+    let mut resp = ui.add(
+        egui::Button::new(icons.image(icon, 22.0, tint))
             .selected(*open)
+            .fill(fill)
             .corner_radius(CornerRadius::same(10))
-            .min_size(Vec2::new(92.0, 56.0)),
+            .min_size(Vec2::new(40.0, 40.0)),
     );
-    if response.clicked() {
+    resp = resp.on_hover_text(tooltip);
+    if resp.clicked() {
         *open = !*open;
-        return true;
+        true
+    } else {
+        false
     }
-    false
 }
 
 fn fullscreen_inspector_default_height(screen_height: f32) -> f32 {

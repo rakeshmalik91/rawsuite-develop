@@ -261,9 +261,15 @@ impl RawSuiteDevelopApp {
 
                 ui.horizontal(|ui| {
                     let label = if self.crop_mode {
-                        "✓ Done Cropping"
+                        (
+                            self.icons.image("check", 14.0, Color32::WHITE),
+                            RichText::new(" Done Cropping"),
+                        )
                     } else {
-                        "✂ Interactive Crop"
+                        (
+                            self.icons.image("scissors", 14.0, Color32::WHITE),
+                            RichText::new(" Interactive Crop"),
+                        )
                     };
                     if ui.selectable_label(self.crop_mode, label).clicked() {
                         self.crop_mode = !self.crop_mode;
@@ -283,9 +289,15 @@ impl RawSuiteDevelopApp {
                         }
                     }
                     let cage_label = if self.cage_transform_mode {
-                        "✓ Done Cage"
+                        (
+                            self.icons.image("check", 14.0, Color32::WHITE),
+                            RichText::new(" Done Cage"),
+                        )
                     } else {
-                        "⊞ Cage Transform"
+                        (
+                            self.icons.image("layers", 14.0, Color32::WHITE),
+                            RichText::new(" Cage Transform"),
+                        )
                     };
                     if ui
                         .selectable_label(self.cage_transform_mode, cage_label)
@@ -349,22 +361,38 @@ impl RawSuiteDevelopApp {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Rotate:");
-                    if ui.button("↺ -90°").clicked() {
+                    if ui.button((
+                            self.icons.image("refresh_cw", 14.0, Color32::WHITE),
+                            RichText::new(" -90°"),
+                        ))
+                        .clicked()
+                    {
                         self.doc.crop.rotation_degrees -= 90.0;
                         self.constrain_crop_to_image();
                         self.crop_fit_pending = true;
                         self.mark_dirty_and_push_history(None);
                     }
-                    if ui.button("↻ +90°").clicked() {
+                    if ui.button((
+                            self.icons.image("refresh_cw", 14.0, Color32::WHITE),
+                            RichText::new(" +90°"),
+                        ))
+                        .clicked()
+                    {
                         self.doc.crop.rotation_degrees += 90.0;
                         self.constrain_crop_to_image();
                         self.crop_fit_pending = true;
                         self.mark_dirty_and_push_history(None);
                     }
                     let level_label = if self.straighten_mode {
-                        "✓ Cancel Level"
+                        (
+                            self.icons.image("check", 14.0, Color32::WHITE),
+                            RichText::new(" Cancel Level"),
+                        )
                     } else {
-                        "📐 Level"
+                        (
+                            self.icons.image("sliders", 14.0, Color32::WHITE),
+                            RichText::new(" Level"),
+                        )
                     };
                     if ui
                         .selectable_label(self.straighten_mode, level_label)
@@ -477,7 +505,7 @@ impl RawSuiteDevelopApp {
                         }
                     }
                     if ui
-                        .small_button("⇄")
+                        .small_button(self.icons.image("swap", 12.0, Color32::WHITE))
                         .on_hover_text("Swap crop orientation (Landscape / Portrait)")
                         .clicked()
                     {
@@ -1029,7 +1057,8 @@ impl RawSuiteDevelopApp {
                                 && enabled
                                 && target_denoise_idx.is_some()
                                 && (cur_strength - 0.75).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                         )
                         .on_hover_text("Reset Strength (%)")
                         .clicked()
@@ -1321,7 +1350,8 @@ impl RawSuiteDevelopApp {
                                 && enabled
                                 && target_sharpen_idx.is_some()
                                 && (cur_strength - 0.30).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                         )
                         .on_hover_text("Reset Strength (%)")
                         .clicked()
@@ -1564,25 +1594,46 @@ impl RawSuiteDevelopApp {
                     ui.horizontal(|ui| {
                         match self.doc.last_exported_at {
                             None => {
-                                ui.label(
-                                    RichText::new("○ Not yet exported")
-                                        .size(11.5)
-                                        .weak(),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.add(self.icons.image(
+                                        "circle",
+                                        12.0,
+                                        Color32::from_rgb(148, 163, 184),
+                                    ));
+                                    ui.label(
+                                        RichText::new("Not yet exported")
+                                            .size(11.5)
+                                            .weak(),
+                                    );
+                                });
                             }
                             Some(_) if self.doc.modified_at > self.doc.last_exported_at.unwrap() => {
-                                ui.label(
-                                    RichText::new("● Edited since last export")
-                                        .size(11.5)
-                                        .color(Color32::from_rgb(251, 191, 36)),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.add(self.icons.image(
+                                        "pencil",
+                                        12.0,
+                                        Color32::from_rgb(251, 191, 36),
+                                    ));
+                                    ui.label(
+                                        RichText::new("Edited since last export")
+                                            .size(11.5)
+                                            .color(Color32::from_rgb(251, 191, 36)),
+                                    );
+                                });
                             }
                             Some(_) => {
-                                ui.label(
-                                    RichText::new("✓ Exported (up to date)")
-                                        .size(11.5)
-                                        .color(Color32::from_rgb(52, 211, 153)),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.add(self.icons.image(
+                                        "check",
+                                        12.0,
+                                        Color32::from_rgb(52, 211, 153),
+                                    ));
+                                    ui.label(
+                                        RichText::new("Exported (up to date)")
+                                            .size(11.5)
+                                            .color(Color32::from_rgb(52, 211, 153)),
+                                    );
+                                });
                             }
                         }
                         if self.doc.last_exported_at.is_some() {
@@ -2000,34 +2051,46 @@ impl RawSuiteDevelopApp {
                 ui.label(RichText::new(mask_summary).size(10.5).color(badge_color));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add_enabled(len > 1, egui::Button::new("🗑").small())
+                        .add_enabled(len > 1, egui::Button::new(self.icons.image("trash", 12.0, Color32::WHITE)).small())
                         .on_hover_text("Delete layer")
                         .clicked()
                     {
                         delete_idx = Some(idx);
                     }
                     if ui
-                        .add_enabled(idx + 1 < len, egui::Button::new("↓").small())
+                        .add_enabled(
+                            idx + 1 < len,
+                            egui::Button::new(self.icons.image("arrow_down", 12.0, Color32::WHITE))
+                                .small(),
+                        )
                         .on_hover_text("Move layer down")
                         .clicked()
                     {
                         swap_req = Some((idx, idx + 1));
                     }
                     if ui
-                        .add_enabled(idx > 0, egui::Button::new("↑").small())
+                        .add_enabled(
+                            idx > 0,
+                            egui::Button::new(self.icons.image("arrow_up", 12.0, Color32::WHITE))
+                                .small(),
+                        )
                         .on_hover_text("Move layer up")
                         .clicked()
                     {
                         swap_req = Some((idx, idx - 1));
                     }
-                    let pencil_label = if is_renaming { "✓" } else { "✎" };
+                    let pencil_icon = if is_renaming {
+                        self.icons.image("check", 12.0, Color32::WHITE)
+                    } else {
+                        self.icons.image("pencil", 12.0, Color32::WHITE)
+                    };
                     let pencil_tip = if is_renaming {
                         "Finish renaming layer"
                     } else {
                         "Rename layer"
                     };
                     if ui
-                        .add(egui::Button::new(pencil_label).small())
+                        .add(egui::Button::new(pencil_icon).small())
                         .on_hover_text(pencil_tip)
                         .clicked()
                     {
@@ -2191,13 +2254,18 @@ impl RawSuiteDevelopApp {
             ui.horizontal(|ui| {
                 ui.label("Brush Mask Controls");
                 if brush_collapsed && self.mask_paint_mode {
-                    let indicator = if self.mask_brush_subtract {
-                        "● Eraser ON"
+                    let (indicator_icon, indicator_text) = if self.mask_brush_subtract {
+                        ("pencil", "Eraser ON")
                     } else {
-                        "● Brush ON"
+                        ("brush", "Brush ON")
                     };
+                    ui.add(self.icons.image(
+                        indicator_icon,
+                        12.0,
+                        Color32::from_rgb(74, 222, 128),
+                    ));
                     ui.label(
-                        RichText::new(indicator)
+                        RichText::new(format!(" {indicator_text}"))
                             .color(Color32::from_rgb(74, 222, 128))
                             .strong()
                             .size(11.0),
@@ -2216,7 +2284,8 @@ impl RawSuiteDevelopApp {
                     if ui
                         .add_enabled(
                             (self.mask_brush_radius - 0.03).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                         )
                         .on_hover_text("Reset Brush size")
                         .clicked()
@@ -2233,7 +2302,8 @@ impl RawSuiteDevelopApp {
                     if ui
                         .add_enabled(
                             (self.mask_brush_feather - 0.5).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                         )
                         .on_hover_text("Reset Brush feather")
                         .clicked()
@@ -2413,9 +2483,13 @@ impl RawSuiteDevelopApp {
                     }
                     let overlay_shown = !self.hidden_mask_overlays.contains(&id);
                     let eye_icon = if overlay_shown && self.mask_overlay_visible {
-                        RichText::new("👁").color(Color32::from_rgb(56, 189, 248))
+                        self.icons.image(
+                            "eye",
+                            12.0,
+                            Color32::from_rgb(56, 189, 248),
+                        )
                     } else {
-                        RichText::new("👁").weak()
+                        self.icons.image("eye", 12.0, Color32::from_rgb(148, 163, 184))
                     };
                     let eye_tip = if !self.mask_overlay_visible {
                         "Mask overlays are globally hidden (enable Show Overlays below)"
@@ -2436,7 +2510,7 @@ impl RawSuiteDevelopApp {
                         self.mask_overlay_key = None;
                     }
                     if ui
-                        .small_button("🗑")
+                        .small_button(self.icons.image("trash", 12.0, Color32::WHITE))
                         .on_hover_text("Delete mask")
                         .clicked()
                     {
@@ -2553,7 +2627,8 @@ impl RawSuiteDevelopApp {
                     .add_enabled(
                         (self.doc.masks[mask_index].segmentation_feather - default_feather).abs()
                             > 1e-5,
-                        egui::Button::new("↺").small(),
+                        egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                     )
                     .on_hover_text("Reset edge feather")
                     .clicked()
@@ -2922,7 +2997,7 @@ impl RawSuiteDevelopApp {
                     painter.text(
                         Pos2::new(rect.left() + 7.0, rect.bottom() - 4.0),
                         egui::Align2::LEFT_BOTTOM,
-                        format!("▼ {under_pct:.1}%"),
+                        format!("{under_pct:.1}%"),
                         egui::FontId::proportional(10.0),
                         Color32::from_rgb(110, 175, 255),
                     );
@@ -2939,7 +3014,7 @@ impl RawSuiteDevelopApp {
                     painter.text(
                         Pos2::new(rect.right() - 7.0, rect.top() + 4.0),
                         egui::Align2::RIGHT_TOP,
-                        format!("▲ {over_pct:.1}%"),
+                        format!("{over_pct:.1}%"),
                         egui::FontId::proportional(10.0),
                         Color32::from_rgb(255, 110, 110),
                     );
@@ -3157,7 +3232,8 @@ impl RawSuiteDevelopApp {
                     if ui
                         .add_enabled(
                             (val - default_val).abs() > 1e-4,
-                            egui::Button::new("↺").small(),
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                         )
                         .on_hover_text(format!("Reset {label}"))
                         .clicked()
@@ -3173,7 +3249,11 @@ impl RawSuiteDevelopApp {
                 ui.horizontal(|ui| {
                     ui.add_enabled(false, develop_slider(&mut placeholder, range, label))
                         .on_disabled_hover_text("Conflicting values across checked masks");
-                    ui.add_enabled(false, egui::Button::new("↺").small())
+                    ui.add_enabled(
+                            false,
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
+                        )
                         .on_disabled_hover_text("Conflicting values across checked masks");
                 });
             }
@@ -3319,7 +3399,8 @@ impl RawSuiteDevelopApp {
             if ui
                 .add_enabled(
                     (val - default_val).abs() > 1e-4,
-                    egui::Button::new("↺").small(),
+                    egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
                 )
                 .on_hover_text(format!("Reset {label}"))
                 .clicked()

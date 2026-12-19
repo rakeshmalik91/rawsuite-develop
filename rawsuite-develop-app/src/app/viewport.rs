@@ -1,5 +1,11 @@
 use super::*;
 
+struct MaskOverlayPaint {
+    draw_rect: Rect,
+    clip_rect: Rect,
+    crop: CropParams,
+}
+
 impl RawSuiteDevelopApp {
     pub(super) fn render_viewport(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_rect_before_wrap();
@@ -424,31 +430,78 @@ impl RawSuiteDevelopApp {
         }
 
         if self.mask_overlay_visible {
-            self.render_mask_overlay(ui, &painter, img_rect, after_clip_rect, proxy_w, proxy_h);
+            let display_crop = if self.crop_mode {
+                CropParams {
+                    region: None,
+                    ..self.doc.crop.clone()
+                }
+            } else {
+                self.doc.crop.clone()
+            };
+            let split = self.ui_state.view_mode == ViewMode::SplitCompare;
+            if split {
+                let match_crop = self.ui_state.compare_match_crop;
+                let left_rect = if match_crop { img_rect } else { before_img_rect };
+                let left_crop = if match_crop {
+                    display_crop.clone()
+                } else {
+                    CropParams::default()
+                };
+                let left_clip =
+                    Rect::from_min_max(avail.min, Pos2::new(split_x, avail.max.y));
+                self.render_mask_overlay(
+                    ui,
+                    &painter,
+                    &MaskOverlayPaint {
+                        draw_rect: left_rect,
+                        clip_rect: left_clip,
+                        crop: left_crop,
+                    },
+                    proxy_w,
+                    proxy_h,
+                );
+                self.render_mask_overlay(
+                    ui,
+                    &painter,
+                    &MaskOverlayPaint {
+                        draw_rect: img_rect,
+                        clip_rect: after_clip_rect,
+                        crop: display_crop,
+                    },
+                    proxy_w,
+                    proxy_h,
+                );
+            } else {
+                self.render_mask_overlay(
+                    ui,
+                    &painter,
+                    &MaskOverlayPaint {
+                        draw_rect: img_rect,
+                        clip_rect: after_clip_rect,
+                        crop: display_crop,
+                    },
+                    proxy_w,
+                    proxy_h,
+                );
+            }
         }
 
         if self.ui_state.show_focus_point && !self.crop_mode
-            && let Some(fp) = focus_point {
-                let (u, v, bw, bh) = if let Some(cr) = &self.doc.crop.region {
-                    (
-                        (fp.norm_x - cr.x) / cr.width.max(1e-4),
-                        (fp.norm_y - cr.y) / cr.height.max(1e-4),
-                        fp.box_w.unwrap_or(0.035) / cr.width.max(1e-4),
-                        fp.box_h.unwrap_or(0.035) / cr.height.max(1e-4),
-                    )
-                } else {
-                    (
-                        fp.norm_x,
-                        fp.norm_y,
-                        fp.box_w.unwrap_or(0.035),
-                        fp.box_h.unwrap_or(0.035),
-                    )
-                };
+            && let Some(fp) = focus_point
+        {
+            let box_w = fp.box_w.unwrap_or(0.035);
+            let box_h = fp.box_h.unwrap_or(0.035);
+            let draw_focus_point = |painter: &egui::Painter,
+                                   draw_rect: Rect,
+                                   u: f32,
+                                   v: f32,
+                                   bw: f32,
+                                   bh: f32| {
                 if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) {
-                    let fx = img_rect.left() + u * img_rect.width();
-                    let fy = img_rect.top() + v * img_rect.height();
-                    let fw = (bw * img_rect.width()).max(18.0);
-                    let fh = (bh * img_rect.height()).max(18.0);
+                    let fx = draw_rect.left() + u * draw_rect.width();
+                    let fy = draw_rect.top() + v * draw_rect.height();
+                    let fw = (bw * draw_rect.width()).max(18.0);
+                    let fh = (bh * draw_rect.height()).max(18.0);
                     let fp_rect = Rect::from_center_size(Pos2::new(fx, fy), Vec2::new(fw, fh));
                     painter.rect_stroke(
                         fp_rect,
@@ -457,7 +510,33 @@ impl RawSuiteDevelopApp {
                         egui::StrokeKind::Inside,
                     );
                 }
+            };
+            let crop_adjusted = |cr: &CropParams| {
+                let (rx, ry, rw, rh) = cr
+                    .region
+                    .as_ref()
+                    .map(|r| (r.x, r.y, r.width, r.height))
+                    .unwrap_or((0.0, 0.0, 1.0, 1.0));
+                (
+                    (fp.norm_x - rx) / rw.max(1e-4),
+                    (fp.norm_y - ry) / rh.max(1e-4),
+                    fp.box_w.unwrap_or(0.035) / rw.max(1e-4),
+                    fp.box_h.unwrap_or(0.035) / rh.max(1e-4),
+                )
+            };
+            let split = self.ui_state.view_mode == ViewMode::SplitCompare;
+            if split && !self.ui_state.compare_match_crop {
+                draw_focus_point(&painter, before_img_rect, fp.norm_x, fp.norm_y, box_w, box_h);
+                let (u, v, bw, bh) = crop_adjusted(&self.doc.crop);
+                draw_focus_point(&painter, img_rect, u, v, bw, bh);
+            } else {
+                let (u, v, bw, bh) = crop_adjusted(&self.doc.crop);
+                draw_focus_point(&painter, img_rect, u, v, bw, bh);
+                if split {
+                    draw_focus_point(&painter, before_img_rect, u, v, bw, bh);
+                }
             }
+        }
 
         self.render_zoom_minimap(ui, avail, img_rect, tex_id, disp_w, disp_h, effective_zoom);
 
@@ -666,11 +745,13 @@ impl RawSuiteDevelopApp {
         &mut self,
         ui: &egui::Ui,
         painter: &egui::Painter,
-        img_rect: Rect,
-        clip_rect: Rect,
+        target: &MaskOverlayPaint,
         image_width: u32,
         image_height: u32,
     ) {
+        let draw_rect = target.draw_rect;
+        let clip_rect = target.clip_rect;
+        let overlay_crop = &target.crop;
         let checked_mask_ids = self.selected_layer_mask_ids();
         let visible_masks = self
             .doc
@@ -697,13 +778,12 @@ impl RawSuiteDevelopApp {
         }
         image_width.hash(&mut hasher);
         image_height.hash(&mut hasher);
-        self.crop_mode.hash(&mut hasher);
         for value in [
-            self.doc.crop.rotation_degrees,
-            self.doc.crop.scale_x,
-            self.doc.crop.scale_y,
-            self.doc.crop.shear_x,
-            self.doc.crop.shear_y,
+            overlay_crop.rotation_degrees,
+            overlay_crop.scale_x,
+            overlay_crop.scale_y,
+            overlay_crop.shear_x,
+            overlay_crop.shear_y,
         ] {
             value.to_bits().hash(&mut hasher);
         }
@@ -731,7 +811,7 @@ impl RawSuiteDevelopApp {
                 + coverage[y1 * width + x1] as f32 * fx;
             (top * (1.0 - fy) + bottom * fy).round() as u8
         }
-        if let Some(region) = &self.doc.crop.region {
+        if let Some(region) = &overlay_crop.region {
             for value in [region.x, region.y, region.width, region.height] {
                 value.to_bits().hash(&mut hasher);
             }
@@ -766,14 +846,6 @@ impl RawSuiteDevelopApp {
                 };
                 rasters.push((Some(mask.id) == self.mask_editor_selected, coverage));
             }
-            let overlay_crop = if self.crop_mode {
-                CropParams {
-                    region: None,
-                    ..self.doc.crop.clone()
-                }
-            } else {
-                self.doc.crop.clone()
-            };
             let total = (overlay_width * overlay_height) as usize;
             let mut selected_grid = vec![0u8; total];
             let mut checked_grid = vec![0u8; total];
@@ -791,7 +863,7 @@ impl RawSuiteDevelopApp {
                             ],
                             image_width,
                             image_height,
-                            &overlay_crop,
+                            overlay_crop,
                         );
                         let mut selected_cov = 0u8;
                         let mut checked_cov = 0u8;
@@ -876,9 +948,9 @@ impl RawSuiteDevelopApp {
             self.mask_overlay_key = Some(overlay_key);
         }
         if let Some(texture) = &self.mask_overlay_texture {
-            painter.with_clip_rect(img_rect.intersect(clip_rect)).image(
+            painter.with_clip_rect(draw_rect.intersect(clip_rect)).image(
                 texture.id(),
-                img_rect,
+                draw_rect,
                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                 Color32::WHITE,
             );
@@ -1951,7 +2023,7 @@ impl RawSuiteDevelopApp {
             painter.text(
                 pill_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                format!("{:.0}% ▴", effective_zoom * 100.0),
+                format!("{:.0}%", effective_zoom * 100.0),
                 egui::FontId::proportional(10.5),
                 Color32::from_rgba_unmultiplied(248, 250, 252, 230),
             );
@@ -2052,12 +2124,11 @@ impl RawSuiteDevelopApp {
                 Color32::from_rgba_unmultiplied(15, 23, 42, 195)
             },
         );
-        painter.text(
-            toggle_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "▾",
-            egui::FontId::proportional(10.5),
-            Color32::from_rgba_unmultiplied(248, 250, 252, 235),
+        self.icons.paint(
+            ui.painter(),
+            "chevron_down",
+            Rect::from_center_size(toggle_rect.center(), Vec2::splat(11.0)),
+            Color32::WHITE,
         );
     }
 }

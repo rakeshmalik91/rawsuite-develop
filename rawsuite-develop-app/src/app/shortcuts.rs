@@ -289,7 +289,15 @@ impl RawSuiteDevelopApp {
             ui.label(RichText::new("RawSuite: Develop").strong().size(15.0));
             ui.separator();
 
-            if ui.button("Open File...").clicked()
+            ui.label(RichText::new("Open").weak());
+
+            if ui
+                .button((
+                    self.icons.image("document", 14.0, Color32::WHITE),
+                    "",
+                ))
+                .on_hover_text("Open File")
+                .clicked()
                 && let Some(paths) = rfd::FileDialog::new()
                     .add_filter(
                         "Images & RAW",
@@ -310,29 +318,49 @@ impl RawSuiteDevelopApp {
                     }
                 }
 
-            if ui.button("Open Folder...").clicked()
+            if ui
+                .button((
+                    self.icons.image("folder_open", 14.0, Color32::WHITE),
+                    "",
+                ))
+                .on_hover_text("Open Folder")
+                .clicked()
                 && let Some(folder) = rfd::FileDialog::new().pick_folder() {
                     self.open_folder(&folder, None);
                 }
 
             ui.separator();
-            ui.label("Panels:");
+            let muted = Color32::from_rgb(140, 150, 160);
+            let tint = |on: bool| if on { Color32::WHITE } else { muted };
+
+            let left_on = self.ui_state.show_left_drawer;
             if ui
-                .selectable_label(self.ui_state.show_left_drawer, "Left")
+                .selectable_label(left_on, (self.icons.image("list", 14.0, tint(left_on)), ""))
+                .on_hover_text("Left Panel")
                 .clicked()
             {
                 self.ui_state.show_left_drawer = !self.ui_state.show_left_drawer;
                 self.ui_state_dirty = true;
             }
+            let dev_panel_on = self.ui_state.show_right_inspector;
             if ui
-                .selectable_label(self.ui_state.show_right_inspector, "Develop")
+                .selectable_label(
+                    dev_panel_on,
+                    (self.icons.image("sliders", 14.0, tint(dev_panel_on)), ""),
+                )
+                .on_hover_text("Develop Panel")
                 .clicked()
             {
                 self.ui_state.show_right_inspector = !self.ui_state.show_right_inspector;
                 self.ui_state_dirty = true;
             }
+            let film_on = self.ui_state.show_filmstrip;
             if ui
-                .selectable_label(self.ui_state.show_filmstrip, "Filmstrip")
+                .selectable_label(
+                    film_on,
+                    (self.icons.image("filmstrip", 14.0, tint(film_on)), ""),
+                )
+                .on_hover_text("Filmstrip")
                 .clicked()
             {
                 self.ui_state.show_filmstrip = !self.ui_state.show_filmstrip;
@@ -342,6 +370,36 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
 
+            let prev_vm = self.ui_state.view_mode;
+            let dev_on = self.ui_state.view_mode == ViewMode::Develop;
+            ui.selectable_value(
+                &mut self.ui_state.view_mode,
+                ViewMode::Develop,
+                (self.icons.image("eye", 14.0, tint(dev_on)), ""),
+            )
+            .on_hover_text("Develop View");
+            let ba_on = self.ui_state.view_mode == ViewMode::SplitCompare;
+            ui.selectable_value(
+                &mut self.ui_state.view_mode,
+                ViewMode::SplitCompare,
+                (self.icons.image("compare", 14.0, tint(ba_on)), ""),
+            )
+            .on_hover_text("Before / After [\\]");
+            if self.ui_state.view_mode != prev_vm {
+                self.ui_state_dirty = true;
+            }
+
+            if ui
+                .button((
+                    self.icons.image("maximize", 14.0, Color32::WHITE),
+                    "",
+                ))
+                .on_hover_text("Fullscreen [F11]")
+                .clicked()
+            {
+                self.set_fullscreen(ctx, true);
+            }
+
             ui.separator();
             ui.label("Filter:");
             let prev_filter = self.ui_state.filmstrip_filter;
@@ -349,41 +407,47 @@ impl RawSuiteDevelopApp {
                 &mut self.ui_state.filmstrip_filter,
                 FilmstripFilter::All,
                 "All",
-            );
-            ui.selectable_value(
-                &mut self.ui_state.filmstrip_filter,
-                FilmstripFilter::Picked,
-                "✓ Picked",
-            );
+            )
+            .on_hover_text("Show All Images");
+            if ui
+                .selectable_label(
+                    self.ui_state.filmstrip_filter == FilmstripFilter::Picked,
+                    (self.icons.image("check", 14.0, Color32::WHITE), " Picked"),
+                )
+                .on_hover_text("Show Picked Images")
+                .clicked()
+            {
+                self.ui_state.filmstrip_filter = FilmstripFilter::Picked;
+            }
             ui.selectable_value(
                 &mut self.ui_state.filmstrip_filter,
                 FilmstripFilter::Rated1Plus,
                 "* 1+",
-            );
-            ui.selectable_value(
-                &mut self.ui_state.filmstrip_filter,
-                FilmstripFilter::Edited,
-                "✎ Edited",
-            );
+            )
+            .on_hover_text("Show Rated Images (1+ stars)");
+            if ui
+                .selectable_label(
+                    self.ui_state.filmstrip_filter == FilmstripFilter::Edited,
+                    (self.icons.image("brush", 14.0, Color32::WHITE), " Edited"),
+                )
+                .on_hover_text("Show Edited Images")
+                .clicked()
+            {
+                self.ui_state.filmstrip_filter = FilmstripFilter::Edited;
+            }
             if self.ui_state.filmstrip_filter != prev_filter {
                 self.ui_state_dirty = true;
             }
 
-            ui.separator();
-            let prev_vm = self.ui_state.view_mode;
-            ui.selectable_value(&mut self.ui_state.view_mode, ViewMode::Develop, "Develop");
-            ui.selectable_value(
-                &mut self.ui_state.view_mode,
-                ViewMode::SplitCompare,
-                "Before / After [\\]",
-            );
-            if self.ui_state.view_mode != prev_vm {
-                self.ui_state_dirty = true;
-            }
+
 
             ui.separator();
             if ui
-                .selectable_label(self.ui_state.fit_to_screen, "Fit")
+                .selectable_label(
+                    self.ui_state.fit_to_screen,
+                    (self.icons.image("fit_to_screen", 14.0, tint(self.ui_state.fit_to_screen)), ""),
+                )
+                .on_hover_text("Fit to Screen [Z]")
                 .clicked()
             {
                 self.ui_state.fit_to_screen = true;
@@ -393,8 +457,9 @@ impl RawSuiteDevelopApp {
             if ui
                 .selectable_label(
                     !self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01,
-                    "1:1",
+                    (self.icons.image("loupe", 14.0, tint(!self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01)), ""),
                 )
+                .on_hover_text("1:1 (100%) [Z]")
                 .clicked()
             {
                 self.ui_state.fit_to_screen = false;
@@ -403,7 +468,11 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             if ui
-                .selectable_label(self.ui_state.clipping_overlay, "Clip [J]")
+                .selectable_label(
+                    self.ui_state.clipping_overlay,
+                    (self.icons.image("warning", 14.0, tint(self.ui_state.clipping_overlay)), ""),
+                )
+                .on_hover_text("Toggle Highlight / Shadow Clipping [J]")
                 .clicked()
             {
                 self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
@@ -413,8 +482,11 @@ impl RawSuiteDevelopApp {
                 }
             }
             if ui
-                .selectable_label(self.ui_state.focus_peaking, "Peak [K]")
-                .on_hover_text("Toggle GPU focus peaking overlay [K]")
+                .selectable_label(
+                    self.ui_state.focus_peaking,
+                    (self.icons.image("focus_peak", 14.0, tint(self.ui_state.focus_peaking)), ""),
+                )
+                .on_hover_text("Toggle GPU Focus Peaking [K]")
                 .clicked()
             {
                 self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
@@ -424,8 +496,11 @@ impl RawSuiteDevelopApp {
                 }
             }
             if ui
-                .selectable_label(self.ui_state.show_focus_point, "Focus [F]")
-                .on_hover_text("Toggle camera AF focus point box [F]")
+                .selectable_label(
+                    self.ui_state.show_focus_point,
+                    (self.icons.image("target", 14.0, tint(self.ui_state.show_focus_point)), ""),
+                )
+                .on_hover_text("Toggle Camera AF Focus Point [F]")
                 .clicked()
             {
                 self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
@@ -433,11 +508,11 @@ impl RawSuiteDevelopApp {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Fullscreen [F11]").clicked() {
-                    self.set_fullscreen(ctx, true);
-                }
                 if ui
-                    .selectable_label(self.show_about_modal, "ℹ About")
+                    .selectable_label(
+                    self.show_about_modal,
+                    (self.icons.image("info", 14.0, Color32::WHITE), " About"),
+                )
                     .on_hover_text("About RawSuite: Develop")
                     .clicked()
                 {
@@ -451,13 +526,23 @@ impl RawSuiteDevelopApp {
                     self.show_help_modal = !self.show_help_modal;
                 }
                 if ui
-                    .selectable_label(self.show_settings_modal, "⚙ Settings")
+                    .selectable_label(
+                    self.show_settings_modal,
+                    (self.icons.image("settings", 14.0, Color32::WHITE), " Settings"),
+                )
                     .on_hover_text("RawSuite: Develop Settings")
                     .clicked()
                 {
                     self.show_settings_modal = !self.show_settings_modal;
                 }
-                if ui.button("Save Sidecar").clicked() {
+                if ui
+                    .button((
+                        self.icons.image("floppy", 14.0, Color32::WHITE),
+                        " Save Sidecar",
+                    ))
+                    .on_hover_text("Save Sidecar")
+                    .clicked()
+                {
                     self.save_current_sidecars();
                 }
                 let delete_path = self
@@ -466,7 +551,13 @@ impl RawSuiteDevelopApp {
                     .map(|item| item.path.clone())
                     .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
                 if ui
-                    .add_enabled(delete_path.is_some(), egui::Button::new("🗑 Delete"))
+                    .add_enabled(
+                        delete_path.is_some(),
+                        egui::Button::new((
+                            self.icons.image("trash", 14.0, Color32::WHITE),
+                            " Delete",
+                        )),
+                    )
                     .on_hover_text("Move current file to Trash (Del)")
                     .clicked()
                     && let Some(path) = delete_path
