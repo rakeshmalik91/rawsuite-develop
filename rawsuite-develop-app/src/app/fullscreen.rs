@@ -24,7 +24,17 @@ impl RawSuiteDevelopApp {
                 )
             });
         let controls_id = egui::Id::unique("develop_fullscreen_controls");
-        if let Some(ir) = egui::Window::new("Controls")
+        let active_name = self
+            .selected_idx
+            .and_then(|idx| self.filmstrip.get(idx))
+            .map(|item| item.filename.clone())
+            .unwrap_or_else(|| "No image selected".to_string());
+        let title = if self.ui_state.fullscreen_panels.controls_collapsed {
+            "Controls".to_string()
+        } else {
+            format!("Controls — {active_name}")
+        };
+        if let Some(ir) = egui::Window::new(title)
             .id(controls_id)
             .frame(fullscreen_window_frame(ctx, opacity))
             .default_pos(init_pos)
@@ -192,12 +202,6 @@ impl RawSuiteDevelopApp {
                             if icon_button(ui, &self.icons, "x", "Exit [Esc]", true).clicked() {
                                 self.set_fullscreen(ctx, false);
                             }
-
-                            let active_name = selected_idx
-                                .and_then(|idx| self.filmstrip.get(idx))
-                                .map(|item| item.filename.as_str())
-                                .unwrap_or("No image selected");
-                            ui.label(RichText::new(active_name).size(15.0).strong());
                         });
             })
         {
@@ -230,11 +234,6 @@ impl RawSuiteDevelopApp {
                     self.ui_state.fullscreen_panels.controls_collapsed = false;
                     self.ui_state_dirty = true;
                 }
-                let active_name = self
-                    .selected_idx
-                    .and_then(|idx| self.filmstrip.get(idx))
-                    .map(|item| item.filename.as_str())
-                    .unwrap_or("No image selected");
                 egui::Area::new(egui::Id::unique("develop_fullscreen_controls_filename"))
                     .order(egui::Order::Foreground)
                     .fixed_pos(Pos2::new(rect.left(), rect.bottom() + 4.0))
@@ -255,7 +254,7 @@ impl RawSuiteDevelopApp {
                                                 .corner_radius(CornerRadius::same(4)),
                                         );
                                     }
-                                    ui.label(RichText::new(active_name).size(13.0).strong());
+                                    ui.label(RichText::new(active_name.as_str()).size(13.0).strong());
                                 });
                             });
                     });

@@ -10,8 +10,9 @@
 ### 19-12-2026
 
 - [ ] make app hostabable on a local network that shares the app screen in fullscreen mode, to be accessible from ipad like touch devices from browser. i.e. app windowed mode will be visible on desktop as it is and fullscreen mode will be share over local network.
-- [ ] make fullscreen Controls panel configurable on settings menu (which buttons to show from an extended list, keep current list default, shape: horizontal list or circular). add a seperate tab in settings for it. 
+- [ ] make fullscreen Controls panel configurable on settings menu (which buttons to show from an extended list, keep current list default, shape: horizontal list or circular). add a seperate tab in settings for it.
 - [ ] in compare mode, make set of layers configurable on left side. default to no layers applied. add a layers small floating multiselect dropdown over left image
+- [ ] when in brush mode for masks use Ctrl+Scroll for brush size control
 - [ ] Pick & Develop app: 
   - [ ] have logs for each launch in seperate files. retain last 10 files
   - [ ] BUG: crashed, to check why. keep crash & freeze logs in seperate folders
