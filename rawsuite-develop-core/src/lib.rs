@@ -33,6 +33,7 @@ pub use params::{
     CropParams, CropRegion, DEFAULT_FULLSCREEN_PANEL_OPACITY, DemosaicQuality, DevelopParams,
     EditLayer, EditLayerKind,
     ExportFormatKind, ExportTargetDirMode, ExportWindowParams, FocusPoint,
+    FullscreenControlButton, FullscreenControlsConfig, FullscreenControlsShape,
     FullscreenPanelGeometry, FullscreenPanelsState, LinearGradientMask, MaskKind, MaskLayer,
     MaskRaster, PickFlag, RadialGradientMask, ToneMapperChoice,
     UiFilmstripFilter, UiState, UiViewMode, WhiteBalance, WorkingColorSpace, bake_tone_curve_lut,

@@ -801,6 +801,132 @@ pub struct AppSettings {
     /// Opacity (`0.2..=1.0`, defaults to `0.50`) for floating panels and overlays in fullscreen mode.
     #[serde(default = "default_fullscreen_panel_opacity")]
     pub fullscreen_panel_opacity: f32,
+    /// Layout and visible buttons for the floating fullscreen Controls panel.
+    #[serde(default)]
+    pub fullscreen_controls: FullscreenControlsConfig,
+}
+
+/// Shape of the floating fullscreen Controls panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FullscreenControlsShape {
+    #[default]
+    Horizontal,
+    Circular,
+}
+
+/// Configurable action buttons available in the fullscreen Controls panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FullscreenControlButton {
+    Prev,
+    Next,
+    OpenInPick,
+    Compare,
+    Crop,
+    Undo,
+    Redo,
+    Filmstrip,
+    Folders,
+    Inspector,
+    Workspaces,
+    Exit,
+    FitToScreen,
+    Zoom100,
+    Clipping,
+    FocusPeaking,
+    FocusPoint,
+    Export,
+    SaveSidecar,
+    Delete,
+    Settings,
+}
+
+impl FullscreenControlButton {
+    pub const DEFAULT: &'static [Self] = &[
+        Self::Prev,
+        Self::Next,
+        Self::OpenInPick,
+        Self::Compare,
+        Self::Crop,
+        Self::Undo,
+        Self::Redo,
+        Self::Filmstrip,
+        Self::Folders,
+        Self::Inspector,
+        Self::Workspaces,
+        Self::Exit,
+    ];
+
+    pub const ALL: &'static [Self] = &[
+        Self::Prev,
+        Self::Next,
+        Self::OpenInPick,
+        Self::Compare,
+        Self::Crop,
+        Self::Undo,
+        Self::Redo,
+        Self::FitToScreen,
+        Self::Zoom100,
+        Self::Clipping,
+        Self::FocusPeaking,
+        Self::FocusPoint,
+        Self::Export,
+        Self::SaveSidecar,
+        Self::Delete,
+        Self::Settings,
+        Self::Filmstrip,
+        Self::Folders,
+        Self::Inspector,
+        Self::Workspaces,
+        Self::Exit,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Prev => "Previous",
+            Self::Next => "Next",
+            Self::OpenInPick => "Open in Pick",
+            Self::Compare => "Before / After",
+            Self::Crop => "Crop",
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+            Self::FitToScreen => "Fit to Screen",
+            Self::Zoom100 => "Zoom 1:1",
+            Self::Clipping => "Clipping Overlay",
+            Self::FocusPeaking => "Focus Peaking",
+            Self::FocusPoint => "AF Focus Point",
+            Self::Export => "Export",
+            Self::SaveSidecar => "Save Sidecar",
+            Self::Delete => "Delete",
+            Self::Settings => "Settings",
+            Self::Filmstrip => "Filmstrip",
+            Self::Folders => "Folders",
+            Self::Inspector => "Develop Panel",
+            Self::Workspaces => "Workspaces",
+            Self::Exit => "Exit Fullscreen",
+        }
+    }
+}
+
+/// Configuration for the floating fullscreen Controls panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FullscreenControlsConfig {
+    #[serde(default)]
+    pub shape: FullscreenControlsShape,
+    #[serde(default = "default_fullscreen_control_buttons")]
+    pub buttons: Vec<FullscreenControlButton>,
+}
+
+fn default_fullscreen_control_buttons() -> Vec<FullscreenControlButton> {
+    FullscreenControlButton::DEFAULT.to_vec()
+}
+
+impl Default for FullscreenControlsConfig {
+    fn default() -> Self {
+        Self {
+            shape: FullscreenControlsShape::default(),
+            buttons: default_fullscreen_control_buttons(),
+        }
+    }
 }
 
 /// Default opacity (`0.50` = 50% transparency) for fullscreen floating panels.
@@ -838,6 +964,7 @@ impl Default for AppSettings {
             last_update_check_unix: 0,
             associated_extensions: None,
             fullscreen_panel_opacity: default_fullscreen_panel_opacity(),
+            fullscreen_controls: FullscreenControlsConfig::default(),
         }
     }
 }

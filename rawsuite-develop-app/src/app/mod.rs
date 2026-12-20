@@ -542,6 +542,7 @@ struct Toast {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
     General,
+    FullscreenControls,
     Develop,
     Ai,
     Performance,
@@ -3979,6 +3980,7 @@ impl eframe::App for RawSuiteDevelopApp {
                             ui.add_space(4.0);
                             for (tab, label) in [
                                 (SettingsTab::General, "General"),
+                                (SettingsTab::FullscreenControls, "Fullscreen Controls"),
                                 (SettingsTab::Develop, "Develop"),
                                 (SettingsTab::Ai, "AI Denoise / Sharpen"),
                                 (SettingsTab::Performance, "Performance"),
@@ -4121,6 +4123,108 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             changed = true;
                                                         }
                                                     });
+                                                });
+                                            }
+                                            SettingsTab::FullscreenControls => {
+                                                ui.label(
+                                                    RichText::new("Fullscreen Controls")
+                                                        .strong()
+                                                        .size(18.0),
+                                                );
+                                                ui.label(
+                                                    RichText::new(
+                                                        "Choose the layout and visible buttons for the floating Controls panel in fullscreen mode.",
+                                                    )
+                                                    .size(12.0)
+                                                    .weak(),
+                                                );
+                                                ui.add_space(12.0);
+                                                ui.group(|ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    ui.label(RichText::new("Shape").strong());
+                                                    ui.add_space(4.0);
+                                                    ui.horizontal(|ui| {
+                                                        if ui
+                                                            .radio_value(
+                                                                &mut self
+                                                                    .settings
+                                                                    .fullscreen_controls
+                                                                    .shape,
+                                                                rawsuite_develop_core::FullscreenControlsShape::Horizontal,
+                                                                "Horizontal list",
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            changed = true;
+                                                        }
+                                                        if ui
+                                                            .radio_value(
+                                                                &mut self
+                                                                    .settings
+                                                                    .fullscreen_controls
+                                                                    .shape,
+                                                                rawsuite_develop_core::FullscreenControlsShape::Circular,
+                                                                "Circular",
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            changed = true;
+                                                        }
+                                                    });
+                                                });
+                                                ui.add_space(10.0);
+                                                ui.group(|ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(RichText::new("Buttons").strong());
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                if ui
+                                                                    .button("Reset to Defaults")
+                                                                    .clicked()
+                                                                {
+                                                                    self.settings
+                                                                        .fullscreen_controls =
+                                                                        rawsuite_develop_core::FullscreenControlsConfig::default();
+                                                                    changed = true;
+                                                                }
+                                                            },
+                                                        );
+                                                    });
+                                                    ui.add_space(6.0);
+                                                    let mut selected = self
+                                                        .settings
+                                                        .fullscreen_controls
+                                                        .buttons
+                                                        .clone();
+                                                    let mut list_changed = false;
+                                                    egui::Grid::new("fullscreen_controls_buttons_grid")
+                                                        .num_columns(3)
+                                                        .spacing([18.0, 6.0])
+                                                        .show(ui, |ui| {
+                                                            for (i, &btn) in rawsuite_develop_core::FullscreenControlButton::ALL.iter().enumerate() {
+                                                                let mut is_on = selected.contains(&btn);
+                                                                if ui.checkbox(&mut is_on, btn.label()).changed() {
+                                                                    if is_on && !selected.contains(&btn) {
+                                                                        selected.push(btn);
+                                                                        list_changed = true;
+                                                                    } else if !is_on {
+                                                                        selected.retain(|&b| b != btn);
+                                                                        list_changed = true;
+                                                                    }
+                                                                }
+                                                                if (i + 1) % 3 == 0 {
+                                                                    ui.end_row();
+                                                                }
+                                                            }
+                                                        });
+                                                    if list_changed {
+                                                        self.settings.fullscreen_controls.buttons = selected;
+                                                        changed = true;
+                                                    }
                                                 });
                                             }
                                             SettingsTab::FileAssociations => {

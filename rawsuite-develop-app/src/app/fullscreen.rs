@@ -1,6 +1,8 @@
 use super::icons::Icons;
 use super::*;
-use rawsuite_develop_core::FullscreenPanelGeometry;
+use rawsuite_develop_core::{
+    FullscreenControlButton, FullscreenControlsShape, FullscreenPanelGeometry,
+};
 
 impl RawSuiteDevelopApp {
     pub(super) fn render_fullscreen_overlays(&mut self, ctx: &egui::Context) {
@@ -50,7 +52,11 @@ impl RawSuiteDevelopApp {
                 visuals.panel_fill = with_alpha(visuals.panel_fill, overlay_alpha);
                 visuals.faint_bg_color = with_alpha(visuals.faint_bg_color, overlay_alpha);
                 visuals.extreme_bg_color = with_alpha(visuals.extreme_bg_color, overlay_alpha);
-                ui.horizontal_wrapped(|ui| {
+                let buttons = self.settings.fullscreen_controls.buttons.clone();
+                let shape = self.settings.fullscreen_controls.shape;
+                match shape {
+                    FullscreenControlsShape::Horizontal => {
+                        ui.horizontal_wrapped(|ui| {
                             if let Some(icon_tex) = &self.splash_logo {
                                 ui.add(
                                     egui::Image::new((icon_tex.id(), Vec2::splat(48.0)))
@@ -58,150 +64,51 @@ impl RawSuiteDevelopApp {
                                 )
                                 .on_hover_text("RawSuite: Develop");
                             }
-                            let selected_idx = self.selected_idx;
-                            if icon_button(
-                                ui,
-                                &self.icons,
-                                "arrow_left",
-                                "Previous [←]",
-                                selected_idx.is_some_and(|idx| idx > 0),
-                            )
-                            .clicked()
-                            {
-                                self.step_selection(-1);
-                            }
-                            if icon_button(
-                                ui,
-                                &self.icons,
-                                "arrow_right",
-                                "Next [→]",
-                                selected_idx.is_some_and(|idx| idx + 1 < self.filmstrip.len()),
-                            )
-                            .clicked()
-                            {
-                                self.step_selection(1);
-                            }
-
-                            let pick_path = selected_idx
-                                .and_then(|idx| self.filmstrip.get(idx))
-                                .map(|item| item.path.clone())
-                                .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
-                            if icon_button(
-                                ui,
-                                &self.icons,
-                                "arrow_up",
-                                "Open in RawSuite: Pick",
-                                pick_path.is_some(),
-                            )
-                            .clicked()
-                                && let Some(path) = pick_path
-                            {
-                                self.open_in_rawsuite_pick(&path);
-                            }
-
-                            let mode_label = match self.ui_state.view_mode {
-                                ViewMode::Develop => "Develop",
-                                ViewMode::SplitCompare => "Before / After",
-                            };
-                            if icon_button(
-                                ui,
-                                &self.icons,
-                                "compare",
-                                &format!("Toggle {mode_label} [\\]"),
-                                true,
-                            )
-                            .clicked()
-                            {
-                                self.ui_state.view_mode = match self.ui_state.view_mode {
-                                    ViewMode::Develop => ViewMode::SplitCompare,
-                                    ViewMode::SplitCompare => ViewMode::Develop,
-                                };
-                                self.ui_state_dirty = true;
-                                if let Some(loaded) = &mut self.loaded {
-                                    loaded.dirty_gpu = true;
-                                }
-                            }
-
-                            let crop_tip = if self.crop_mode {
-                                "Finish Crop [C]"
-                            } else {
-                                "Crop [C]"
-                            };
-                            if icon_button(ui, &self.icons, "scissors", crop_tip, true).clicked() {
-                                self.crop_mode = !self.crop_mode;
-                                self.crop_drag = None;
-                                self.crop_drag_aspect = None;
-                                if self.crop_mode && self.doc.crop.region.is_none() {
-                                    self.doc.crop.region =
-                                        Some(rawsuite_develop_core::CropRegion::default());
-                                }
-                                if let Some(loaded) = &mut self.loaded {
-                                    loaded.dirty_gpu = true;
-                                }
-                            }
-
-                            if icon_button(
-                                ui,
-                                &self.icons,
-                                "undo",
-                                "Undo [Ctrl+Z]",
-                                self.history.can_undo(),
-                            )
-                            .clicked()
-                            {
-                                self.undo();
-                            }
-                            if icon_button(
-                                ui,
-                                &self.icons,
-                                "redo",
-                                "Redo [Ctrl+Y]",
-                                self.history.can_redo(),
-                            )
-                            .clicked()
-                            {
-                                self.redo();
-                            }
-
-                            let filmstrip_toggled = panel_icon_button(
-                                ui,
-                                &self.icons,
-                                "filmstrip",
-                                "Filmstrip [B]",
-                                &mut self.ui_state.fullscreen_panels.filmstrip.open,
-                            );
-                            if filmstrip_toggled && self.ui_state.fullscreen_panels.filmstrip.open
-                            {
-                                self.scroll_filmstrip_to_selected = true;
-                            }
-                            if panel_icon_button(
-                                ui,
-                                &self.icons,
-                                "folder",
-                                "Folders [O]",
-                                &mut self.ui_state.fullscreen_panels.folders.open,
-                            ) || panel_icon_button(
-                                ui,
-                                &self.icons,
-                                "info",
-                                "Develop [I]",
-                                &mut self.ui_state.fullscreen_panels.inspector.open,
-                            ) || filmstrip_toggled
-                                || panel_icon_button(
-                                    ui,
-                                    &self.icons,
-                                    "layers",
-                                    "Workspaces",
-                                    &mut self.ui_state.fullscreen_panels.tabs.open,
-                                )
-                            {
-                                self.ui_state_dirty = true;
-                            }
-
-                            if icon_button(ui, &self.icons, "x", "Exit [Esc]", true).clicked() {
-                                self.set_fullscreen(ctx, false);
+                            for btn in buttons {
+                                self.render_fullscreen_control_button(ctx, ui, btn);
                             }
                         });
+                    }
+                    FullscreenControlsShape::Circular => {
+                        let btn_size = 40.0;
+                        let count = buttons.len();
+                        let radius = if count <= 6 {
+                            64.0
+                        } else {
+                            (64.0 + (count as f32 - 6.0) * 5.0).min(132.0)
+                        };
+                        let diameter = (radius + btn_size * 0.5 + 8.0) * 2.0;
+                        let (ring_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(diameter), egui::Sense::hover());
+                        let center = ring_rect.center();
+                        if let Some(icon_tex) = &self.splash_logo {
+                            let logo_rect = Rect::from_center_size(center, Vec2::splat(48.0));
+                            ui.put(
+                                logo_rect,
+                                egui::Image::new((icon_tex.id(), Vec2::splat(48.0)))
+                                    .corner_radius(CornerRadius::same(8)),
+                            )
+                            .on_hover_text("RawSuite: Develop");
+                        }
+                        for (btn, offset) in buttons
+                            .into_iter()
+                            .zip(compute_circular_button_positions(count, radius))
+                        {
+                            let slot = Rect::from_center_size(
+                                center + Vec2::new(offset[0], offset[1]),
+                                Vec2::splat(btn_size),
+                            );
+                            let mut child = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(slot)
+                                    .layout(egui::Layout::centered_and_justified(
+                                        egui::Direction::LeftToRight,
+                                    )),
+                            );
+                            self.render_fullscreen_control_button(ctx, &mut child, btn);
+                        }
+                    }
+                }
             })
         {
             let rect = ir.response.rect;
@@ -247,6 +154,294 @@ impl RawSuiteDevelopApp {
                                 });
                             });
                     });
+            }
+        }
+    }
+
+    fn render_fullscreen_control_button(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        btn: FullscreenControlButton,
+    ) {
+        let selected_idx = self.selected_idx;
+        let current_path = selected_idx
+            .and_then(|idx| self.filmstrip.get(idx))
+            .map(|item| item.path.clone())
+            .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
+        match btn {
+            FullscreenControlButton::Prev => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "arrow_left",
+                    "Previous [←]",
+                    selected_idx.is_some_and(|idx| idx > 0),
+                )
+                .clicked()
+                {
+                    self.step_selection(-1);
+                }
+            }
+            FullscreenControlButton::Next => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "arrow_right",
+                    "Next [→]",
+                    selected_idx.is_some_and(|idx| idx + 1 < self.filmstrip.len()),
+                )
+                .clicked()
+                {
+                    self.step_selection(1);
+                }
+            }
+            FullscreenControlButton::OpenInPick => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "arrow_up",
+                    "Open in RawSuite: Pick",
+                    current_path.is_some(),
+                )
+                .clicked()
+                    && let Some(path) = current_path
+                {
+                    self.open_in_rawsuite_pick(&path);
+                }
+            }
+            FullscreenControlButton::Compare => {
+                let mode_label = match self.ui_state.view_mode {
+                    ViewMode::Develop => "Develop",
+                    ViewMode::SplitCompare => "Before / After",
+                };
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "compare",
+                    &format!("Toggle {mode_label} [\\]"),
+                    true,
+                )
+                .clicked()
+                {
+                    self.ui_state.view_mode = match self.ui_state.view_mode {
+                        ViewMode::Develop => ViewMode::SplitCompare,
+                        ViewMode::SplitCompare => ViewMode::Develop,
+                    };
+                    self.ui_state_dirty = true;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+            }
+            FullscreenControlButton::Crop => {
+                let crop_tip = if self.crop_mode {
+                    "Finish Crop [C]"
+                } else {
+                    "Crop [C]"
+                };
+                if icon_button(ui, &self.icons, "scissors", crop_tip, true).clicked() {
+                    self.crop_mode = !self.crop_mode;
+                    self.crop_drag = None;
+                    self.crop_drag_aspect = None;
+                    if self.crop_mode && self.doc.crop.region.is_none() {
+                        self.doc.crop.region = Some(rawsuite_develop_core::CropRegion::default());
+                    }
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+            }
+            FullscreenControlButton::Undo => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "undo",
+                    "Undo [Ctrl+Z]",
+                    self.history.can_undo(),
+                )
+                .clicked()
+                {
+                    self.undo();
+                }
+            }
+            FullscreenControlButton::Redo => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "redo",
+                    "Redo [Ctrl+Y]",
+                    self.history.can_redo(),
+                )
+                .clicked()
+                {
+                    self.redo();
+                }
+            }
+            FullscreenControlButton::Filmstrip => {
+                let toggled = panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "filmstrip",
+                    "Filmstrip [B]",
+                    &mut self.ui_state.fullscreen_panels.filmstrip.open,
+                );
+                if toggled {
+                    if self.ui_state.fullscreen_panels.filmstrip.open {
+                        self.scroll_filmstrip_to_selected = true;
+                    }
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Folders => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "folder",
+                    "Folders [O]",
+                    &mut self.ui_state.fullscreen_panels.folders.open,
+                ) {
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Inspector => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "info",
+                    "Develop [I]",
+                    &mut self.ui_state.fullscreen_panels.inspector.open,
+                ) {
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Workspaces => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "layers",
+                    "Workspaces",
+                    &mut self.ui_state.fullscreen_panels.tabs.open,
+                ) {
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Exit => {
+                if icon_button(ui, &self.icons, "x", "Exit [Esc]", true).clicked() {
+                    self.set_fullscreen(ctx, false);
+                }
+            }
+            FullscreenControlButton::FitToScreen => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "fit_to_screen",
+                    "Fit to Screen",
+                    &mut self.ui_state.fit_to_screen,
+                ) {
+                    self.pan = Vec2::ZERO;
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Zoom100 => {
+                let mut is_100 =
+                    !self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01;
+                if panel_icon_button(ui, &self.icons, "loupe", "1:1 (100%) [Z]", &mut is_100) {
+                    self.ui_state.fit_to_screen = false;
+                    self.ui_state.zoom = 1.0;
+                    self.pan = Vec2::ZERO;
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Clipping => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "warning",
+                    "Highlight / Shadow Clipping [J]",
+                    &mut self.ui_state.clipping_overlay,
+                ) {
+                    self.ui_state_dirty = true;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+            }
+            FullscreenControlButton::FocusPeaking => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "focus_peak",
+                    "Focus Peaking [K]",
+                    &mut self.ui_state.focus_peaking,
+                ) {
+                    self.ui_state_dirty = true;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+            }
+            FullscreenControlButton::FocusPoint => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "target",
+                    "Camera AF Focus Point [F]",
+                    &mut self.ui_state.show_focus_point,
+                ) {
+                    self.ui_state_dirty = true;
+                }
+            }
+            FullscreenControlButton::Export => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "export",
+                    "Export [Ctrl+E]",
+                    current_path.is_some(),
+                )
+                .clicked()
+                {
+                    self.show_export_modal = true;
+                }
+            }
+            FullscreenControlButton::SaveSidecar => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "floppy",
+                    "Save Sidecar",
+                    current_path.is_some(),
+                )
+                .clicked()
+                {
+                    self.save_current_sidecars();
+                }
+            }
+            FullscreenControlButton::Delete => {
+                if icon_button(
+                    ui,
+                    &self.icons,
+                    "trash",
+                    "Move to Trash [Del]",
+                    current_path.is_some(),
+                )
+                .clicked()
+                    && let Some(path) = current_path
+                {
+                    self.request_trash_file(path);
+                }
+            }
+            FullscreenControlButton::Settings => {
+                if panel_icon_button(
+                    ui,
+                    &self.icons,
+                    "settings",
+                    "Settings",
+                    &mut self.show_settings_modal,
+                ) {
+                    self.ui_state_dirty = true;
+                }
             }
         }
     }
@@ -431,6 +626,20 @@ fn show_persisted_fullscreen_window(
         changed = true;
     }
     changed
+}
+
+fn compute_circular_button_positions(count: usize, radius: f32) -> Vec<[f32; 2]> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let start_angle = -std::f32::consts::FRAC_PI_2;
+    let step = std::f32::consts::TAU / count as f32;
+    (0..count)
+        .map(|i| {
+            let angle = start_angle + step * i as f32;
+            [angle.cos() * radius, angle.sin() * radius]
+        })
+        .collect()
 }
 
 fn collapsed_title_bar_clicked(ctx: &egui::Context, rect: Rect, dragged: bool) -> bool {
@@ -618,5 +827,20 @@ mod tests {
         assert_eq!(clamp_window_pos([1840.0, 1040.0], screen), Pos2::new(1840.0, 1040.0));
         let offset = Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(3840.0, 1080.0));
         assert_eq!(clamp_window_pos([0.0, -10.0], offset), Pos2::new(1920.0, 0.0));
+    }
+
+    #[test]
+    fn compute_circular_button_positions_distributes_evenly_on_ring() {
+        assert!(compute_circular_button_positions(0, 80.0).is_empty());
+        let positions = compute_circular_button_positions(4, 100.0);
+        assert_eq!(positions.len(), 4);
+        // First button at 12 o'clock (0, -100)
+        assert!(positions[0][0].abs() < 1e-4);
+        assert!((positions[0][1] + 100.0).abs() < 1e-4);
+        // All points lie on radius 100
+        for p in positions {
+            let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+            assert!((r - 100.0).abs() < 1e-3);
+        }
     }
 }
