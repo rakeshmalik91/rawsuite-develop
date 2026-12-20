@@ -827,6 +827,7 @@ pub struct RawSuiteDevelopApp {
     gpu_summary: String,
 
     _instance_guard: Option<SingleInstanceGuard>,
+    freeze_watchdog: crate::logging::FreezeWatchdog,
     ipc_rx: Option<Receiver<IpcCommand>>,
     system_tray: Option<tray::SystemTray>,
 
@@ -968,6 +969,7 @@ impl RawSuiteDevelopApp {
 
         let (dir_tree_tx, dir_tree_rx) = std::sync::mpsc::channel();
         let (drive_roots_tx, drive_roots_rx) = std::sync::mpsc::channel();
+        let freezes_dir = crate::logging::LogDirs::ensure(&app_paths.data_dir).freezes_dir;
         Self {
             gpu_ctx,
             has_hardware_gpu,
@@ -1131,6 +1133,12 @@ impl RawSuiteDevelopApp {
             icons: icons::Icons::load(&cc.egui_ctx),
             gpu_summary,
             _instance_guard: instance_guard,
+            freeze_watchdog: crate::logging::FreezeWatchdog::start(
+                freezes_dir,
+                "RawSuite: Develop",
+                env!("CARGO_PKG_VERSION"),
+                crate::logging::FREEZE_THRESHOLD,
+            ),
             ipc_rx,
             system_tray,
             toast: None,
@@ -3339,6 +3347,7 @@ impl RawSuiteDevelopApp {
 
 impl eframe::App for RawSuiteDevelopApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let _frame_guard = self.freeze_watchdog.begin_frame();
         win_shell::set_window_handle(frame);
         let ctx = ui.ctx().clone();
         if self.pending_startup_fullscreen {

@@ -15,7 +15,7 @@
 - [ ] when in brush mode for masks use Ctrl+Scroll for brush size control
 - [ ] Pick & Develop app: 
   - [ ] have logs for each launch in seperate files. retain last 10 files
-  - [ ] BUG: crashed, to check why. keep crash & freeze logs in seperate folders
+  - [x] BUG: crashed, to check why. keep crash & freeze logs in seperate folders
 - [x] show mask overlay, focus point, peak etc on both sides for compare mode, not just right side
 - [x] BUG: in fullscreen mode when Controls is collpased, clicking only on the arrow expands it, allow from whele box. verify similar behaviour in other fullscreen mode collapsed panels.
 - [x] both Pick & Develop app: replace all icons with proper vector icons instead of emoji or ascii characters. place the vectors in resources

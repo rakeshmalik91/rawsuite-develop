@@ -1,6 +1,7 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod app;
+mod logging;
 mod single_instance;
 
 use std::path::PathBuf;
@@ -16,14 +17,16 @@ use single_instance::{InstanceStart, acquire_or_forward};
 const APP_ICON_256: &[u8] = include_bytes!("../resources/icons/rawsuite-develop-256.png");
 
 fn init_file_logger(data_dir: &std::path::Path) {
-    let log_dir = data_dir.join("logs");
-    let _ = std::fs::create_dir_all(&log_dir);
+    let dirs = logging::LogDirs::ensure(data_dir);
+    let log_dir = dirs.logs_dir;
+    let crashes_dir = dirs.crashes_dir;
     let log_path = log_dir.join("rawsuite-develop.log");
     if let Ok(meta) = std::fs::metadata(&log_path)
-        && meta.len() > 5 * 1024 * 1024 {
-            let backup = log_dir.join("rawsuite-develop.log.1");
-            let _ = std::fs::rename(&log_path, backup);
-        }
+        && meta.len() > 5 * 1024 * 1024
+    {
+        let backup = log_dir.join("rawsuite-develop.log.1");
+        let _ = std::fs::rename(&log_path, backup);
+    }
     let mut builder = env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
     );
@@ -39,7 +42,17 @@ fn init_file_logger(data_dir: &std::path::Path) {
 
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("PANIC: {info}");
+        let report = logging::write_crash_report(
+            &crashes_dir,
+            "RawSuite: Develop",
+            env!("CARGO_PKG_VERSION"),
+            info,
+        );
+        if let Some(path) = report {
+            log::error!("PANIC (report: {}): {info}", path.display());
+        } else {
+            log::error!("PANIC: {info}");
+        }
         prev_hook(info);
     }));
     log::info!(
