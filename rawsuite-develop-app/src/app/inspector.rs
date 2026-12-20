@@ -2280,6 +2280,9 @@ impl RawSuiteDevelopApp {
                         egui::Slider::new(&mut self.mask_brush_radius, 0.002..=0.15)
                             .text("Brush size")
                             .logarithmic(true),
+                    )
+                    .on_hover_text(
+                        "Hold Ctrl and scroll in the viewport while painting to resize the brush",
                     );
                     if ui
                         .add_enabled(

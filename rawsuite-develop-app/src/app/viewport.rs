@@ -152,9 +152,22 @@ impl RawSuiteDevelopApp {
         }
 
         if !is_pinching && response.hovered() {
-            let (scroll_y, scroll_x) =
-                ui.input(|i| (i.smooth_scroll_delta.y, i.smooth_scroll_delta.x));
-            if scroll_y.abs() > 0.1 {
+            let (scroll_y, scroll_x, ctrl_or_cmd, zoom_delta) = ui.input(|i| {
+                (
+                    i.smooth_scroll_delta.y,
+                    i.smooth_scroll_delta.x,
+                    i.modifiers.ctrl || i.modifiers.command,
+                    i.zoom_delta(),
+                )
+            });
+            if mask_painting
+                && ctrl_or_cmd
+                && (scroll_y.abs() > 0.1 || (zoom_delta - 1.0).abs() > 1e-3)
+            {
+                if apply_brush_radius_scroll(&mut self.mask_brush_radius, scroll_y, zoom_delta) {
+                    self.mask_overlay_key = None;
+                }
+            } else if scroll_y.abs() > 0.1 {
                 if self.ui_state.fit_to_screen {
                     let fit_z = compute_fit_zoom(avail.size(), disp_w, disp_h);
                     self.ui_state.zoom = fit_z;
@@ -1942,6 +1955,26 @@ fn viewport_ai_preview_region(
     })
 }
 
+const MASK_BRUSH_RADIUS_MIN: f32 = 0.002;
+const MASK_BRUSH_RADIUS_MAX: f32 = 0.15;
+
+fn apply_brush_radius_scroll(radius: &mut f32, scroll_y: f32, zoom_delta: f32) -> bool {
+    let factor = if zoom_delta.is_finite() && (zoom_delta - 1.0).abs() > 1e-3 {
+        zoom_delta.clamp(0.5, 2.0)
+    } else if scroll_y.is_finite() && scroll_y.abs() > 0.1 {
+        (1.0 + scroll_y * 0.003).clamp(0.5, 2.0)
+    } else {
+        return false;
+    };
+    let next = (*radius * factor).clamp(MASK_BRUSH_RADIUS_MIN, MASK_BRUSH_RADIUS_MAX);
+    if (next - *radius).abs() > 1e-6 {
+        *radius = next;
+        true
+    } else {
+        false
+    }
+}
+
 fn apply_zoom_at_anchor(
     zoom: &mut f32,
     pan: &mut Vec2,
@@ -2478,5 +2511,26 @@ mod tests {
 
         let v_delta = straighten_delta_degrees(Pos2::new(10.0, 0.0), Pos2::new(0.0, 100.0));
         assert!(v_delta > 5.0 && v_delta < 6.0);
+    }
+
+    #[test]
+    fn apply_brush_radius_scroll_scales_and_clamps() {
+        let mut r = 0.02;
+        assert!(apply_brush_radius_scroll(&mut r, 100.0, 1.0));
+        assert!(r > 0.02);
+
+        let before = r;
+        assert!(apply_brush_radius_scroll(&mut r, 0.0, 0.8));
+        assert!(r < before);
+
+        r = MASK_BRUSH_RADIUS_MAX;
+        assert!(!apply_brush_radius_scroll(&mut r, 200.0, 1.0));
+        assert!((r - MASK_BRUSH_RADIUS_MAX).abs() < 1e-6);
+
+        r = MASK_BRUSH_RADIUS_MIN;
+        assert!(!apply_brush_radius_scroll(&mut r, -200.0, 1.0));
+        assert!((r - MASK_BRUSH_RADIUS_MIN).abs() < 1e-6);
+
+        assert!(!apply_brush_radius_scroll(&mut r, 0.0, 1.0));
     }
 }
