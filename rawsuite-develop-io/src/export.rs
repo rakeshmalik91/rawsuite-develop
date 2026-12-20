@@ -536,6 +536,45 @@ pub fn copy_exif_from_source(source_path: &Path, output_path: &Path) -> Result<(
     write_export_metadata(source_path, output_path, None)
 }
 
+/// Encodes an RGBA8 buffer to JPEG bytes in memory, downscaling if larger than `max_edge`.
+pub fn encode_rgba_jpeg_bytes(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_edge: u32,
+    quality: u8,
+) -> Result<Vec<u8>, ExportError> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| ExportError::Io(std::io::Error::other("buffer size overflow")))?;
+    if rgba.len() != expected {
+        return Err(ExportError::InvalidBufferSize {
+            expected,
+            actual: rgba.len(),
+        });
+    }
+    let img = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| ExportError::Io(std::io::Error::other("invalid rgba buffer")))?;
+    let mut rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
+    let max_dim = width.max(height);
+    if max_edge > 0 && max_dim > max_edge {
+        let scale = max_edge as f32 / max_dim as f32;
+        let nw = (width as f32 * scale).round().max(1.0) as u32;
+        let nh = (height as f32 * scale).round().max(1.0) as u32;
+        rgb = image::imageops::resize(&rgb, nw, nh, image::imageops::FilterType::Triangle);
+    }
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+        &mut out,
+        quality.clamp(1, 100),
+    );
+    encoder
+        .encode_image(&rgb)
+        .map_err(ExportError::Image)?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

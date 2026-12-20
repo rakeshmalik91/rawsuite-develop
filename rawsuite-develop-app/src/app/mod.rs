@@ -48,6 +48,7 @@ mod folder_tree;
 mod fullscreen;
 mod icons;
 mod inspector;
+mod lan_share;
 mod mask_worker;
 mod shortcuts;
 mod tray;
@@ -701,6 +702,10 @@ pub struct RawSuiteDevelopApp {
     minimap_collapsed: bool,
     dragging_split: bool,
     compare_left_layer_ids: HashSet<u64>,
+    lan_share: Option<lan_share::LanShareServer>,
+    lan_share_status: String,
+    lan_share_last_frame_at: Instant,
+    lan_share_dirty: bool,
     swipe_accum_x: f32,
     swipe_triggered: bool,
     last_wheel_swipe_at: Instant,
@@ -1024,6 +1029,10 @@ impl RawSuiteDevelopApp {
             minimap_collapsed: false,
             dragging_split: false,
             compare_left_layer_ids: HashSet::new(),
+            lan_share: None,
+            lan_share_status: String::new(),
+            lan_share_last_frame_at: Instant::now() - Duration::from_secs(10),
+            lan_share_dirty: false,
             swipe_accum_x: 0.0,
             swipe_triggered: false,
             last_wheel_swipe_at: Instant::now(),
@@ -3019,6 +3028,7 @@ impl RawSuiteDevelopApp {
 
             self.last_gpu_ms = Some(t0.elapsed().as_secs_f32() * 1000.0);
             loaded.dirty_gpu = false;
+            self.lan_share_dirty = true;
         }
         if let Some(error) = local_render_error {
             self.show_toast(error, true);
@@ -3296,6 +3306,106 @@ impl RawSuiteDevelopApp {
 }
 
 impl RawSuiteDevelopApp {
+    fn poll_lan_share(&mut self) {
+        let actions = match &self.lan_share {
+            Some(server) => server.drain_actions(),
+            None => return,
+        };
+        for action in actions {
+            match action {
+                lan_share::LanAction::Prev => self.step_selection(-1),
+                lan_share::LanAction::Next => self.step_selection(1),
+                lan_share::LanAction::ToggleCompare => {
+                    self.ui_state.view_mode = match self.ui_state.view_mode {
+                        UiViewMode::Develop => UiViewMode::SplitCompare,
+                        UiViewMode::SplitCompare => UiViewMode::Develop,
+                    };
+                    self.ui_state_dirty = true;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+                lan_share::LanAction::Undo => self.undo(),
+                lan_share::LanAction::Redo => self.redo(),
+                lan_share::LanAction::FitToScreen => {
+                    self.ui_state.fit_to_screen = true;
+                    self.pan = Vec2::ZERO;
+                    self.ui_state_dirty = true;
+                }
+                lan_share::LanAction::ToggleClipping => {
+                    self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
+                    self.ui_state_dirty = true;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+                lan_share::LanAction::ToggleFocusPeaking => {
+                    self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
+                    self.ui_state_dirty = true;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                }
+                lan_share::LanAction::ToggleFocusPoint => {
+                    self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
+                    self.ui_state_dirty = true;
+                }
+                lan_share::LanAction::SaveSidecar => self.save_current_sidecars(),
+            }
+        }
+
+        let filename = self
+            .selected_idx
+            .and_then(|i| self.filmstrip.get(i))
+            .map(|item| item.filename.clone())
+            .or_else(|| {
+                self.loaded
+                    .as_ref()
+                    .and_then(|l| l.path.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "No image loaded".to_string());
+        let state = lan_share::LanShareState {
+            filename,
+            index: self.selected_idx.unwrap_or(0),
+            total: self.filmstrip.len(),
+            compare_mode: self.ui_state.view_mode == UiViewMode::SplitCompare,
+            can_undo: self.history.can_undo(),
+            can_redo: self.history.can_redo(),
+            clipping_overlay: self.ui_state.clipping_overlay,
+            focus_peaking: self.ui_state.focus_peaking,
+            show_focus_point: self.ui_state.show_focus_point,
+            frame_seq: 0,
+            has_image: self.loaded.is_some(),
+        };
+        if let Some(server) = &self.lan_share {
+            server.update_state(state);
+        }
+
+        if self.lan_share_dirty
+            && self.lan_share_last_frame_at.elapsed() >= Duration::from_millis(200)
+            && let (Some(server), Some(ctx), Some(loaded)) =
+                (&self.lan_share, &self.gpu_ctx, &self.loaded)
+            && let Ok(rgba) = rawsuite_develop_gpu::readback_rgba8(
+                ctx,
+                &loaded.output_tex,
+                loaded.proxy_w,
+                loaded.proxy_h,
+            )
+            && let Ok(jpeg) = rawsuite_develop_io::encode_rgba_jpeg_bytes(
+                loaded.proxy_w,
+                loaded.proxy_h,
+                &rgba,
+                1600,
+                82,
+            )
+        {
+            server.publish_frame_jpeg(jpeg);
+            self.lan_share_last_frame_at = Instant::now();
+            self.lan_share_dirty = false;
+        }
+    }
+
     fn poll_ipc_commands(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.ipc_rx else {
             return;
@@ -3497,6 +3607,7 @@ impl eframe::App for RawSuiteDevelopApp {
             tray.update(&ctx);
         }
         self.poll_ipc_commands(&ctx);
+        self.poll_lan_share();
         self.poll_folder_updates();
         self.poll_decode_responses();
         self.poll_ai_responses();
@@ -4123,6 +4234,69 @@ impl eframe::App for RawSuiteDevelopApp {
                                                             changed = true;
                                                         }
                                                     });
+                                                });
+                                                ui.add_space(10.0);
+                                                ui.group(|ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "Local Network Fullscreen Share",
+                                                        )
+                                                        .strong(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(
+                                                            "Share a live fullscreen touch view to iPad or tablet browsers on your local network while keeping the desktop in windowed mode.",
+                                                        )
+                                                        .size(11.5)
+                                                        .weak(),
+                                                    );
+                                                    ui.add_space(6.0);
+                                                    ui.horizontal(|ui| {
+                                                        if self.lan_share.is_some() {
+                                                            if ui.button("Stop Sharing").clicked() {
+                                                                self.lan_share = None;
+                                                                self.lan_share_status =
+                                                                    "Stopped.".to_string();
+                                                            }
+                                                            if let Some(server) = &self.lan_share {
+                                                                let url = server.url();
+                                                                ui.monospace(&url);
+                                                                if ui.button("Copy URL").clicked() {
+                                                                    ctx.copy_text(url.clone());
+                                                                    self.lan_share_status = format!(
+                                                                        "Copied {url}"
+                                                                    );
+                                                                }
+                                                            }
+                                                        } else if ui
+                                                            .button("Start Local Share")
+                                                            .clicked()
+                                                        {
+                                                            match lan_share::LanShareServer::start(
+                                                                lan_share::DEFAULT_LAN_PORT,
+                                                            ) {
+                                                                Ok(server) => {
+                                                                    self.lan_share_status = format!(
+                                                                        "Sharing at {}",
+                                                                        server.url()
+                                                                    );
+                                                                    self.lan_share = Some(server);
+                                                                    self.lan_share_dirty = true;
+                                                                }
+                                                                Err(err) => {
+                                                                    self.lan_share_status = err;
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                    if !self.lan_share_status.is_empty() {
+                                                        ui.label(
+                                                            RichText::new(&self.lan_share_status)
+                                                                .size(11.0)
+                                                                .weak(),
+                                                        );
+                                                    }
                                                 });
                                             }
                                             SettingsTab::FullscreenControls => {
