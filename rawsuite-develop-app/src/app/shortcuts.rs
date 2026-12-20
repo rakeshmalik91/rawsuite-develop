@@ -428,7 +428,7 @@ impl RawSuiteDevelopApp {
                     FilmstripFilter::Rated2Plus => "2+",
                     FilmstripFilter::Rated3Plus => "3+",
                     FilmstripFilter::Rated4Plus => "4+",
-                    _ => "1+",
+                    _ => "0+",
                 })
                 .show_ui(ui, |ui| {
                     for (variant, label) in [

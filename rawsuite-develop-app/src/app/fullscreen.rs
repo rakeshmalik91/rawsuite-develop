@@ -94,10 +94,9 @@ impl RawSuiteDevelopApp {
                                 pick_path.is_some(),
                             )
                             .clicked()
+                                && let Some(path) = pick_path
                             {
-                                if let Some(path) = pick_path {
-                                    self.open_in_rawsuite_pick(&path);
-                                }
+                                self.open_in_rawsuite_pick(&path);
                             }
 
                             let mode_label = match self.ui_state.view_mode {
@@ -219,18 +218,8 @@ impl RawSuiteDevelopApp {
             if new_collapsed {
                 // Re-open Controls by clicking anywhere on the collapsed title bar,
                 // not just the collapse arrow.
-                let title_clicked = ctx
-                    .read_response(controls_id.with("__title_click"))
-                    .map(|r| r.clicked())
-                    .unwrap_or(false);
-                if title_clicked {
-                    if let Some(mut state) = egui::containers::collapsing_header::CollapsingState::load(
-                        ctx,
-                        controls_id.with("collapsing"),
-                    ) {
-                        state.set_open(true);
-                        state.store(ctx);
-                    }
+                if collapsed_title_bar_clicked(ctx, rect, ir.response.dragged()) {
+                    expand_collapsed_window(ctx, controls_id);
                     self.ui_state.fullscreen_panels.controls_collapsed = false;
                     self.ui_state_dirty = true;
                 }
@@ -422,24 +411,12 @@ fn show_persisted_fullscreen_window(
             state.collapsed = new_collapsed;
             changed = true;
         }
-        if new_collapsed {
+        if new_collapsed && collapsed_title_bar_clicked(ctx, rect, ir.response.dragged()) {
             // Re-open the panel by clicking anywhere on the collapsed title bar,
             // not just the collapse arrow.
-            let title_clicked = ctx
-                .read_response(window_id.with("__title_click"))
-                .map(|r| r.clicked())
-                .unwrap_or(false);
-            if title_clicked {
-                if let Some(mut cs) = egui::containers::collapsing_header::CollapsingState::load(
-                    ctx,
-                    window_id.with("collapsing"),
-                ) {
-                    cs.set_open(true);
-                    cs.store(ctx);
-                }
-                state.collapsed = false;
-                changed = true;
-            }
+            expand_collapsed_window(ctx, window_id);
+            state.collapsed = false;
+            changed = true;
         }
         if !new_collapsed && rect.height() >= 80.0 {
             let new_size = [rect.width(), rect.height()];
@@ -454,6 +431,28 @@ fn show_persisted_fullscreen_window(
         changed = true;
     }
     changed
+}
+
+fn collapsed_title_bar_clicked(ctx: &egui::Context, rect: Rect, dragged: bool) -> bool {
+    if dragged {
+        return false;
+    }
+    ctx.input(|i| {
+        i.pointer.primary_clicked()
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|pos| rect.contains(pos))
+    })
+}
+
+fn expand_collapsed_window(ctx: &egui::Context, window_id: egui::Id) {
+    if let Some(mut cs) = egui::containers::collapsing_header::CollapsingState::load(
+        ctx,
+        window_id.with("collapsing"),
+    ) {
+        cs.set_open(true);
+        cs.store(ctx);
+    }
 }
 
 fn icon_button(
