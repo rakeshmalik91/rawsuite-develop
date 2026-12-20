@@ -439,6 +439,7 @@ impl RawSuiteDevelopApp {
                     egui::FontId::proportional(12.0),
                     Color32::WHITE,
                 );
+                self.render_compare_left_layers_dropdown(ui, avail);
             }
         }
 
@@ -2163,6 +2164,93 @@ impl RawSuiteDevelopApp {
             Rect::from_center_size(toggle_rect.center(), Vec2::splat(11.0)),
             Color32::WHITE,
         );
+    }
+
+    fn render_compare_left_layers_dropdown(&mut self, ui: &egui::Ui, avail: Rect) {
+        let valid_ids: HashSet<u64> = self.doc.layers.iter().map(|l| l.id).collect();
+        let before_len = self.compare_left_layer_ids.len();
+        self.compare_left_layer_ids
+            .retain(|id| valid_ids.contains(id));
+        let mut changed = self.compare_left_layer_ids.len() != before_len;
+
+        let selected_count = self.compare_left_layer_ids.len();
+        let button_label = if selected_count == 0 {
+            "Layers".to_string()
+        } else {
+            format!("Layers ({selected_count})")
+        };
+
+        egui::Area::new(egui::Id::unique("compare_left_layers_dropdown"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(avail.left() + 12.0, avail.top() + 30.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 210))
+                    .stroke(Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(100, 116, 139, 170),
+                    ))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(6, 3))
+                    .show(ui, |ui| {
+                        ui.menu_button(
+                            (
+                                self.icons.image("layers", 13.0, Color32::WHITE),
+                                egui::RichText::new(button_label).size(11.5),
+                            ),
+                            |ui| {
+                                ui.set_min_width(180.0);
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("None").clicked()
+                                        && !self.compare_left_layer_ids.is_empty()
+                                    {
+                                        self.compare_left_layer_ids.clear();
+                                        changed = true;
+                                    }
+                                    if ui.small_button("All").clicked() {
+                                        let all_ids: HashSet<u64> =
+                                            self.doc.layers.iter().map(|l| l.id).collect();
+                                        if self.compare_left_layer_ids != all_ids {
+                                            self.compare_left_layer_ids = all_ids;
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                                ui.separator();
+                                if self.doc.layers.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("No layers")
+                                            .size(11.0)
+                                            .color(Color32::from_rgb(148, 163, 184)),
+                                    );
+                                } else {
+                                    for layer in self.doc.layers.iter().rev() {
+                                        let mut checked =
+                                            self.compare_left_layer_ids.contains(&layer.id);
+                                        let label = if layer.enabled {
+                                            layer.label.clone()
+                                        } else {
+                                            format!("{} (off)", layer.label)
+                                        };
+                                        if ui.checkbox(&mut checked, label).changed() {
+                                            if checked {
+                                                self.compare_left_layer_ids.insert(layer.id);
+                                            } else {
+                                                self.compare_left_layer_ids.remove(&layer.id);
+                                            }
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                    });
+            });
+        if changed
+            && let Some(loaded) = &mut self.loaded
+        {
+            loaded.dirty_gpu = true;
+        }
     }
 }
 

@@ -196,6 +196,20 @@ fn combine_output_masks_coverage(
     Ok(combined.unwrap_or_else(|| vec![0; out_w as usize * out_h as usize]))
 }
 
+fn filter_compare_left_layers(
+    layers: &[EditLayer],
+    selected_ids: &HashSet<u64>,
+) -> Vec<EditLayer> {
+    if selected_ids.is_empty() {
+        return Vec::new();
+    }
+    layers
+        .iter()
+        .filter(|layer| layer.enabled && selected_ids.contains(&layer.id))
+        .cloned()
+        .collect()
+}
+
 fn combine_whole_image_develop_layers(layers: &[EditLayer]) -> DevelopParams {
     let mut acc = DevelopParams::default();
     let mut has_base = false;
@@ -685,6 +699,7 @@ pub struct RawSuiteDevelopApp {
     pan: Vec2,
     minimap_collapsed: bool,
     dragging_split: bool,
+    compare_left_layer_ids: HashSet<u64>,
     swipe_accum_x: f32,
     swipe_triggered: bool,
     last_wheel_swipe_at: Instant,
@@ -1007,6 +1022,7 @@ impl RawSuiteDevelopApp {
             pan: Vec2::ZERO,
             minimap_collapsed: false,
             dragging_split: false,
+            compare_left_layer_ids: HashSet::new(),
             swipe_accum_x: 0.0,
             swipe_triggered: false,
             last_wheel_swipe_at: Instant::now(),
@@ -2634,8 +2650,27 @@ impl RawSuiteDevelopApp {
                 } else {
                     CropParams::default()
                 };
+                let left_layers =
+                    filter_compare_left_layers(&self.doc.layers, &self.compare_left_layer_ids);
+                let left_base = combine_whole_image_develop_layers(&left_layers);
+                let use_left_ai_input = loaded.ai_input_tex.is_some()
+                    && self
+                        .doc
+                        .layers
+                        .iter()
+                        .take(gpu_start_idx)
+                        .any(|layer| {
+                            layer.enabled
+                                && self.compare_left_layer_ids.contains(&layer.id)
+                                && !matches!(layer.kind, EditLayerKind::Develop(_))
+                        });
+                let before_input = if use_left_ai_input {
+                    loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex)
+                } else {
+                    &loaded.input_tex
+                };
                 let mut before_uniforms = DevelopUniforms::from_params(
-                    &DevelopParams::default(),
+                    &left_base,
                     &compare_crop,
                     self.doc.tone_mapper,
                     self.settings.working_space,
@@ -2651,6 +2686,10 @@ impl RawSuiteDevelopApp {
                     before_uniforms.rot_center_y =
                         r.y.clamp(0.0, 0.99) + r.height.clamp(0.01, 1.0) * 0.5;
                 }
+                let before_mask_rotation_center = self
+                    .crop_mode
+                    .then_some([before_uniforms.rot_center_x, before_uniforms.rot_center_y]);
+                let before_default_develop = DevelopParams::default();
                 let before_overlays =
                     self.ui_state.clipping_overlay || self.ui_state.focus_peaking;
                 let before_pass_count = if before_overlays { 2 } else { 1 };
@@ -2660,7 +2699,104 @@ impl RawSuiteDevelopApp {
                         u32::from(with_overlays && self.ui_state.clipping_overlay);
                     before_uniforms.focus_peaking =
                         u32::from(with_overlays && self.ui_state.focus_peaking);
-                    pipe.execute(ctx, &loaded.input_tex, before_tex, &before_uniforms);
+                    pipe.execute(ctx, before_input, before_tex, &before_uniforms);
+
+                    let mut before_composed = None;
+                    for layer in left_layers
+                        .iter()
+                        .filter(|l| l.enabled && !l.mask_ids.is_empty())
+                    {
+                        let EditLayerKind::Develop(layer_params) = &layer.kind else {
+                            continue;
+                        };
+                        if *layer_params == before_default_develop {
+                            continue;
+                        }
+                        let mask_pairs: Vec<(&MaskLayer, f32)> = layer
+                            .mask_ids
+                            .iter()
+                            .filter_map(|id| {
+                                self.doc
+                                    .masks
+                                    .iter()
+                                    .find(|m| m.id == *id)
+                                    .map(|m| (m, layer.mask_opacity(*id)))
+                            })
+                            .collect();
+                        if mask_pairs.is_empty() {
+                            continue;
+                        }
+                        let Ok(coverage) = combine_output_masks_coverage(
+                            &mask_pairs,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            &compare_crop,
+                            before_mask_rotation_center,
+                        ) else {
+                            continue;
+                        };
+                        let Ok(mask_texture) = upload_mask_coverage(
+                            ctx,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                            &coverage,
+                        ) else {
+                            continue;
+                        };
+                        let local_texture =
+                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        let effective_develop = combine_develop_params(&left_base, layer_params);
+                        let mut local_uniforms = DevelopUniforms::from_params(
+                            &effective_develop,
+                            &compare_crop,
+                            self.doc.tone_mapper,
+                            self.settings.working_space,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                        );
+                        local_uniforms.crop_rect = before_uniforms.crop_rect;
+                        local_uniforms.rotation_rad = before_uniforms.rotation_rad;
+                        local_uniforms.rot_center_x = before_uniforms.rot_center_x;
+                        local_uniforms.rot_center_y = before_uniforms.rot_center_y;
+                        local_uniforms.scale_x = before_uniforms.scale_x;
+                        local_uniforms.scale_y = before_uniforms.scale_y;
+                        local_uniforms.shear_x = before_uniforms.shear_x;
+                        local_uniforms.shear_y = before_uniforms.shear_y;
+                        local_uniforms.clipping_overlay = before_uniforms.clipping_overlay;
+                        local_uniforms.focus_peaking = before_uniforms.focus_peaking;
+                        pipe.execute(ctx, before_input, &local_texture, &local_uniforms);
+                        let composite_texture =
+                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        compositor.execute(
+                            ctx,
+                            before_composed.as_ref().unwrap_or(before_tex),
+                            &local_texture,
+                            &mask_texture,
+                            &composite_texture,
+                            loaded.proxy_w,
+                            loaded.proxy_h,
+                        );
+                        before_composed = Some(composite_texture);
+                    }
+                    if let Some(output) = before_composed {
+                        let mut encoder =
+                            ctx.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("rawsuite_develop_before_mask_copy"),
+                                });
+                        encoder.copy_texture_to_texture(
+                            output.as_image_copy(),
+                            before_tex.as_image_copy(),
+                            wgpu::Extent3d {
+                                width: loaded.proxy_w,
+                                height: loaded.proxy_h,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                        ctx.queue.submit(std::iter::once(encoder.finish()));
+                    }
                 }
             }
 
@@ -5702,5 +5838,29 @@ mod tests {
         assert!(!has_detected_coverage(&[0, 32, 127]));
         assert!(has_detected_coverage(&[0, 128, 0]));
         assert!(has_detected_coverage(&[0, 255]));
+    }
+
+    #[test]
+    fn filter_compare_left_layers_defaults_empty_and_respects_enabled_flag() {
+        let make = |id: u64, label: &str, enabled: bool| EditLayer {
+            id,
+            label: label.to_string(),
+            enabled,
+            mask_ids: Vec::new(),
+            mask_opacities: HashMap::new(),
+            kind: EditLayerKind::Develop(DevelopParams::default()),
+        };
+        let layers = vec![
+            make(1, "Base", true),
+            make(2, "Disabled", false),
+            make(3, "Color", true),
+        ];
+
+        assert!(filter_compare_left_layers(&layers, &HashSet::new()).is_empty());
+
+        let selected: HashSet<u64> = [1, 2, 3, 99].into_iter().collect();
+        let filtered = filter_compare_left_layers(&layers, &selected);
+        let ids: Vec<u64> = filtered.iter().map(|l| l.id).collect();
+        assert_eq!(ids, vec![1, 3]);
     }
 }
