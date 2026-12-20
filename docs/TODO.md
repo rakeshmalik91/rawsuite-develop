@@ -13,8 +13,8 @@
 - [ ] make fullscreen Controls panel configurable on settings menu (which buttons to show from an extended list, keep current list default, shape: horizontal list or circular). add a seperate tab in settings for it.
 - [ ] in compare mode, make set of layers configurable on left side. default to no layers applied. add a layers small floating multiselect dropdown over left image
 - [ ] when in brush mode for masks use Ctrl+Scroll for brush size control
-- [ ] Pick & Develop app: 
-  - [ ] have logs for each launch in seperate files. retain last 10 files
+- [x] Pick & Develop app: 
+  - [x] have logs for each launch in seperate files. retain last 10 files
   - [x] BUG: crashed, to check why. keep crash & freeze logs in seperate folders
 - [x] show mask overlay, focus point, peak etc on both sides for compare mode, not just right side
 - [x] BUG: in fullscreen mode when Controls is collpased, clicking only on the arrow expands it, allow from whele box. verify similar behaviour in other fullscreen mode collapsed panels.

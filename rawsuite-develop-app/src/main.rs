@@ -20,13 +20,11 @@ fn init_file_logger(data_dir: &std::path::Path) {
     let dirs = logging::LogDirs::ensure(data_dir);
     let log_dir = dirs.logs_dir;
     let crashes_dir = dirs.crashes_dir;
-    let log_path = log_dir.join("rawsuite-develop.log");
-    if let Ok(meta) = std::fs::metadata(&log_path)
-        && meta.len() > 5 * 1024 * 1024
-    {
-        let backup = log_dir.join("rawsuite-develop.log.1");
-        let _ = std::fs::rename(&log_path, backup);
-    }
+    let log_path = logging::create_launch_log_path(
+        &log_dir,
+        "rawsuite-develop",
+        logging::MAX_LAUNCH_LOGS,
+    );
     let mut builder = env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
     );
