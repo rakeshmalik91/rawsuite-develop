@@ -3425,14 +3425,12 @@ impl RawSuiteDevelopApp {
             std::mem::swap(&mut self.icons, &mut remote.icons);
             self.is_fullscreen = prev_fullscreen;
 
-            if let Some(jpeg) = remote.render_and_encode_jpeg(&gpu_ctx, full_output) {
-                server.publish_frame_jpeg(jpeg, remote.width, remote.height);
-            }
+            remote.render_and_submit(&gpu_ctx, full_output, &server);
             remote.last_rendered_at = Instant::now();
             self.lan_share_dirty = false;
         }
 
-        desktop_ctx.request_repaint_after(Duration::from_millis(33));
+        desktop_ctx.request_repaint_after(Duration::from_millis(if has_events { 16 } else { 50 }));
         self.lan_share_renderer = Some(remote);
         self.lan_share = Some(server);
     }
