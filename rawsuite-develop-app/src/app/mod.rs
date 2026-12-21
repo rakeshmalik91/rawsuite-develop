@@ -3338,9 +3338,12 @@ impl RawSuiteDevelopApp {
             self.lan_share_dirty = true;
         }
 
+        let active_progress =
+            self.is_exporting || self.ai_preview_processing || self.mask_detection_processing;
         let elapsed = remote.last_rendered_at.elapsed();
         let should_render = (has_events || self.lan_share_dirty)
             && elapsed >= Duration::from_millis(16)
+            || (active_progress && elapsed >= Duration::from_millis(150))
             || elapsed >= Duration::from_millis(400);
 
         if should_render {
@@ -3405,7 +3408,9 @@ impl RawSuiteDevelopApp {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(canvas_bg))
                     .show(ui, |ui| {
+                        let vp_rect = ui.max_rect();
                         self.render_viewport(ui);
+                        self.render_progress_overlays(&remote_ctx, vp_rect);
                     });
                 self.render_fullscreen_overlays(&remote_ctx);
             });
@@ -3433,6 +3438,193 @@ impl RawSuiteDevelopApp {
         desktop_ctx.request_repaint_after(Duration::from_millis(if has_events { 16 } else { 50 }));
         self.lan_share_renderer = Some(remote);
         self.lan_share = Some(server);
+    }
+
+    fn render_progress_overlays(&mut self, ctx: &egui::Context, vp_rect: Rect) {
+        if self.is_exporting {
+            let (stage, completed, total, stage_elapsed) = self
+                .export_progress
+                .lock()
+                .map(|p| {
+                    (
+                        p.stage,
+                        p.completed,
+                        p.total,
+                        p.stage_started_at.elapsed().as_secs_f32(),
+                    )
+                })
+                .unwrap_or(("Exporting", 0, 0, 0.0));
+            egui::Area::new(egui::Id::unique("export_progress_overlay"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .fixed_pos(egui::pos2(vp_rect.center().x, vp_rect.bottom() - 12.0))
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 235))
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 35),
+                        ))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                let total_elapsed =
+                                    self.export_started_at.elapsed().as_secs_f32();
+                                if total > 0 {
+                                    let frac =
+                                        (completed as f32 / total as f32).clamp(0.0, 1.0);
+                                    let eta_text = if completed > 0 && completed < total {
+                                        let remaining = stage_elapsed
+                                            * ((total - completed) as f32 / completed as f32);
+                                        format!(" · ~{remaining:.0}s left")
+                                    } else {
+                                        String::new()
+                                    };
+                                    ui.add(
+                                        egui::ProgressBar::new(frac)
+                                            .desired_width(240.0)
+                                            .text(format!(
+                                                "{stage}: {:.0}%{eta_text}",
+                                                frac * 100.0
+                                            )),
+                                    );
+                                }
+                                let active_label = if self.active_exports_count > 1 {
+                                    format!("{} images", self.active_exports_count)
+                                } else {
+                                    self.active_export_name
+                                        .as_deref()
+                                        .unwrap_or("full-resolution")
+                                        .to_string()
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Exporting {active_label} ({stage})… {total_elapsed:.1}s"
+                                    ))
+                                    .weak(),
+                                );
+                                if !self.export_queue.is_empty() {
+                                    let queued_names: Vec<&str> = self
+                                        .export_queue
+                                        .iter()
+                                        .filter_map(|j| {
+                                            j.out_path_buf
+                                                .file_name()
+                                                .and_then(|n| n.to_str())
+                                        })
+                                        .collect();
+                                    let badge = ui.label(
+                                        RichText::new(format!(
+                                            "· {} queued",
+                                            self.export_queue.len()
+                                        ))
+                                        .color(Color32::from_rgb(130, 190, 255)),
+                                    );
+                                    if !queued_names.is_empty() {
+                                        badge.on_hover_text(format!(
+                                            "Queued exports:\n• {}",
+                                            queued_names.join("\n• ")
+                                        ));
+                                    }
+                                    if ui.small_button("Clear queue").clicked() {
+                                        self.export_queue.clear();
+                                    }
+                                }
+                                if (!self.active_export_cancels.is_empty()
+                                    || self.active_export_cancel.is_some())
+                                    && ui.small_button("Cancel").clicked()
+                                {
+                                    for c in &self.active_export_cancels {
+                                        c.store(true, Ordering::Relaxed);
+                                    }
+                                    if let Some(cancel) = &self.active_export_cancel {
+                                        cancel.store(true, Ordering::Relaxed);
+                                    }
+                                    self.export_queue.clear();
+                                }
+                            });
+                        });
+                });
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if !self.is_exporting && (self.ai_preview_processing || self.mask_detection_processing) {
+            egui::Area::new(egui::Id::unique("preview_progress_overlay"))
+                .order(egui::Order::Foreground)
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .fixed_pos(egui::pos2(vp_rect.center().x, vp_rect.bottom() - 12.0))
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 235))
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 35),
+                        ))
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                if self.ai_preview_processing {
+                                    if let Some((stage, completed, total)) =
+                                        self.ai_preview_progress
+                                        && total > 0
+                                    {
+                                        let frac =
+                                            (completed as f32 / total as f32).clamp(0.0, 1.0);
+                                        let eta_text = if completed > 0
+                                            && completed < total
+                                            && let Some(started) = self.ai_preview_started_at
+                                        {
+                                            let elapsed = started.elapsed().as_secs_f32();
+                                            let remaining = elapsed
+                                                * ((total - completed) as f32 / completed as f32);
+                                            format!(" · ~{remaining:.0}s left")
+                                        } else {
+                                            String::new()
+                                        };
+                                        ui.add(
+                                            egui::ProgressBar::new(frac)
+                                                .desired_width(240.0)
+                                                .text(format!(
+                                                    "{stage}: {:.0}%{eta_text}",
+                                                    frac * 100.0
+                                                )),
+                                        );
+                                    } else {
+                                        let elapsed = self
+                                            .ai_preview_started_at
+                                            .map(|t| t.elapsed().as_secs_f32())
+                                            .unwrap_or(0.0);
+                                        ui.add(
+                                            egui::ProgressBar::new(0.0)
+                                                .desired_width(220.0)
+                                                .animate(true)
+                                                .text(format!(
+                                                    "Building AI preview… {elapsed:.1}s"
+                                                )),
+                                        );
+                                    }
+                                    if ui.small_button("Cancel").clicked() {
+                                        self.cancel_ai_preview();
+                                    }
+                                } else if self.mask_detection_processing {
+                                    ui.add(
+                                        egui::ProgressBar::new(0.0)
+                                            .desired_width(200.0)
+                                            .animate(true)
+                                            .text("Segmenting mask…"),
+                                    );
+                                    if ui.small_button("Cancel").clicked() {
+                                        self.cancel_mask_detection();
+                                    }
+                                }
+                            });
+                        });
+                });
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     fn poll_ipc_commands(&mut self, ctx: &egui::Context) {
@@ -3786,195 +3978,7 @@ impl eframe::App for RawSuiteDevelopApp {
             .show(ui, |ui| {
                 let vp_rect = ui.max_rect();
                 self.render_viewport(ui);
-                if self.is_exporting {
-                    let (stage, completed, total, stage_elapsed) = self
-                        .export_progress
-                        .lock()
-                        .map(|p| {
-                            (
-                                p.stage,
-                                p.completed,
-                                p.total,
-                                p.stage_started_at.elapsed().as_secs_f32(),
-                            )
-                        })
-                        .unwrap_or(("Exporting", 0, 0, 0.0));
-                    egui::Area::new(egui::Id::unique("export_progress_overlay"))
-                        .order(egui::Order::Foreground)
-                        .pivot(egui::Align2::CENTER_BOTTOM)
-                        .fixed_pos(egui::pos2(vp_rect.center().x, vp_rect.bottom() - 12.0))
-                        .show(ui.ctx(), |ui| {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 235))
-                                .stroke(egui::Stroke::new(
-                                    1.0,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 35),
-                                ))
-                                .corner_radius(6.0)
-                                .inner_margin(egui::Margin::symmetric(12, 6))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        let total_elapsed =
-                                            self.export_started_at.elapsed().as_secs_f32();
-                                        if total > 0 {
-                                            let frac =
-                                                (completed as f32 / total as f32).clamp(0.0, 1.0);
-                                            let eta_text = if completed > 0 && completed < total {
-                                                let remaining = stage_elapsed
-                                                    * ((total - completed) as f32
-                                                        / completed as f32);
-                                                format!(" · ~{remaining:.0}s left")
-                                            } else {
-                                                String::new()
-                                            };
-                                            ui.add(
-                                                egui::ProgressBar::new(frac)
-                                                    .desired_width(240.0)
-                                                    .text(format!(
-                                                        "{stage}: {:.0}%{eta_text}",
-                                                        frac * 100.0
-                                                    )),
-                                            );
-                                        }
-                                        let active_label = if self.active_exports_count > 1 {
-                                            format!("{} images", self.active_exports_count)
-                                        } else {
-                                            self.active_export_name
-                                                .as_deref()
-                                                .unwrap_or("full-resolution")
-                                                .to_string()
-                                        };
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "Exporting {active_label} ({stage})… {total_elapsed:.1}s"
-                                            ))
-                                            .weak(),
-                                        );
-                                        if !self.export_queue.is_empty() {
-                                            let queued_names: Vec<&str> = self
-                                                .export_queue
-                                                .iter()
-                                                .filter_map(|j| {
-                                                    j.out_path_buf
-                                                        .file_name()
-                                                        .and_then(|n| n.to_str())
-                                                })
-                                                .collect();
-                                            let badge = ui.label(
-                                                RichText::new(format!(
-                                                    "· {} queued",
-                                                    self.export_queue.len()
-                                                ))
-                                                .color(Color32::from_rgb(130, 190, 255)),
-                                            );
-                                            if !queued_names.is_empty() {
-                                                badge.on_hover_text(format!(
-                                                    "Queued exports:\n• {}",
-                                                    queued_names.join("\n• ")
-                                                ));
-                                            }
-                                            if ui.small_button("Clear queue").clicked() {
-                                                self.export_queue.clear();
-                                            }
-                                        }
-                                        if (!self.active_export_cancels.is_empty()
-                                            || self.active_export_cancel.is_some())
-                                            && ui.small_button("Cancel").clicked()
-                                        {
-                                            for c in &self.active_export_cancels {
-                                                c.store(true, Ordering::Relaxed);
-                                            }
-                                            if let Some(cancel) = &self.active_export_cancel {
-                                                cancel.store(true, Ordering::Relaxed);
-                                            }
-                                            self.export_queue.clear();
-                                        }
-                                    });
-                                });
-                        });
-                    ui.ctx().request_repaint_after(Duration::from_millis(100));
-                }
-                if !self.is_exporting
-                    && (self.ai_preview_processing || self.mask_detection_processing)
-                {
-                    egui::Area::new(egui::Id::unique("preview_progress_overlay"))
-                        .order(egui::Order::Foreground)
-                        .pivot(egui::Align2::CENTER_BOTTOM)
-                        .fixed_pos(egui::pos2(vp_rect.center().x, vp_rect.bottom() - 12.0))
-                        .show(ui.ctx(), |ui| {
-                            egui::Frame::new()
-                                .fill(Color32::from_rgba_unmultiplied(0x20, 0x20, 0x20, 235))
-                                .stroke(egui::Stroke::new(
-                                    1.0,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 35),
-                                ))
-                                .corner_radius(6.0)
-                                .inner_margin(egui::Margin::symmetric(12, 6))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        if self.ai_preview_processing {
-                                            if let Some((stage, completed, total)) =
-                                                self.ai_preview_progress
-                                                && total > 0
-                                            {
-                                                let frac = (completed as f32 / total as f32)
-                                                    .clamp(0.0, 1.0);
-                                                let eta_text = if completed > 0
-                                                    && completed < total
-                                                    && let Some(started) =
-                                                        self.ai_preview_started_at
-                                                {
-                                                    let elapsed = started.elapsed().as_secs_f32();
-                                                    let remaining = elapsed
-                                                        * ((total - completed) as f32
-                                                            / completed as f32);
-                                                    format!(" · ~{remaining:.0}s left")
-                                                } else {
-                                                    String::new()
-                                                };
-                                                ui.add(
-                                                    egui::ProgressBar::new(frac)
-                                                        .desired_width(240.0)
-                                                        .text(format!(
-                                                            "{stage}: {:.0}%{eta_text}",
-                                                            frac * 100.0
-                                                        )),
-                                                );
-                                            } else {
-                                                let elapsed = self
-                                                    .ai_preview_started_at
-                                                    .map(|t| t.elapsed().as_secs_f32())
-                                                    .unwrap_or(0.0);
-                                                ui.add(
-                                                    egui::ProgressBar::new(0.0)
-                                                        .desired_width(220.0)
-                                                        .animate(true)
-                                                        .text(format!(
-                                                            "Building AI preview… {elapsed:.1}s"
-                                                        )),
-                                                );
-                                            }
-                                            if ui.small_button("Cancel").clicked() {
-                                                self.cancel_ai_preview();
-                                            }
-                                        } else if self.mask_detection_processing {
-                                            ui.add(
-                                                egui::ProgressBar::new(0.0)
-                                                    .desired_width(200.0)
-                                                    .animate(true)
-                                                    .text("Segmenting mask…"),
-                                            );
-                                            if ui.small_button("Cancel").clicked() {
-                                                self.cancel_mask_detection();
-                                            }
-                                        }
-                                    });
-                                });
-                        });
-                    ui.ctx().request_repaint_after(Duration::from_millis(100));
-                }
+                self.render_progress_overlays(ui.ctx(), vp_rect);
             });
         self.sync_ai_preview();
         if self.loaded.as_ref().is_some_and(|l| l.dirty_gpu) {

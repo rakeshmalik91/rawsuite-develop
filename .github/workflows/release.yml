@@ -17,6 +17,11 @@ on:
         required: false
         default: false
         type: boolean
+      release_notice:
+        description: "Notice prepended to release description"
+        required: false
+        default: "> ⚠️ This is an alpha build and linux and macos builds are untested"
+        type: string
   push:
     tags:
       - "[0-9]*.[0-9]*"
@@ -26,6 +31,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  DEFAULT_RELEASE_NOTICE: "> ⚠️ This is an alpha build and linux and macos builds are untested"
 
 jobs:
   resolve:
@@ -171,6 +177,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           VERSION: ${{ needs.resolve.outputs.version }}
+          RELEASE_NOTICE: ${{ inputs.release_notice != '' && inputs.release_notice || env.DEFAULT_RELEASE_NOTICE }}
         run: |
           if [ "${{ github.event_name }}" != "push" ]; then
             git tag -f "$TAG" "$GITHUB_SHA"
@@ -182,11 +189,11 @@ jobs:
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${existing_id}"
           fi
 
-          gh release create "$TAG" \
-            --draft \
-            --title "rawsuite-develop-${VERSION}" \
-            --generate-notes \
-            --repo "$GITHUB_REPOSITORY"
+          create_args=(--draft --title "rawsuite-develop-${VERSION}" --generate-notes --repo "$GITHUB_REPOSITORY")
+          if [ -n "$RELEASE_NOTICE" ]; then
+            create_args+=(--notes "$RELEASE_NOTICE")
+          fi
+          gh release create "$TAG" "${create_args[@]}"
 
   build:
     name: Build (${{ matrix.label }})
