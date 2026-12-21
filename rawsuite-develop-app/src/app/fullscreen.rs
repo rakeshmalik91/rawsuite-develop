@@ -200,7 +200,7 @@ impl RawSuiteDevelopApp {
                 if icon_button(
                     ui,
                     &self.icons,
-                    "arrow_up",
+                    "external_link",
                     "Open in RawSuite: Pick",
                     current_path.is_some(),
                 )
@@ -240,7 +240,7 @@ impl RawSuiteDevelopApp {
                 } else {
                     "Crop [C]"
                 };
-                if icon_button(ui, &self.icons, "scissors", crop_tip, true).clicked() {
+                if icon_button(ui, &self.icons, "crop", crop_tip, true).clicked() {
                     self.crop_mode = !self.crop_mode;
                     self.crop_drag = None;
                     self.crop_drag_aspect = None;
@@ -308,7 +308,7 @@ impl RawSuiteDevelopApp {
                 if panel_icon_button(
                     ui,
                     &self.icons,
-                    "info",
+                    "sliders",
                     "Develop [I]",
                     &mut self.ui_state.fullscreen_panels.inspector.open,
                 ) {

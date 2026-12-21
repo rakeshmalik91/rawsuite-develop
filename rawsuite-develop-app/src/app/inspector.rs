@@ -267,7 +267,7 @@ impl RawSuiteDevelopApp {
                         )
                     } else {
                         (
-                            self.icons.image("scissors", 14.0, Color32::WHITE),
+                            self.icons.image("crop", 14.0, Color32::WHITE),
                             RichText::new(" Interactive Crop"),
                         )
                     };

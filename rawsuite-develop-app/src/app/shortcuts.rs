@@ -335,7 +335,7 @@ impl RawSuiteDevelopApp {
 
             let left_on = self.ui_state.show_left_drawer;
             if ui
-                .selectable_label(left_on, (self.icons.image("list", 14.0, tint(left_on)), ""))
+                .selectable_label(left_on, (self.icons.image("folder", 14.0, tint(left_on)), ""))
                 .on_hover_text("Left Panel")
                 .clicked()
             {
@@ -398,6 +398,41 @@ impl RawSuiteDevelopApp {
                 .clicked()
             {
                 self.set_fullscreen(ctx, true);
+            }
+            let share_on = self.lan_share.is_some();
+            let share_tip = if let Some(server) = &self.lan_share {
+                format!("Stop Local Share ({})", server.url())
+            } else {
+                "Start Local Share & Copy URL".to_string()
+            };
+            let share_tint = if share_on {
+                Color32::from_rgb(56, 189, 248)
+            } else {
+                muted
+            };
+            if ui
+                .selectable_label(share_on, (self.icons.image("share", 14.0, share_tint), ""))
+                .on_hover_text(share_tip)
+                .clicked()
+            {
+                if self.lan_share.is_some() {
+                    self.lan_share = None;
+                    self.lan_share_renderer = None;
+                    self.lan_share_status = "Stopped.".to_string();
+                } else {
+                    match lan_share::LanShareServer::start(lan_share::DEFAULT_LAN_PORT) {
+                        Ok(server) => {
+                            let url = server.url();
+                            ctx.copy_text(url.clone());
+                            self.lan_share_status = format!("Sharing (copied): {url}");
+                            self.lan_share = Some(server);
+                            self.lan_share_dirty = true;
+                        }
+                        Err(err) => {
+                            self.lan_share_status = err;
+                        }
+                    }
+                }
             }
 
             ui.separator();
