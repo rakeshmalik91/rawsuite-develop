@@ -1,9 +1,16 @@
-﻿//! Local-network HTTP server providing a full interactive fullscreen screenshare
+//! Local-network HTTP server providing a full interactive fullscreen screenshare
 //! of RawSuite: Develop in a browser (e.g., iPad / tablet) while the desktop
 //! window remains in windowed mode.
+//!
+//! Both RawSuite: Develop and RawSuite: Pick share port `7878`: each app runs a
+//! loopback backend on `127.0.0.1:0`, registers itself in
+//! `~/.rawsuite-lan-share/<app>.json`, and whichever app binds `0.0.0.0:7878`
+//! acts as the unified tabbed Hub proxying requests for both apps.
 
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread::JoinHandle;
@@ -18,6 +25,9 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_LAN_PORT: u16 = 7878;
 pub const DEFAULT_REMOTE_WIDTH: u32 = 1280;
 pub const DEFAULT_REMOTE_HEIGHT: u32 = 800;
+
+const APP_ID: &str = "develop";
+const APP_ICON_PNG: &[u8] = include_bytes!("../../resources/icons/rawsuite-develop-256.png");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LanShareState {
@@ -36,6 +46,20 @@ impl Default for LanShareState {
             has_image: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RegistryEntry {
+    app: String,
+    port: u16,
+    pid: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AppInfo {
+    id: &'static str,
+    name: &'static str,
+    online: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -276,6 +300,55 @@ fn map_web_key(key: &str) -> Option<egui::Key> {
     }
 }
 
+fn registry_dir() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    home.join(".rawsuite-lan-share")
+}
+
+fn registry_file(app_id: &str) -> PathBuf {
+    registry_dir().join(format!("{app_id}.json"))
+}
+
+fn write_registry(app_id: &str, port: u16) {
+    let dir = registry_dir();
+    let _ = fs::create_dir_all(&dir);
+    let entry = RegistryEntry {
+        app: app_id.to_string(),
+        port,
+        pid: std::process::id(),
+    };
+    if let Ok(json) = serde_json::to_vec(&entry) {
+        let _ = fs::write(registry_file(app_id), json);
+    }
+}
+
+fn read_registry_port(app_id: &str) -> Option<u16> {
+    let data = fs::read(registry_file(app_id)).ok()?;
+    let entry: RegistryEntry = serde_json::from_slice(&data).ok()?;
+    Some(entry.port)
+}
+
+fn remove_registry_if_self(app_id: &str) {
+    let path = registry_file(app_id);
+    if let Ok(data) = fs::read(&path)
+        && let Ok(entry) = serde_json::from_slice::<RegistryEntry>(&data)
+        && entry.pid == std::process::id()
+    {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn is_port_alive(port: u16) -> bool {
+    TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(80),
+    )
+    .is_ok()
+}
+
 #[derive(Default)]
 struct SharedSnapshot {
     state: LanShareState,
@@ -283,74 +356,104 @@ struct SharedSnapshot {
 }
 
 pub struct LanShareServer {
-    port: u16,
+    hub_port: u16,
+    #[cfg(test)]
+    backend_port: u16,
     local_ip: IpAddr,
     stop: Arc<AtomicBool>,
     shared: Arc<RwLock<SharedSnapshot>>,
     event_rx: mpsc::Receiver<LanInputEvent>,
-    thread: Option<JoinHandle<()>>,
+    threads: Vec<JoinHandle<()>>,
 }
 
 impl LanShareServer {
     pub fn start(preferred_port: u16) -> Result<Self, String> {
-        let listener = TcpListener::bind(("0.0.0.0", preferred_port))
-            .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
-            .map_err(|e| format!("Failed to bind local share server: {e}"))?;
-        let port = listener
+        let backend_listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|e| format!("Failed to bind local backend: {e}"))?;
+        let backend_port = backend_listener
             .local_addr()
-            .map_err(|e| format!("Failed to read bound port: {e}"))?
+            .map_err(|e| format!("Failed to read backend port: {e}"))?
             .port();
-        listener
+        backend_listener
             .set_nonblocking(true)
-            .map_err(|e| format!("Failed to configure non-blocking listener: {e}"))?;
+            .map_err(|e| format!("Failed to configure backend listener: {e}"))?;
+
+        let (hub_listener, hub_port) = if preferred_port == 0 {
+            let l = TcpListener::bind(("0.0.0.0", 0))
+                .map_err(|e| format!("Failed to bind hub: {e}"))?;
+            let p = l.local_addr().map_err(|e| e.to_string())?.port();
+            l.set_nonblocking(true).map_err(|e| e.to_string())?;
+            (Some(l), p)
+        } else {
+            match TcpListener::bind(("0.0.0.0", preferred_port)) {
+                Ok(l) => {
+                    l.set_nonblocking(true).map_err(|e| e.to_string())?;
+                    (Some(l), preferred_port)
+                }
+                Err(_) => (None, preferred_port),
+            }
+        };
+
+        write_registry(APP_ID, backend_port);
 
         let local_ip = detect_local_ipv4();
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(RwLock::new(SharedSnapshot::default()));
         let (event_tx, event_rx) = mpsc::channel();
+        let mut threads = Vec::new();
 
-        let bg_stop = Arc::clone(&stop);
-        let bg_shared = Arc::clone(&shared);
-        let thread = std::thread::Builder::new()
-            .name("lan-share-http".into())
-            .spawn(move || {
-                while !bg_stop.load(Ordering::Acquire) {
-                    match listener.accept() {
-                        Ok((stream, _)) => {
-                            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                            let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
-                            let shared_clone = Arc::clone(&bg_shared);
-                            let tx_clone = event_tx.clone();
-                            handle_connection(stream, &shared_clone, &tx_clone);
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(8));
-                        }
-                        Err(_) => {
-                            std::thread::sleep(Duration::from_millis(25));
-                        }
-                    }
-                }
-            })
-            .map_err(|e| format!("Failed to spawn local share thread: {e}"))?;
+        // Loopback backend thread for this app
+        {
+            let bg_stop = Arc::clone(&stop);
+            let bg_shared = Arc::clone(&shared);
+            let tx = event_tx.clone();
+            let t = std::thread::Builder::new()
+                .name("lan-share-develop-backend".into())
+                .spawn(move || {
+                    serve_loop(backend_listener, &bg_stop, &bg_shared, &tx, false);
+                })
+                .map_err(|e| format!("Failed to spawn backend thread: {e}"))?;
+            threads.push(t);
+        }
+
+        // Shared Hub listener thread (if we claimed preferred_port)
+        if let Some(hub_l) = hub_listener {
+            let bg_stop = Arc::clone(&stop);
+            let bg_shared = Arc::clone(&shared);
+            let tx = event_tx;
+            let t = std::thread::Builder::new()
+                .name("lan-share-hub".into())
+                .spawn(move || {
+                    serve_loop(hub_l, &bg_stop, &bg_shared, &tx, true);
+                })
+                .map_err(|e| format!("Failed to spawn hub thread: {e}"))?;
+            threads.push(t);
+        }
 
         Ok(Self {
-            port,
+            hub_port,
+            #[cfg(test)]
+            backend_port,
             local_ip,
             stop,
             shared,
             event_rx,
-            thread: Some(thread),
+            threads,
         })
     }
 
     pub fn url(&self) -> String {
-        format!("http://{}:{}/", self.local_ip, self.port)
+        format!("http://{}:{}/?app={APP_ID}", self.local_ip, self.hub_port)
     }
 
-#[cfg(test)]
+    #[cfg(test)]
     pub fn port(&self) -> u16 {
-        self.port
+        self.hub_port
+    }
+
+    #[cfg(test)]
+    pub fn backend_port(&self) -> u16 {
+        self.backend_port
     }
 
     pub fn publish_frame_jpeg(&self, jpeg: Vec<u8>, width: u32, height: u32) {
@@ -375,8 +478,33 @@ impl LanShareServer {
 impl Drop for LanShareServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.thread.take() {
+        remove_registry_if_self(APP_ID);
+        for handle in self.threads.drain(..) {
             let _ = handle.join();
+        }
+    }
+}
+
+fn serve_loop(
+    listener: TcpListener,
+    stop: &Arc<AtomicBool>,
+    shared: &Arc<RwLock<SharedSnapshot>>,
+    event_tx: &mpsc::Sender<LanInputEvent>,
+    is_hub: bool,
+) {
+    while !stop.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+                handle_connection(stream, shared, event_tx, is_hub);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
         }
     }
 }
@@ -435,24 +563,17 @@ fn read_http_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)
     Some((method, target, data[end..body_end].to_vec()))
 }
 
-fn handle_connection(
-    mut stream: TcpStream,
+fn handle_local_route(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+    body: &[u8],
     shared: &Arc<RwLock<SharedSnapshot>>,
     event_tx: &mpsc::Sender<LanInputEvent>,
 ) {
-    let Some((method, target, body)) = read_http_request(&mut stream) else {
-        return;
-    };
-    let path = target.split('?').next().unwrap_or(&target);
-
-    match (method.as_str(), path) {
-        ("GET", "/") | ("GET", "/index.html") => {
-            let _ = write_response(
-                &mut stream,
-                "200 OK",
-                "text/html; charset=utf-8",
-                VIEWER_HTML.as_bytes(),
-            );
+    match (method, path) {
+        ("GET", "/icon.png") => {
+            let _ = write_response(stream, "200 OK", "image/png", APP_ICON_PNG);
         }
         ("GET", "/api/state") => {
             let resp = shared
@@ -460,25 +581,25 @@ fn handle_connection(
                 .ok()
                 .and_then(|g| serde_json::to_vec(&g.state).ok())
                 .unwrap_or_else(|| b"{}".to_vec());
-            let _ = write_response(&mut stream, "200 OK", "application/json", &resp);
+            let _ = write_response(stream, "200 OK", "application/json", &resp);
         }
         ("GET", "/api/frame.jpg") => {
             let frame = shared.read().ok().and_then(|g| g.frame_jpeg.clone());
             if let Some(jpeg) = frame {
-                let _ = write_response(&mut stream, "200 OK", "image/jpeg", &jpeg);
+                let _ = write_response(stream, "200 OK", "image/jpeg", &jpeg);
             } else {
-                let _ = write_response(&mut stream, "204 No Content", "text/plain", b"");
+                let _ = write_response(stream, "204 No Content", "text/plain", b"");
             }
         }
         ("POST", "/api/events") => {
-            if let Ok(events) = serde_json::from_slice::<Vec<LanInputEvent>>(&body) {
+            if let Ok(events) = serde_json::from_slice::<Vec<LanInputEvent>>(body) {
                 for ev in events {
                     let _ = event_tx.send(ev);
                 }
-                let _ = write_response(&mut stream, "200 OK", "application/json", br#"{"ok":true}"#);
+                let _ = write_response(stream, "200 OK", "application/json", br#"{"ok":true}"#);
             } else {
                 let _ = write_response(
-                    &mut stream,
+                    stream,
                     "400 Bad Request",
                     "application/json",
                     br#"{"ok":false,"error":"invalid events json"}"#,
@@ -486,7 +607,132 @@ fn handle_connection(
             }
         }
         _ => {
-            let _ = write_response(&mut stream, "404 Not Found", "text/plain", b"Not Found");
+            let _ = write_response(stream, "404 Not Found", "text/plain", b"Not Found");
+        }
+    }
+}
+
+fn proxy_to_peer(
+    client: &mut TcpStream,
+    peer_app: &str,
+    method: &str,
+    sub_target: &str,
+    body: &[u8],
+) {
+    let Some(port) = read_registry_port(peer_app) else {
+        let _ = write_response(
+            client,
+            "503 Service Unavailable",
+            "application/json",
+            br#"{"ok":false,"error":"app offline"}"#,
+        );
+        return;
+    };
+    let Ok(mut upstream) = TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(250),
+    ) else {
+        let _ = write_response(
+            client,
+            "503 Service Unavailable",
+            "application/json",
+            br#"{"ok":false,"error":"app unreachable"}"#,
+        );
+        return;
+    };
+    let _ = upstream.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = upstream.set_write_timeout(Some(Duration::from_secs(2)));
+    let header = format!(
+        "{method} {sub_target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    if upstream.write_all(header.as_bytes()).is_err() || upstream.write_all(body).is_err() {
+        let _ = write_response(client, "502 Bad Gateway", "text/plain", b"Bad Gateway");
+        return;
+    }
+    let mut resp = Vec::new();
+    if upstream.read_to_end(&mut resp).is_ok() && !resp.is_empty() {
+        let _ = client.write_all(&resp);
+        let _ = client.flush();
+    } else {
+        let _ = write_response(client, "502 Bad Gateway", "text/plain", b"Bad Gateway");
+    }
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    shared: &Arc<RwLock<SharedSnapshot>>,
+    event_tx: &mpsc::Sender<LanInputEvent>,
+    is_hub: bool,
+) {
+    let Some((method, target, body)) = read_http_request(&mut stream) else {
+        return;
+    };
+    let path = target.split('?').next().unwrap_or(&target);
+
+    if !is_hub {
+        handle_local_route(&mut stream, &method, path, &body, shared, event_tx);
+        return;
+    }
+
+    match (method.as_str(), path) {
+        ("GET", "/") | ("GET", "/index.html") => {
+            let _ = write_response(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                HUB_HTML.as_bytes(),
+            );
+        }
+        ("GET", "/manifest.json") => {
+            let _ = write_response(
+                &mut stream,
+                "200 OK",
+                "application/manifest+json",
+                MANIFEST_JSON.as_bytes(),
+            );
+        }
+        ("GET", "/icon.png") => {
+            let _ = write_response(&mut stream, "200 OK", "image/png", APP_ICON_PNG);
+        }
+        ("GET", "/api/apps") => {
+            let apps = vec![
+                AppInfo {
+                    id: "develop",
+                    name: "Develop",
+                    online: APP_ID == "develop"
+                        || read_registry_port("develop").is_some_and(is_port_alive),
+                },
+                AppInfo {
+                    id: "pick",
+                    name: "Pick",
+                    online: APP_ID == "pick"
+                        || read_registry_port("pick").is_some_and(is_port_alive),
+                },
+            ];
+            let json = serde_json::to_vec(&apps).unwrap_or_else(|_| b"[]".to_vec());
+            let _ = write_response(&mut stream, "200 OK", "application/json", &json);
+        }
+        _ if path.starts_with("/develop/") => {
+            let sub = path.strip_prefix("/develop").unwrap_or("/");
+            if APP_ID == "develop" {
+                handle_local_route(&mut stream, &method, sub, &body, shared, event_tx);
+            } else {
+                let sub_target = target.strip_prefix("/develop").unwrap_or("/");
+                proxy_to_peer(&mut stream, "develop", &method, sub_target, &body);
+            }
+        }
+        _ if path.starts_with("/pick/") => {
+            let sub = path.strip_prefix("/pick").unwrap_or("/");
+            if APP_ID == "pick" {
+                handle_local_route(&mut stream, &method, sub, &body, shared, event_tx);
+            } else {
+                let sub_target = target.strip_prefix("/pick").unwrap_or("/");
+                proxy_to_peer(&mut stream, "pick", &method, sub_target, &body);
+            }
+        }
+        _ => {
+            handle_local_route(&mut stream, &method, path, &body, shared, event_tx);
         }
     }
 }
@@ -506,14 +752,35 @@ fn write_response(
     stream.flush()
 }
 
-const VIEWER_HTML: &str = r#"<!doctype html>
+const MANIFEST_JSON: &str = r##"{
+  "name": "RawSuite",
+  "short_name": "RawSuite",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#141416",
+  "theme_color": "#141416",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "256x256",
+      "type": "image/png"
+    }
+  ]
+}"##;
+
+const HUB_HTML: &str = r##"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>RawSuite: Develop â€” Fullscreen Share</title>
+<meta name="apple-mobile-web-app-title" content="RawSuite">
+<meta name="theme-color" content="#141416">
+<link id="favicon" rel="icon" type="image/png" href="/icon.png">
+<link id="apple-icon" rel="apple-touch-icon" sizes="256x256" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
+<title>RawSuite — Fullscreen Share</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -530,9 +797,30 @@ const VIEWER_HTML: &str = r#"<!doctype html>
     background: #141416;
   }
   #status {
-    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: #cbd5e1; font-size: 16px; pointer-events: none;
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    color: #cbd5e1; font-size: 15px; pointer-events: none;
   }
+  #status img { width: 72px; height: 72px; border-radius: 16px; }
+  #tabs {
+    position: fixed; top: calc(env(safe-area-inset-top, 6px) + 6px);
+    left: 50%; transform: translateX(-50%);
+    display: flex; gap: 4px; padding: 4px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    z-index: 20;
+  }
+  .tab {
+    display: flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 12px; border-radius: 999px;
+    border: none; background: transparent; color: #cbd5e1;
+    font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .tab img { width: 18px; height: 18px; border-radius: 4px; }
+  .tab.active { background: rgba(59, 130, 246, 0.85); color: #fff; }
+  .tab.offline { opacity: 0.4; }
   #kbd-btn {
     position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom, 8px) + 8px);
     width: 40px; height: 40px; border-radius: 999px;
@@ -540,7 +828,7 @@ const VIEWER_HTML: &str = r#"<!doctype html>
     background: rgba(15,23,42,0.55); color: #f8fafc;
     font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center;
     backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-    z-index: 10; cursor: pointer;
+    z-index: 20; cursor: pointer;
   }
   #kbd-input {
     position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0;
@@ -549,16 +837,37 @@ const VIEWER_HTML: &str = r#"<!doctype html>
 </style>
 </head>
 <body>
-  <img id="screen" draggable="false" alt="RawSuite: Develop fullscreen screenshare">
-  <div id="status">Connecting to RawSuite: Develop...</div>
+  <div id="tabs">
+    <button class="tab" data-app="develop" id="tab-develop">
+      <img src="/develop/icon.png" onerror="this.style.display='none'" alt="">
+      <span>Develop</span>
+    </button>
+    <button class="tab" data-app="pick" id="tab-pick">
+      <img src="/pick/icon.png" onerror="this.style.display='none'" alt="">
+      <span>Pick</span>
+    </button>
+  </div>
+  <img id="screen" draggable="false" alt="RawSuite fullscreen screenshare">
+  <div id="status">
+    <img id="status-logo" src="/icon.png" alt="RawSuite">
+    <span id="status-text">Connecting to RawSuite...</span>
+  </div>
   <button id="kbd-btn" title="Toggle Keyboard" aria-label="Toggle Keyboard">&#9000;</button>
   <input id="kbd-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <script>
 const screen = document.getElementById('screen');
 const statusEl = document.getElementById('status');
+const statusLogo = document.getElementById('status-logo');
+const statusText = document.getElementById('status-text');
 const kbdBtn = document.getElementById('kbd-btn');
 const kbdInput = document.getElementById('kbd-input');
+const tabDevelop = document.getElementById('tab-develop');
+const tabPick = document.getElementById('tab-pick');
+const favicon = document.getElementById('favicon');
+const appleIcon = document.getElementById('apple-icon');
 
+const params = new URLSearchParams(window.location.search);
+let currentApp = params.get('app') === 'pick' ? 'pick' : 'develop';
 let remoteW = 1280;
 let remoteH = 800;
 let lastSeq = -1;
@@ -568,6 +877,28 @@ let activePointers = new Map();
 let lastPinchDist = null;
 let fetchingFrame = false;
 
+function apiBase() { return '/' + currentApp; }
+
+function selectApp(app) {
+  currentApp = app;
+  lastSeq = -1;
+  queue = [];
+  tabDevelop.classList.toggle('active', app === 'develop');
+  tabPick.classList.toggle('active', app === 'pick');
+  const name = app === 'pick' ? 'RawSuite: Pick' : 'RawSuite: Develop';
+  document.title = name + ' — Fullscreen Share';
+  const iconUrl = '/' + app + '/icon.png';
+  favicon.href = iconUrl;
+  appleIcon.href = iconUrl;
+  statusLogo.src = iconUrl;
+  statusText.textContent = 'Connecting to ' + name + '...';
+  statusEl.classList.remove('hidden');
+  sendResize();
+}
+
+tabDevelop.addEventListener('click', (e) => { e.stopPropagation(); selectApp('develop'); });
+tabPick.addEventListener('click', (e) => { e.stopPropagation(); selectApp('pick'); });
+
 function enqueue(ev) {
   queue.push(ev);
   if (!flushing) flushQueue();
@@ -576,10 +907,11 @@ function enqueue(ev) {
 async function flushQueue() {
   if (flushing || queue.length === 0) return;
   flushing = true;
+  const base = apiBase();
   while (queue.length > 0) {
     const batch = queue.splice(0, 64);
     try {
-      await fetch('/api/events', {
+      await fetch(base + '/api/events', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(batch),
@@ -613,10 +945,7 @@ function mapCoords(clientX, clientY) {
   }
   const rx = ((clientX - rect.left - offX) / Math.max(1, drawW)) * remoteW;
   const ry = ((clientY - rect.top - offY) / Math.max(1, drawH)) * remoteH;
-  return [
-    Math.max(0, Math.min(remoteW, rx)),
-    Math.max(0, Math.min(remoteH, ry))
-  ];
+  return [Math.max(0, Math.min(remoteW, rx)), Math.max(0, Math.min(remoteH, ry))];
 }
 
 screen.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -668,7 +997,7 @@ function endPointer(e) {
 
 screen.addEventListener('pointerup', endPointer);
 screen.addEventListener('pointercancel', endPointer);
-screen.addEventListener('pointerleave', (e) => {
+screen.addEventListener('pointerleave', () => {
   if (activePointers.size === 0) enqueue({ type: 'pointer_gone' });
 });
 
@@ -700,23 +1029,36 @@ function forwardKey(e, pressed) {
 window.addEventListener('keydown', (e) => forwardKey(e, true));
 window.addEventListener('keyup', (e) => forwardKey(e, false));
 
-kbdBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  kbdInput.focus();
-});
-
+kbdBtn.addEventListener('click', (e) => { e.stopPropagation(); kbdInput.focus(); });
 kbdInput.addEventListener('input', () => {
   if (kbdInput.value) {
     enqueue({ type: 'text', text: kbdInput.value });
     kbdInput.value = '';
   }
 });
-
 window.addEventListener('resize', () => sendResize());
 
-async function pollLoop() {
+async function pollApps() {
   try {
-    const res = await fetch('/api/state', { cache: 'no-store' });
+    const res = await fetch('/api/apps', { cache: 'no-store' });
+    if (res.ok) {
+      const apps = await res.json();
+      const map = Object.fromEntries(apps.map(a => [a.id, !!a.online]));
+      tabDevelop.classList.toggle('offline', !map.develop);
+      tabPick.classList.toggle('offline', !map.pick);
+      if (!map[currentApp]) {
+        const alt = apps.find(a => a.online);
+        if (alt) selectApp(alt.id);
+      }
+    }
+  } catch (_) {}
+  setTimeout(pollApps, 2000);
+}
+
+async function pollLoop() {
+  const base = apiBase();
+  try {
+    const res = await fetch(base + '/api/state', { cache: 'no-store' });
     if (res.ok) {
       const s = await res.json();
       if (s.width > 0 && s.height > 0) {
@@ -726,8 +1068,9 @@ async function pollLoop() {
       if (s.has_image && s.frame_seq !== lastSeq && !fetchingFrame) {
         fetchingFrame = true;
         const seq = s.frame_seq;
-        const fres = await fetch('/api/frame.jpg?seq=' + seq, { cache: 'no-store' });
-        if (fres.ok) {
+        const appAtStart = currentApp;
+        const fres = await fetch(base + '/api/frame.jpg?seq=' + seq, { cache: 'no-store' });
+        if (fres.ok && currentApp === appAtStart) {
           const blob = await fres.blob();
           const url = URL.createObjectURL(blob);
           const prev = screen.dataset.blobUrl;
@@ -748,12 +1091,13 @@ async function pollLoop() {
   setTimeout(pollLoop, 33);
 }
 
-sendResize();
+selectApp(currentApp);
+pollApps();
 pollLoop();
 </script>
 </body>
 </html>
-"#;
+"##;
 
 pub struct LanShareRenderer {
     pub ctx: egui::Context,
@@ -869,9 +1213,7 @@ impl LanShareRenderer {
         full_output: egui::FullOutput,
     ) -> Option<Vec<u8>> {
         let textures_delta = full_output.textures_delta;
-        let clipped_primitives = self
-            .ctx
-            .tessellate(full_output.shapes, 1.0);
+        let clipped_primitives = self.ctx.tessellate(full_output.shapes, 1.0);
         let screen_descriptor = ScreenDescriptor {
             size_in_pixels: [self.width, self.height],
             pixels_per_point: 1.0,
@@ -1005,9 +1347,10 @@ mod tests {
     }
 
     #[test]
-    fn server_serves_html_state_and_receives_batched_events() {
+    fn server_serves_hub_icons_manifest_and_batched_events() {
         let server = LanShareServer::start(0).expect("start server");
         let port = server.port();
+        assert!(server.backend_port() > 0);
         server.publish_frame_jpeg(vec![0xFF, 0xD8, 0xFF, 0xD9], 1024, 768);
 
         let http_call = |req: &str| {
@@ -1020,21 +1363,32 @@ mod tests {
 
         let index = http_call("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(index.starts_with("HTTP/1.1 200 OK"));
-        assert!(index.contains("RawSuite: Develop"));
+        assert!(index.contains("apple-touch-icon"));
+        assert!(index.contains("/manifest.json"));
+        assert!(index.contains("tab-develop"));
+        assert!(index.contains("tab-pick"));
 
-        let state = http_call("GET /api/state HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let manifest = http_call("GET /manifest.json HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(manifest.contains("\"display\": \"standalone\""));
+
+        let icon = http_call("GET /develop/icon.png HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(icon.starts_with("HTTP/1.1 200 OK"));
+        assert!(icon.contains("Content-Type: image/png"));
+
+        let state = http_call("GET /develop/api/state HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(state.contains("\"width\":1024"));
-        assert!(state.contains("\"height\":768"));
         assert!(state.contains("\"frame_seq\":1"));
+
+        let apps = http_call("GET /api/apps HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(apps.contains("\"id\":\"develop\""));
 
         let body = r#"[{"type":"pointer_move","x":42.5,"y":10.0},{"type":"resize","width":1366,"height":1024}]"#;
         let post = format!(
-            "POST /api/events HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /develop/api/events HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         let resp = http_call(&post);
         assert!(resp.contains("\"ok\":true"));
-        let drained = server.drain_events();
-        assert_eq!(drained.len(), 2);
+        assert_eq!(server.drain_events().len(), 2);
     }
 }
