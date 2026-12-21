@@ -117,6 +117,7 @@ impl RawSuiteDevelopApp {
                 self.ui_state.fullscreen_panels.controls_pos = Some(new_pos);
                 self.ui_state_dirty = true;
             }
+            let was_collapsed = self.ui_state.fullscreen_panels.controls_collapsed;
             let new_collapsed = ir.inner.is_none();
             if self.ui_state.fullscreen_panels.controls_collapsed != new_collapsed {
                 self.ui_state.fullscreen_panels.controls_collapsed = new_collapsed;
@@ -124,8 +125,10 @@ impl RawSuiteDevelopApp {
             }
             if new_collapsed {
                 // Re-open Controls by clicking anywhere on the collapsed title bar,
-                // not just the collapse arrow.
-                if collapsed_title_bar_clicked(ctx, rect, ir.response.dragged()) {
+                // not just the collapse arrow — only if it was already collapsed at
+                // the start of the frame so collapsing with animation_time=0 doesn't
+                // immediately re-open on the same click.
+                if was_collapsed && collapsed_title_bar_clicked(ctx, rect, ir.response.dragged()) {
                     expand_collapsed_window(ctx, controls_id);
                     self.ui_state.fullscreen_panels.controls_collapsed = false;
                     self.ui_state_dirty = true;
@@ -601,14 +604,20 @@ fn show_persisted_fullscreen_window(
             state.pos = Some(new_pos);
             changed = true;
         }
+        let was_collapsed = state.collapsed;
         let new_collapsed = ir.inner.is_none();
         if state.collapsed != new_collapsed {
             state.collapsed = new_collapsed;
             changed = true;
         }
-        if new_collapsed && collapsed_title_bar_clicked(ctx, rect, ir.response.dragged()) {
+        if was_collapsed
+            && new_collapsed
+            && collapsed_title_bar_clicked(ctx, rect, ir.response.dragged())
+        {
             // Re-open the panel by clicking anywhere on the collapsed title bar,
-            // not just the collapse arrow.
+            // not just the collapse arrow — only if it was already collapsed at
+            // the start of the frame so collapsing with animation_time=0 doesn't
+            // immediately re-open on the same click.
             expand_collapsed_window(ctx, window_id);
             state.collapsed = false;
             changed = true;

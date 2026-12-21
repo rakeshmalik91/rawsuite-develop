@@ -927,16 +927,16 @@ fn handle_connection(
         ("GET", "/api/apps") => {
             let apps = vec![
                 AppInfo {
-                    id: "develop",
-                    name: "Develop",
-                    online: APP_ID == "develop"
-                        || read_registry_port("develop").is_some_and(is_port_alive),
-                },
-                AppInfo {
                     id: "pick",
                     name: "Pick",
                     online: APP_ID == "pick"
                         || read_registry_port("pick").is_some_and(is_port_alive),
+                },
+                AppInfo {
+                    id: "develop",
+                    name: "Develop",
+                    online: APP_ID == "develop"
+                        || read_registry_port("develop").is_some_and(is_port_alive),
                 },
             ];
             let json = serde_json::to_vec(&apps).unwrap_or_else(|_| b"[]".to_vec());
@@ -1083,13 +1083,13 @@ const HUB_HTML: &str = r##"<!doctype html>
 </head>
 <body>
   <div id="tabs">
-    <button class="tab" data-app="develop" id="tab-develop">
-      <img src="/develop/icon.png?v=2" onerror="this.style.display='none'" alt="">
-      <span>Develop</span>
-    </button>
     <button class="tab" data-app="pick" id="tab-pick">
       <img src="/pick/icon.png?v=2" onerror="this.style.display='none'" alt="">
       <span>Pick</span>
+    </button>
+    <button class="tab" data-app="develop" id="tab-develop">
+      <img src="/develop/icon.png?v=2" onerror="this.style.display='none'" alt="">
+      <span>Develop</span>
     </button>
   </div>
   <canvas id="screen"></canvas>

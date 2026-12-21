@@ -16,7 +16,7 @@ RawSuite: Develop and RawSuite: Pick include a built-in **Local Network Fullscre
 Both **RawSuite: Develop** and **RawSuite: Pick** share a single port (`7878`):
 
 - Each app runs a loopback backend on `127.0.0.1:0` and registers itself in `~/.rawsuite-lan-share/<app>.json`.
-- Whichever app binds `0.0.0.0:7878` acts as the **unified Hub**, serving the floating **Develop | Pick** tab switcher at the top of the viewer.
+- Whichever app binds `0.0.0.0:7878` acts as the **unified Hub**, serving the floating **Pick | Develop** tab switcher at the top of the viewer.
 - Requests to `/develop/*` and `/pick/*` are handled locally or transparently proxied over loopback to the peer app.
 - If only one app is sharing, the tab switcher automatically highlights the online app.
 

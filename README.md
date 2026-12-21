@@ -75,7 +75,7 @@ cargo run --release -p rawsuite-develop-cli -- render photo.arw --out photo_edit
 - [AI Models & Benchmarks (2026-12-13)](docs/benchmarks/2026-12-13-ai-models-benchmark.md)
 - [Local Network Fullscreen Share](docs/local-share.md)
 - [Packaging & Releases](docs/releasing.md)
-- [Project Webpage (GitHub Pages)](github.io/index.html)
+- [Project Webpage (GitHub Pages)](https://rakeshmalik91.github.io/rawsuite-develop/)
 
 ## Authors
 
