@@ -703,8 +703,8 @@ pub struct RawSuiteDevelopApp {
     dragging_split: bool,
     compare_left_layer_ids: HashSet<u64>,
     lan_share: Option<lan_share::LanShareServer>,
+    lan_share_renderer: Option<lan_share::LanShareRenderer>,
     lan_share_status: String,
-    lan_share_last_frame_at: Instant,
     lan_share_dirty: bool,
     swipe_accum_x: f32,
     swipe_triggered: bool,
@@ -1030,8 +1030,8 @@ impl RawSuiteDevelopApp {
             dragging_split: false,
             compare_left_layer_ids: HashSet::new(),
             lan_share: None,
+            lan_share_renderer: None,
             lan_share_status: String::new(),
-            lan_share_last_frame_at: Instant::now() - Duration::from_secs(10),
             lan_share_dirty: false,
             swipe_accum_x: 0.0,
             swipe_triggered: false,
@@ -3306,104 +3306,135 @@ impl RawSuiteDevelopApp {
 }
 
 impl RawSuiteDevelopApp {
-    fn poll_lan_share(&mut self) {
-        let actions = match &self.lan_share {
-            Some(server) => server.drain_actions(),
-            None => return,
+    fn poll_lan_share(&mut self, desktop_ctx: &egui::Context) {
+        let Some(server) = self.lan_share.take() else {
+            self.lan_share_renderer = None;
+            return;
         };
-        for action in actions {
-            match action {
-                lan_share::LanAction::Prev => self.step_selection(-1),
-                lan_share::LanAction::Next => self.step_selection(1),
-                lan_share::LanAction::ToggleCompare => {
-                    self.ui_state.view_mode = match self.ui_state.view_mode {
-                        UiViewMode::Develop => UiViewMode::SplitCompare,
-                        UiViewMode::SplitCompare => UiViewMode::Develop,
-                    };
-                    self.ui_state_dirty = true;
-                    if let Some(loaded) = &mut self.loaded {
-                        loaded.dirty_gpu = true;
-                    }
-                }
-                lan_share::LanAction::Undo => self.undo(),
-                lan_share::LanAction::Redo => self.redo(),
-                lan_share::LanAction::FitToScreen => {
-                    self.ui_state.fit_to_screen = true;
-                    self.pan = Vec2::ZERO;
-                    self.ui_state_dirty = true;
-                }
-                lan_share::LanAction::ToggleClipping => {
-                    self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
-                    self.ui_state_dirty = true;
-                    if let Some(loaded) = &mut self.loaded {
-                        loaded.dirty_gpu = true;
-                    }
-                }
-                lan_share::LanAction::ToggleFocusPeaking => {
-                    self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
-                    self.ui_state_dirty = true;
-                    if let Some(loaded) = &mut self.loaded {
-                        loaded.dirty_gpu = true;
-                    }
-                }
-                lan_share::LanAction::ToggleFocusPoint => {
-                    self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
-                    self.ui_state_dirty = true;
-                }
-                lan_share::LanAction::SaveSidecar => self.save_current_sidecars(),
-            }
+        if self.show_splash {
+            self.lan_share = Some(server);
+            return;
         }
-
-        let filename = self
-            .selected_idx
-            .and_then(|i| self.filmstrip.get(i))
-            .map(|item| item.filename.clone())
-            .or_else(|| {
-                self.loaded
-                    .as_ref()
-                    .and_then(|l| l.path.file_name())
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "No image loaded".to_string());
-        let state = lan_share::LanShareState {
-            filename,
-            index: self.selected_idx.unwrap_or(0),
-            total: self.filmstrip.len(),
-            compare_mode: self.ui_state.view_mode == UiViewMode::SplitCompare,
-            can_undo: self.history.can_undo(),
-            can_redo: self.history.can_redo(),
-            clipping_overlay: self.ui_state.clipping_overlay,
-            focus_peaking: self.ui_state.focus_peaking,
-            show_focus_point: self.ui_state.show_focus_point,
-            frame_seq: 0,
-            has_image: self.loaded.is_some(),
+        let Some(gpu_ctx) = self.gpu_ctx.clone() else {
+            self.lan_share = Some(server);
+            return;
         };
-        if let Some(server) = &self.lan_share {
-            server.update_state(state);
-        }
 
-        if self.lan_share_dirty
-            && self.lan_share_last_frame_at.elapsed() >= Duration::from_millis(200)
-            && let (Some(server), Some(ctx), Some(loaded)) =
-                (&self.lan_share, &self.gpu_ctx, &self.loaded)
-            && let Ok(rgba) = rawsuite_develop_gpu::readback_rgba8(
-                ctx,
-                &loaded.output_tex,
-                loaded.proxy_w,
-                loaded.proxy_h,
+        let mut remote = self.lan_share_renderer.take().unwrap_or_else(|| {
+            lan_share::LanShareRenderer::new(
+                &gpu_ctx,
+                lan_share::DEFAULT_REMOTE_WIDTH,
+                lan_share::DEFAULT_REMOTE_HEIGHT,
             )
-            && let Ok(jpeg) = rawsuite_develop_io::encode_rgba_jpeg_bytes(
-                loaded.proxy_w,
-                loaded.proxy_h,
-                &rgba,
-                1600,
-                82,
-            )
+        });
+
+        let raw_events = server.drain_events();
+        let has_events = !raw_events.is_empty();
+        let (egui_events, resize) =
+            lan_share::convert_remote_events(&raw_events, &mut remote.modifiers);
+        if let Some([w, h]) = resize
+            && remote.resize_if_needed(&gpu_ctx.device, w, h)
         {
-            server.publish_frame_jpeg(jpeg);
-            self.lan_share_last_frame_at = Instant::now();
+            self.lan_share_dirty = true;
+        }
+
+        let elapsed = remote.last_rendered_at.elapsed();
+        let should_render = (has_events || self.lan_share_dirty)
+            && elapsed >= Duration::from_millis(33)
+            || elapsed >= Duration::from_millis(400);
+
+        if should_render {
+            if let Some(loaded) = &self.loaded {
+                remote.ensure_image_textures(
+                    &gpu_ctx.device,
+                    &loaded.path,
+                    loaded.proxy_w,
+                    loaded.proxy_h,
+                    &loaded.output_tex,
+                    loaded._before_tex.as_ref(),
+                );
+            } else {
+                remote.clear_image_textures();
+            }
+
+            let canvas_bg = match self.settings.backdrop {
+                BackdropMode::Dark => Color32::from_rgb(0x26, 0x26, 0x26),
+                BackdropMode::Neutral18Gray => Color32::from_rgb(0x77, 0x77, 0x77),
+                BackdropMode::Light => Color32::from_rgb(0xD8, 0xD8, 0xD8),
+            };
+            let prev_fullscreen = self.is_fullscreen;
+            self.is_fullscreen = true;
+            std::mem::swap(&mut self.icons, &mut remote.icons);
+            std::mem::swap(&mut self.splash_logo, &mut remote.splash_logo);
+            std::mem::swap(
+                &mut self.mask_overlay_texture,
+                &mut remote.mask_overlay_texture,
+            );
+            std::mem::swap(&mut self.mask_overlay_key, &mut remote.mask_overlay_key);
+
+            let (prev_tex, prev_before_tex) = if let Some(loaded) = &mut self.loaded {
+                let pt = loaded.egui_tex_id.take();
+                let pb = loaded.egui_before_tex_id.take();
+                loaded.egui_tex_id = remote.tex_id;
+                loaded.egui_before_tex_id = remote.before_tex_id;
+                (Some(pt), Some(pb))
+            } else {
+                (None, None)
+            };
+
+            let mut raw_input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    Pos2::ZERO,
+                    Vec2::new(remote.width as f32, remote.height as f32),
+                )),
+                events: egui_events,
+                ..Default::default()
+            };
+            raw_input.viewports.insert(
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    native_pixels_per_point: Some(1.0),
+                    ..Default::default()
+                },
+            );
+
+            let remote_ctx = remote.ctx.clone();
+            let full_output = remote_ctx.run_ui(raw_input, |ui| {
+                self.handle_shortcuts(&remote_ctx);
+                self.run_gpu_if_dirty();
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(canvas_bg))
+                    .show(ui, |ui| {
+                        self.render_viewport(ui);
+                    });
+                self.render_fullscreen_overlays(&remote_ctx);
+            });
+
+            if let (Some(loaded), Some(pt), Some(pb)) =
+                (&mut self.loaded, prev_tex, prev_before_tex)
+            {
+                loaded.egui_tex_id = pt;
+                loaded.egui_before_tex_id = pb;
+            }
+            std::mem::swap(&mut self.mask_overlay_key, &mut remote.mask_overlay_key);
+            std::mem::swap(
+                &mut self.mask_overlay_texture,
+                &mut remote.mask_overlay_texture,
+            );
+            std::mem::swap(&mut self.splash_logo, &mut remote.splash_logo);
+            std::mem::swap(&mut self.icons, &mut remote.icons);
+            self.is_fullscreen = prev_fullscreen;
+
+            if let Some(jpeg) = remote.render_and_encode_jpeg(&gpu_ctx, full_output) {
+                server.publish_frame_jpeg(jpeg, remote.width, remote.height);
+            }
+            remote.last_rendered_at = Instant::now();
             self.lan_share_dirty = false;
         }
+
+        desktop_ctx.request_repaint_after(Duration::from_millis(33));
+        self.lan_share_renderer = Some(remote);
+        self.lan_share = Some(server);
     }
 
     fn poll_ipc_commands(&mut self, ctx: &egui::Context) {
@@ -3607,7 +3638,7 @@ impl eframe::App for RawSuiteDevelopApp {
             tray.update(&ctx);
         }
         self.poll_ipc_commands(&ctx);
-        self.poll_lan_share();
+        self.poll_lan_share(&ctx);
         self.poll_folder_updates();
         self.poll_decode_responses();
         self.poll_ai_responses();
@@ -4256,6 +4287,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         if self.lan_share.is_some() {
                                                             if ui.button("Stop Sharing").clicked() {
                                                                 self.lan_share = None;
+                                                                self.lan_share_renderer = None;
                                                                 self.lan_share_status =
                                                                     "Stopped.".to_string();
                                                             }
