@@ -13,6 +13,7 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 - **AI Denoise & AI Sharpen**: Local ONNX Runtime (DirectML GPU with automatic CPU fallback) with Auto Mode, `SCUNet GAN` / `SCUNet PSNR` / `NAFNet SIDD` / `Ivme-Denoise-v1` denoise, and `Fast Deconvolution` / `NAFNet` / `Restormer` sharpen.
 - **Crop, Cage Transform & Viewport**: Interactive crop, visual Cage Transform (scale/shear/rotate), minimap, before/after split compare, focus peaking (`K`), clipping (`J`), EXIF/metadata inspector, and fullscreen (`F11`).
 - **Batch Export & Interop**: Parallel full-resolution export (with sequential AI denoise/sharpen) to JPEG, PNG, 16-bit TIFF, or 16-bit linear DNG, `.xmp` sidecar interop, and `.rawsuite-develop.json` persistence.
+- **Local Network Fullscreen Share**: Built-in LAN web share (unified port `7878` with RawSuite: Pick) mirroring the full interactive fullscreen UI to iPad/tablet browsers with touch, pinch-zoom, and Apple Pencil support while keeping the desktop in windowed mode.
 
 ## Screenshots
 
@@ -72,7 +73,9 @@ cargo run --release -p rawsuite-develop-cli -- render photo.arw --out photo_edit
 - [CLI & Export](docs/cli-and-export.md)
 - [Persistence & Interop](docs/persistence-and-interop.md)
 - [AI Models & Benchmarks (2026-12-13)](docs/benchmarks/2026-12-13-ai-models-benchmark.md)
+- [Local Network Fullscreen Share](docs/local-share.md)
 - [Packaging & Releases](docs/releasing.md)
+- [Project Webpage (GitHub Pages)](github.io/index.html)
 
 ## Authors
 
