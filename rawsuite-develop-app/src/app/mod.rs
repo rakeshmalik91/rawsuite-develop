@@ -857,6 +857,22 @@ pub struct RawSuiteDevelopApp {
     toast: Option<Toast>,
 }
 
+fn paths_match(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        a.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 impl RawSuiteDevelopApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -1193,7 +1209,7 @@ impl RawSuiteDevelopApp {
             .ui_state
             .open_folders
             .iter()
-            .filter(|p| p.is_dir())
+            .filter(|p| !p.as_os_str().is_empty())
             .cloned()
             .collect();
         let saved_tab_idx = self.ui_state.active_tab_index;
@@ -1207,11 +1223,15 @@ impl RawSuiteDevelopApp {
 
         if !saved_folders.is_empty() {
             for (i, folder) in saved_folders.iter().enumerate() {
-                let canon = folder.canonicalize().unwrap_or_else(|_| folder.clone());
                 let pref = saved_tab_files
-                    .get(&canon)
-                    .or_else(|| saved_tab_files.get(folder))
+                    .get(folder)
                     .cloned()
+                    .or_else(|| {
+                        saved_tab_files
+                            .iter()
+                            .find(|(k, _)| paths_match(k, folder))
+                            .map(|(_, v)| v.clone())
+                    })
                     .or_else(|| {
                         if Some(folder) == saved_folder.as_ref() {
                             saved_active.clone()
@@ -1223,12 +1243,12 @@ impl RawSuiteDevelopApp {
             }
             let target = saved_tab_idx.min(self.tabs.len().saturating_sub(1));
             self.activate_tab(target);
-        } else if let Some(folder) = saved_folder.filter(|p| p.is_dir()) {
+        } else if let Some(folder) = saved_folder.filter(|p| !p.as_os_str().is_empty()) {
             self.open_folder(&folder, saved_active.as_deref());
         } else if !saved_files.is_empty() {
             let existing: Vec<PathBuf> = saved_files
                 .into_iter()
-                .filter(|p| p.is_file() && is_supported_image(p))
+                .filter(|p| is_supported_image(p))
                 .collect();
             if !existing.is_empty() {
                 self.open_file_list(existing, saved_active.as_deref());
@@ -1307,14 +1327,12 @@ impl RawSuiteDevelopApp {
     }
 
     fn open_folder_tab(&mut self, folder: &Path, preferred_file: Option<&Path>, activate: bool) {
-        let canon = folder
-            .canonicalize()
-            .unwrap_or_else(|_| folder.to_path_buf());
-        // Check active tab first, then inactive tabs
+        // Compare paths lexically to avoid blocking the UI thread on
+        // canonicalize() when a folder resides on a sleeping external drive.
         let active_matches = self
             .current_folder
             .as_ref()
-            .is_some_and(|p| p == folder || p.canonicalize().ok() == Some(canon.clone()));
+            .is_some_and(|p| paths_match(p, folder));
         if active_matches {
             if activate {
                 if let Some(pref) = preferred_file
@@ -1335,7 +1353,7 @@ impl RawSuiteDevelopApp {
             let matches = t
                 .folder
                 .as_ref()
-                .is_some_and(|p| p == folder || p.canonicalize().ok() == Some(canon.clone()));
+                .is_some_and(|p| paths_match(p, folder));
             matches.then_some(i)
         }) {
             if activate {
@@ -1397,16 +1415,17 @@ impl RawSuiteDevelopApp {
     ) {
         self.scroll_folder_tree_to_active = true;
         if !self.is_folder_scanning {
-            let same_folder = self.current_folder.as_ref().is_some_and(|cur| {
-                cur == folder || cur.canonicalize().ok() == folder.canonicalize().ok()
-            });
+            let same_folder = self
+                .current_folder
+                .as_ref()
+                .is_some_and(|cur| paths_match(cur, folder));
             if same_folder {
                 if let Some(pref) = preferred_file {
-                    let pref_canon = pref.canonicalize().ok();
-                    if let Some(idx) = self.filmstrip.iter().position(|it| {
-                        it.path == pref
-                            || (pref_canon.is_some() && it.path.canonicalize().ok() == pref_canon)
-                    }) {
+                    if let Some(idx) = self
+                        .filmstrip
+                        .iter()
+                        .position(|it| paths_match(&it.path, pref))
+                    {
                         self.select_index(idx);
                         return;
                     }
@@ -3866,7 +3885,10 @@ impl eframe::App for RawSuiteDevelopApp {
                 self.render_splash_overlay(ui);
                 return;
             }
-            if self.splash_started_at.elapsed() < SPLASH_MIN_DURATION || self.is_loading {
+            if self.splash_started_at.elapsed() < SPLASH_MIN_DURATION
+                || self.is_loading
+                || self.is_folder_scanning
+            {
                 self.render_splash_overlay(ui);
                 if self.show_splash {
                     return;

@@ -2193,6 +2193,8 @@ impl RawSuiteDevelopApp {
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(egui::Margin::symmetric(6, 3))
                     .show(ui, |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        ui.set_min_width(96.0);
                         ui.menu_button(
                             (
                                 self.icons.image("layers", 13.0, Color32::WHITE),

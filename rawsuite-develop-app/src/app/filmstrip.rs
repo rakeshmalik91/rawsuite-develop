@@ -456,14 +456,24 @@ impl RawSuiteDevelopApp {
         ctx.request_repaint_after(Duration::from_millis(16));
 
         let progress = (elapsed.as_secs_f32() / SPLASH_MIN_DURATION.as_secs_f32()).clamp(0.0, 1.0);
-        let stage = if progress < 0.35 {
-            "Initializing wgpu compute pipeline..."
+        let stage: std::borrow::Cow<'_, str> = if progress < 0.35 {
+            std::borrow::Cow::Borrowed("Initializing wgpu compute pipeline...")
         } else if progress < 0.72 {
-            "Preparing scene-referred color & tile engine..."
+            std::borrow::Cow::Borrowed("Preparing scene-referred color & tile engine...")
+        } else if self.is_folder_scanning {
+            std::borrow::Cow::Owned(match &self.scanning_folder_name {
+                Some(name) => format!("Opening \"{name}\" (waiting for drive)..."),
+                None => "Opening last folder (waiting for drive)...".to_string(),
+            })
+        } else if self.is_folder_scanning {
+            std::borrow::Cow::Owned(match &self.scanning_folder_name {
+                Some(name) => format!("Opening \"{name}\" (waiting for drive)..."),
+                None => "Opening last folder (waiting for drive)...".to_string(),
+            })
         } else if self.is_loading {
-            "Decoding initial RAW proxy..."
+            std::borrow::Cow::Borrowed("Decoding initial RAW proxy...")
         } else {
-            "Ready — launching darkroom workspace"
+            std::borrow::Cow::Borrowed("Ready — launching darkroom workspace")
         };
 
         let dismiss_key = ctx.input(|i| {
@@ -530,17 +540,19 @@ impl RawSuiteDevelopApp {
                                     .color(Color32::from_rgb(251, 191, 36)),
                             );
                             ui.add_space(18.0);
-                            let bar = egui::ProgressBar::new(if self.is_loading {
+                            let waiting = self.is_loading || self.is_folder_scanning;
+                            let bar = egui::ProgressBar::new(if waiting {
                                 progress.min(0.88)
                             } else {
                                 progress
                             })
+                            .animate(waiting)
                             .desired_width(360.0)
                             .fill(Color32::from_rgb(245, 158, 11));
                             ui.add(bar);
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(stage)
+                                RichText::new(stage.as_ref())
                                     .size(12.0)
                                     .color(Color32::from_rgb(156, 163, 175)),
                             );
