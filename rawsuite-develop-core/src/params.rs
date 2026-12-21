@@ -1173,6 +1173,8 @@ pub struct UiState {
     pub filmstrip_height: f32,
     #[serde(default)]
     pub fullscreen_panels: FullscreenPanelsState,
+    #[serde(default)]
+    pub fullscreen_panels_by_screen: std::collections::BTreeMap<String, FullscreenPanelsState>,
 
     // Collapsible sections
     #[serde(default = "default_true")]
@@ -1261,6 +1263,7 @@ impl Default for UiState {
             show_filmstrip: true,
             filmstrip_height: default_filmstrip_height(),
             fullscreen_panels: FullscreenPanelsState::default(),
+            fullscreen_panels_by_screen: std::collections::BTreeMap::new(),
             folders_open: true,
             folder_tree_height: default_folder_tree_height(),
             presets_open: true,

@@ -706,6 +706,8 @@ pub struct RawSuiteDevelopApp {
     lan_share_renderer: Option<lan_share::LanShareRenderer>,
     lan_share_status: String,
     lan_share_dirty: bool,
+    in_lan_share_pass: bool,
+    active_fullscreen_screen_key: Option<String>,
     swipe_accum_x: f32,
     swipe_triggered: bool,
     last_wheel_swipe_at: Instant,
@@ -1033,6 +1035,8 @@ impl RawSuiteDevelopApp {
             lan_share_renderer: None,
             lan_share_status: String::new(),
             lan_share_dirty: false,
+            in_lan_share_pass: false,
+            active_fullscreen_screen_key: None,
             swipe_accum_x: 0.0,
             swipe_triggered: false,
             last_wheel_swipe_at: Instant::now(),
@@ -3402,6 +3406,8 @@ impl RawSuiteDevelopApp {
             );
 
             let remote_ctx = remote.ctx.clone();
+            let prev_in_lan_share = self.in_lan_share_pass;
+            self.in_lan_share_pass = true;
             let full_output = remote_ctx.run_ui(raw_input, |ui| {
                 self.handle_shortcuts(&remote_ctx);
                 self.run_gpu_if_dirty();
@@ -3414,6 +3420,7 @@ impl RawSuiteDevelopApp {
                     });
                 self.render_fullscreen_overlays(&remote_ctx);
             });
+            self.in_lan_share_pass = prev_in_lan_share;
 
             if let (Some(loaded), Some(pt), Some(pb)) =
                 (&mut self.loaded, prev_tex, prev_before_tex)
