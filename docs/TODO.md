@@ -7,6 +7,17 @@
 
 ---
 
+### 22-12-2026
+
+- [ ] Pick app (ensure bugs dont exist in develop app too): 
+	- [ ] BUG: To disable Open in RawSuite-Develop buttons for files not supported by RawSuite-Develop app
+	- [ ] BUG: after export, the folder doesnt refresh properly, image is visible in thumbnail list, but not able to navigate to it
+	- [ ] BUG: on refresh by F5, navigates to first image. try keeping same selection, unless selected file is missing
+	- [ ] procreate file support added. but it should show actual dimensions instead of quick look image dimensions. export should also render full resolution instead of quick look. add tests also using resources/test-images/Deer.procreate
+	- [ ] Allow selecting multiple photos and trigger multi-compare
+- [ ] Develop app:
+  - [ ] BUG: copy/paste settings isnt copying denoise/sharpen. verify everything being copied
+
 ### 19-12-2026
 
 - [x] make app hostabable on a local network that shares the app screen in fullscreen mode, to be accessible from ipad like touch devices from browser. i.e. app windowed mode will be visible on desktop as it is and fullscreen mode will be share over local network.
