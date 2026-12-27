@@ -705,17 +705,15 @@ impl RawSuiteDevelopApp {
             ui.strong("Copy / Paste");
             ui.horizontal(|ui| {
                 if ui.button("Copy Settings").clicked() {
-                    self.clipboard_develop = Some(self.doc.develop.clone());
-                    self.show_toast("Copied develop settings", false);
+                    self.copy_develop_settings();
                 }
                 let can_paste = self.clipboard_develop.is_some();
                 if ui
                     .add_enabled(can_paste, egui::Button::new("Paste"))
                     .clicked()
-                    && let Some(clip) = self.clipboard_develop.clone() {
-                        self.doc.develop = clip;
-                        self.mark_dirty_and_push_history(None);
-                    }
+                {
+                    self.paste_develop_settings();
+                }
             });
 
             ui.add_space(8.0);

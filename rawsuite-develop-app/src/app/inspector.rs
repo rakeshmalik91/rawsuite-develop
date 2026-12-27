@@ -2000,7 +2000,11 @@ impl RawSuiteDevelopApp {
 
             let is_renaming = self.renaming_layer_id == Some(id);
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut enabled, "").changed() {
+                if ui
+                    .checkbox(&mut enabled, "")
+                    .on_hover_text("Apply this layer to image (does not change which layer is being edited)")
+                    .changed()
+                {
                     self.doc.layers[idx].enabled = enabled;
                     if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
                         ai.enabled = enabled;
@@ -2033,14 +2037,35 @@ impl RawSuiteDevelopApp {
                         self.renaming_layer_id = None;
                     }
                 } else {
+                    let label_text = if selected {
+                        RichText::new(&label).color(Color32::WHITE).strong()
+                    } else if enabled {
+                        RichText::new(&label)
+                    } else {
+                        RichText::new(&label).weak()
+                    };
                     let btn = if selected {
-                        egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
+                        egui::Button::new(label_text)
                             .fill(Color32::from_rgb(37, 99, 235))
                     } else {
-                        egui::Button::new(&label)
+                        egui::Button::new(label_text)
                     };
-                    if ui.add(btn).clicked() {
+                    if ui
+                        .add(btn)
+                        .on_hover_text("Click to select this layer for editing")
+                        .clicked()
+                    {
                         self.selected_layer_id = Some(id);
+                    }
+                    if selected {
+                        ui.label(
+                            RichText::new("EDIT")
+                                .size(9.5)
+                                .strong()
+                                .color(Color32::WHITE)
+                                .background_color(Color32::from_rgb(29, 78, 216)),
+                        )
+                        .on_hover_text("Sliders below edit this layer");
                     }
                 }
                 let badge_color = if self.doc.layers[idx].mask_ids.is_empty() {
@@ -2106,6 +2131,25 @@ impl RawSuiteDevelopApp {
             });
         }
 
+        if let Some(idx) = self.selected_layer_index() {
+            let active = &self.doc.layers[idx];
+            if !active.enabled {
+                ui.label(
+                    RichText::new(format!(
+                        "Editing \"{}\" (unchecked — not applied to preview)",
+                        active.label
+                    ))
+                    .size(10.5)
+                    .color(Color32::from_rgb(251, 191, 36)),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!("Editing: {}  ·  checkbox = apply", active.label))
+                        .size(10.5)
+                        .weak(),
+                );
+            }
+        }
         if toggle_changed {
             self.sync_legacy_from_layers();
             self.mark_dirty_and_push_history_labeled(None, Some("Toggle Layer"));
@@ -2451,7 +2495,11 @@ impl RawSuiteDevelopApp {
             )
             .show_header(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.checkbox(&mut enabled, "").changed() {
+                    if ui
+                        .checkbox(&mut enabled, "")
+                        .on_hover_text("Apply this mask to the selected layer (does not change which mask is being edited)")
+                        .changed()
+                    {
                         if let Some(lidx) = self.selected_layer_index() {
                             let layer = &mut self.doc.layers[lidx];
                             if enabled {
@@ -2472,17 +2520,35 @@ impl RawSuiteDevelopApp {
                         }
                         self.mark_dirty_and_push_history(None);
                     }
-                    let name_btn = if selected {
-                        egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
-                            .fill(Color32::from_rgb(185, 48, 48))
+                    let name_text = if selected {
+                        RichText::new(&label).color(Color32::WHITE).strong()
                     } else if enabled {
-                        egui::Button::new(RichText::new(&label).color(Color32::WHITE).strong())
-                            .fill(Color32::from_rgb(22, 163, 74))
+                        RichText::new(&label)
                     } else {
-                        egui::Button::new(&label).selected(false)
+                        RichText::new(&label).weak()
                     };
-                    if ui.add(name_btn).clicked() {
+                    let name_btn = if selected {
+                        egui::Button::new(name_text)
+                            .fill(Color32::from_rgb(37, 99, 235))
+                    } else {
+                        egui::Button::new(name_text).selected(false)
+                    };
+                    if ui
+                        .add(name_btn)
+                        .on_hover_text("Click to select this mask for editing")
+                        .clicked()
+                    {
                         select_mask = true;
+                    }
+                    if selected {
+                        ui.label(
+                            RichText::new("EDIT")
+                                .size(9.5)
+                                .strong()
+                                .color(Color32::WHITE)
+                                .background_color(Color32::from_rgb(29, 78, 216)),
+                        )
+                        .on_hover_text("Currently selected for editing");
                     }
                     let overlay_shown = !self.hidden_mask_overlays.contains(&id);
                     let eye_icon = if overlay_shown && self.mask_overlay_visible {

@@ -396,18 +396,13 @@ impl RawSuiteDevelopApp {
                     if self.selected_idx != Some(idx) {
                         self.select_index(idx);
                     }
-                    self.clipboard_develop = Some(self.doc.develop.clone());
-                    self.show_toast("Copied develop settings", false);
+                    self.copy_develop_settings();
                 }
                 "paste" => {
                     if self.selected_idx != Some(idx) {
                         self.select_index(idx);
                     }
-                    if let Some(clip) = self.clipboard_develop.clone() {
-                        self.doc.develop = clip;
-                        self.mark_dirty_and_push_history(None);
-                        self.show_toast("Pasted develop settings", false);
-                    }
+                    self.paste_develop_settings();
                 }
                 "reset" => {
                     if self.selected_idx != Some(idx) {

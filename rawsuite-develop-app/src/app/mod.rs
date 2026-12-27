@@ -692,7 +692,7 @@ pub struct RawSuiteDevelopApp {
     doc_dirty: bool,
     history: HistoryStack,
     history_cache: HashMap<PathBuf, HistoryStack>,
-    clipboard_develop: Option<DevelopParams>,
+    clipboard_develop: Option<DevelopClipboard>,
     file_clipboard: Option<PathBuf>,
     active_drag_group: Option<String>,
     snapshot_name_buf: String,
@@ -855,6 +855,13 @@ pub struct RawSuiteDevelopApp {
     system_tray: Option<tray::SystemTray>,
 
     toast: Option<Toast>,
+}
+
+#[derive(Clone)]
+struct DevelopClipboard {
+    develop: DevelopParams,
+    tone_mapper: ToneMapperChoice,
+    layers: Vec<EditLayer>,
 }
 
 fn paths_match(a: &Path, b: &Path) -> bool {
@@ -1393,6 +1400,74 @@ impl RawSuiteDevelopApp {
             // Switch back to previous active tab if requested inactive
             self.activate_tab(0);
         }
+    }
+
+    pub(super) fn copy_develop_settings(&mut self) {
+        self.doc.ensure_layers();
+        self.clipboard_develop = Some(DevelopClipboard {
+            develop: self.doc.develop.clone(),
+            tone_mapper: self.doc.tone_mapper,
+            layers: self.doc.layers.clone(),
+        });
+        let has_denoise = self.doc.layers.iter().any(|l| {
+            matches!(&l.kind, EditLayerKind::AiDenoise(ai) if l.enabled && ai.enabled)
+        }) || self.doc.develop.ai_denoise.enabled;
+        let has_sharpen = self.doc.layers.iter().any(|l| {
+            matches!(&l.kind, EditLayerKind::AiSharpen(ai) if l.enabled && ai.enabled)
+        }) || self.doc.develop.ai_sharpen.enabled;
+        let mut extras = Vec::new();
+        if has_denoise {
+            extras.push("AI Denoise");
+        }
+        if has_sharpen {
+            extras.push("AI Sharpen");
+        }
+        let msg = if extras.is_empty() {
+            format!("Copied develop settings ({} layer(s))", self.doc.layers.len())
+        } else {
+            format!(
+                "Copied develop settings ({} layer(s), {})",
+                self.doc.layers.len(),
+                extras.join(" + ")
+            )
+        };
+        self.show_toast(msg, false);
+    }
+
+    pub(super) fn paste_develop_settings(&mut self) {
+        let Some(clip) = self.clipboard_develop.clone() else {
+            return;
+        };
+        self.doc.develop = clip.develop;
+        self.doc.tone_mapper = clip.tone_mapper;
+        // Strip source-image mask references so pasted layers apply cleanly to
+        // the target image without dangling mask IDs.
+        let mut next_layers = clip.layers;
+        let mut next_id = self.doc.layers.iter().map(|l| l.id).max().unwrap_or(0).saturating_add(1);
+        for layer in &mut next_layers {
+            layer.id = next_id;
+            next_id = next_id.saturating_add(1);
+            layer.mask_ids.clear();
+            layer.mask_opacities.clear();
+            match &mut layer.kind {
+                EditLayerKind::AiDenoise(ai) => {
+                    ai.mask_id = None;
+                    ai.mask_ids.clear();
+                    ai.enabled = layer.enabled;
+                }
+                EditLayerKind::AiSharpen(ai) => {
+                    ai.mask_id = None;
+                    ai.mask_ids.clear();
+                    ai.enabled = layer.enabled;
+                }
+                EditLayerKind::Develop(_) => {}
+            }
+        }
+        self.doc.layers = next_layers;
+        self.selected_layer_id = self.doc.layers.first().map(|l| l.id);
+        self.sync_legacy_from_layers();
+        self.mark_dirty_and_push_history_labeled(None, Some("Paste Develop Settings"));
+        self.show_toast("Pasted develop settings (incl. AI Denoise/Sharpen)", false);
     }
 
     fn show_toast(&mut self, message: impl Into<String>, is_error: bool) {
