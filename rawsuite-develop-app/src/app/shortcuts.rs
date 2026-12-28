@@ -2,6 +2,9 @@ use super::*;
 
 impl RawSuiteDevelopApp {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.shortcut_settings.capturing.is_some() {
+            return;
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -68,24 +71,28 @@ impl RawSuiteDevelopApp {
         let mut step_extend = false;
 
         ctx.input(|i| {
-            if i.key_pressed(egui::Key::F5) {
+            use rawsuite_develop_core::ShortcutAction;
+            let s = self.settings.shortcuts.clone();
+            let s = &s;
+
+            if shortcuts_ui::action_pressed(s, ShortcutAction::RefreshFolder, i) {
                 refresh_req = true;
             }
-            if i.key_pressed(egui::Key::Delete) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::TrashFile, i) {
                 trash_req = true;
             }
-            if i.key_pressed(egui::Key::F11) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleFullscreen, i) {
                 toggle_fullscreen = true;
             }
             if i.events.iter().any(|e| matches!(e, egui::Event::Copy))
-                || (i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::C))
+                || shortcuts_ui::action_pressed(s, ShortcutAction::CopyFile, i)
             {
                 copy_file_req = true;
             }
-            if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::V) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::PasteFile, i) {
                 paste_file_req = true;
             }
-            if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::A) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::SelectAll, i) {
                 let vis = self.visible_filmstrip_indices();
                 if !vis.is_empty() {
                     self.selected_indices.clear();
@@ -101,7 +108,7 @@ impl RawSuiteDevelopApp {
                     );
                 }
             }
-            if i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::E)
+            if shortcuts_ui::action_pressed(s, ShortcutAction::Export, i)
                 && self.loaded.is_some()
             {
                 if self.selected_indices.len() > 1 {
@@ -109,15 +116,13 @@ impl RawSuiteDevelopApp {
                 }
                 self.show_export_modal = true;
             }
-            if i.modifiers.command && i.key_pressed(egui::Key::Z) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::Undo, i) {
                 undo_req = true;
             }
-            if i.modifiers.command && (i.key_pressed(egui::Key::Y) || i.key_pressed(egui::Key::R)) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::Redo, i) {
                 redo_req = true;
             }
-            if i.key_pressed(egui::Key::F1)
-                || (i.modifiers.shift && i.key_pressed(egui::Key::Slash))
-            {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleHelp, i) {
                 self.show_help_modal = !self.show_help_modal;
             }
             if i.key_pressed(egui::Key::Escape) {
@@ -150,11 +155,7 @@ impl RawSuiteDevelopApp {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::C)
-                && !i.modifiers.command
-                && !i.modifiers.alt
-                && !i.modifiers.shift
-            {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleCrop, i) {
                 self.crop_mode = !self.crop_mode;
                 self.crop_drag = None;
                 self.crop_drag_aspect = None;
@@ -165,25 +166,25 @@ impl RawSuiteDevelopApp {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::J) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleClipping, i) {
                 self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
                 self.ui_state_dirty = true;
                 if let Some(loaded) = &mut self.loaded {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::K) && !i.modifiers.command {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleFocusPeaking, i) {
                 self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
                 self.ui_state_dirty = true;
                 if let Some(loaded) = &mut self.loaded {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::F) && !i.modifiers.command {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleFocusPoint, i) {
                 self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
                 self.ui_state_dirty = true;
             }
-            if i.key_pressed(egui::Key::Backslash) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleCompare, i) {
                 self.ui_state.view_mode = match self.ui_state.view_mode {
                     ViewMode::Develop => ViewMode::SplitCompare,
                     ViewMode::SplitCompare => ViewMode::Develop,
@@ -193,7 +194,7 @@ impl RawSuiteDevelopApp {
                     loaded.dirty_gpu = true;
                 }
             }
-            if i.key_pressed(egui::Key::Z) && !i.modifiers.command {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleZoom, i) {
                 self.ui_state.fit_to_screen = !self.ui_state.fit_to_screen;
                 if !self.ui_state.fit_to_screen {
                     self.ui_state.zoom = 1.0;
@@ -201,12 +202,8 @@ impl RawSuiteDevelopApp {
                 self.pan = Vec2::ZERO;
                 self.ui_state_dirty = true;
             }
-            if self.is_fullscreen
-                && !i.modifiers.command
-                && !i.modifiers.alt
-                && !i.modifiers.shift
-            {
-                if i.key_pressed(egui::Key::B) {
+            if self.is_fullscreen {
+                if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleFilmstrip, i) {
                     self.ui_state.fullscreen_panels.filmstrip.open =
                         !self.ui_state.fullscreen_panels.filmstrip.open;
                     if self.ui_state.fullscreen_panels.filmstrip.open {
@@ -214,28 +211,34 @@ impl RawSuiteDevelopApp {
                     }
                     self.ui_state_dirty = true;
                 }
-                if i.key_pressed(egui::Key::O) {
+                if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleFolders, i) {
                     self.ui_state.fullscreen_panels.folders.open =
                         !self.ui_state.fullscreen_panels.folders.open;
                     self.ui_state_dirty = true;
                 }
-                if i.key_pressed(egui::Key::I) {
+                if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleInspector, i) {
                     self.ui_state.fullscreen_panels.inspector.open =
                         !self.ui_state.fullscreen_panels.inspector.open;
                     self.ui_state_dirty = true;
                 }
-                if i.key_pressed(egui::Key::W) {
+                if shortcuts_ui::action_pressed(s, ShortcutAction::ToggleTabs, i) {
                     self.ui_state.fullscreen_panels.tabs.open =
                         !self.ui_state.fullscreen_panels.tabs.open;
                     self.ui_state_dirty = true;
                 }
             }
-            if i.key_pressed(egui::Key::ArrowRight) {
+            if shortcuts_ui::action_pressed(s, ShortcutAction::NextImageExtend, i) {
                 step_delta = Some(1);
-                step_extend = i.modifiers.shift;
-            } else if i.key_pressed(egui::Key::ArrowLeft) {
+                step_extend = true;
+            } else if shortcuts_ui::action_pressed(s, ShortcutAction::PrevImageExtend, i) {
                 step_delta = Some(-1);
-                step_extend = i.modifiers.shift;
+                step_extend = true;
+            } else if shortcuts_ui::action_pressed(s, ShortcutAction::NextImage, i) {
+                step_delta = Some(1);
+                step_extend = false;
+            } else if shortcuts_ui::action_pressed(s, ShortcutAction::PrevImage, i) {
+                step_delta = Some(-1);
+                step_extend = false;
             }
         });
 
@@ -384,7 +387,11 @@ impl RawSuiteDevelopApp {
                 ViewMode::SplitCompare,
                 (self.icons.image("compare", 14.0, tint(ba_on)), ""),
             )
-            .on_hover_text("Before / After [\\]");
+            .on_hover_text(
+                self.settings
+                    .shortcuts
+                    .tooltip("Before / After", rawsuite_develop_core::ShortcutAction::ToggleCompare),
+            );
             if self.ui_state.view_mode != prev_vm {
                 self.ui_state_dirty = true;
             }
@@ -394,7 +401,11 @@ impl RawSuiteDevelopApp {
                     self.icons.image("maximize", 14.0, Color32::WHITE),
                     "",
                 ))
-                .on_hover_text("Fullscreen [F11]")
+                .on_hover_text(
+                    self.settings
+                        .shortcuts
+                        .tooltip("Fullscreen", rawsuite_develop_core::ShortcutAction::ToggleFullscreen),
+                )
                 .clicked()
             {
                 self.set_fullscreen(ctx, true);
@@ -514,7 +525,11 @@ impl RawSuiteDevelopApp {
                     self.ui_state.fit_to_screen,
                     (self.icons.image("fit_to_screen", 14.0, tint(self.ui_state.fit_to_screen)), ""),
                 )
-                .on_hover_text("Fit to Screen [Z]")
+                .on_hover_text(
+                    self.settings
+                        .shortcuts
+                        .tooltip("Fit to Screen", rawsuite_develop_core::ShortcutAction::ToggleZoom),
+                )
                 .clicked()
             {
                 self.ui_state.fit_to_screen = true;
@@ -526,7 +541,11 @@ impl RawSuiteDevelopApp {
                     !self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01,
                     (self.icons.image("loupe", 14.0, tint(!self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01)), ""),
                 )
-                .on_hover_text("1:1 (100%) [Z]")
+                .on_hover_text(
+                    self.settings
+                        .shortcuts
+                        .tooltip("1:1 (100%)", rawsuite_develop_core::ShortcutAction::ToggleZoom),
+                )
                 .clicked()
             {
                 self.ui_state.fit_to_screen = false;
@@ -539,7 +558,11 @@ impl RawSuiteDevelopApp {
                     self.ui_state.clipping_overlay,
                     (self.icons.image("warning", 14.0, tint(self.ui_state.clipping_overlay)), ""),
                 )
-                .on_hover_text("Toggle Highlight / Shadow Clipping [J]")
+                .on_hover_text(
+                    self.settings
+                        .shortcuts
+                        .tooltip("Toggle Highlight / Shadow Clipping", rawsuite_develop_core::ShortcutAction::ToggleClipping),
+                )
                 .clicked()
             {
                 self.ui_state.clipping_overlay = !self.ui_state.clipping_overlay;
@@ -553,7 +576,11 @@ impl RawSuiteDevelopApp {
                     self.ui_state.focus_peaking,
                     (self.icons.image("focus_peak", 14.0, tint(self.ui_state.focus_peaking)), ""),
                 )
-                .on_hover_text("Toggle GPU Focus Peaking [K]")
+                .on_hover_text(
+                    self.settings
+                        .shortcuts
+                        .tooltip("Toggle GPU Focus Peaking", rawsuite_develop_core::ShortcutAction::ToggleFocusPeaking),
+                )
                 .clicked()
             {
                 self.ui_state.focus_peaking = !self.ui_state.focus_peaking;
@@ -567,7 +594,11 @@ impl RawSuiteDevelopApp {
                     self.ui_state.show_focus_point,
                     (self.icons.image("target", 14.0, tint(self.ui_state.show_focus_point)), ""),
                 )
-                .on_hover_text("Toggle Camera AF Focus Point [F]")
+                .on_hover_text(
+                    self.settings
+                        .shortcuts
+                        .tooltip("Toggle Camera AF Focus Point", rawsuite_develop_core::ShortcutAction::ToggleFocusPoint),
+                )
                 .clicked()
             {
                 self.ui_state.show_focus_point = !self.ui_state.show_focus_point;
@@ -587,7 +618,11 @@ impl RawSuiteDevelopApp {
                 }
                 if ui
                     .selectable_label(self.show_help_modal, "?")
-                    .on_hover_text("Keyboard Shortcuts [F1 / ?]")
+                    .on_hover_text(
+                        self.settings
+                            .shortcuts
+                            .tooltip("Keyboard Shortcuts", rawsuite_develop_core::ShortcutAction::ToggleHelp),
+                    )
                     .clicked()
                 {
                     self.show_help_modal = !self.show_help_modal;
@@ -625,7 +660,11 @@ impl RawSuiteDevelopApp {
                             " Delete",
                         )),
                     )
-                    .on_hover_text("Move current file to Trash (Del)")
+                    .on_hover_text(
+                        self.settings
+                            .shortcuts
+                            .tooltip("Move current file to Trash", rawsuite_develop_core::ShortcutAction::TrashFile),
+                    )
                     .clicked()
                     && let Some(path) = delete_path
                 {

@@ -51,6 +51,7 @@ mod inspector;
 mod lan_share;
 mod mask_worker;
 mod shortcuts;
+mod shortcuts_ui;
 mod tray;
 mod updater;
 mod viewport;
@@ -547,6 +548,7 @@ enum SettingsTab {
     Develop,
     Ai,
     Performance,
+    Shortcuts,
     FileAssociations,
     Updates,
 }
@@ -832,6 +834,7 @@ pub struct RawSuiteDevelopApp {
     pending_clear_sidecar_path: Option<PathBuf>,
     export_dialog: ExportWindowParams,
     settings_tab: SettingsTab,
+    shortcut_settings: shortcuts_ui::ShortcutSettingsState,
     dir_tree_cache: HashMap<PathBuf, (Vec<PathBuf>, usize)>,
     dir_tree_pending: HashSet<PathBuf>,
     pending_open_folder: Option<PathBuf>,
@@ -1169,6 +1172,7 @@ impl RawSuiteDevelopApp {
             pending_clear_sidecar_path: None,
             export_dialog,
             settings_tab: SettingsTab::General,
+            shortcut_settings: shortcuts_ui::ShortcutSettingsState::default(),
             dir_tree_cache: HashMap::new(),
             dir_tree_pending: HashSet::new(),
             pending_open_folder: None,
@@ -4164,22 +4168,115 @@ impl eframe::App for RawSuiteDevelopApp {
                         .num_columns(2)
                         .spacing([18.0, 6.0])
                         .show(ui, |ui| {
-                            for (k, d) in [
-                                ("← / →", "Previous / Next image"),
-                                ("Shift + ← / →", "Extend thumbnail multi-selection"),
-                                ("C", "Toggle interactive Crop & Rotate mode"),
-                                ("Shift / Ctrl + Drag", "Constrain crop aspect ratio"),
-                                ("Enter / Esc", "Confirm / Exit Crop mode or close dialog"),
-                                ("\\", "Toggle Before / After split compare"),
-                                ("Z / Double-click", "Toggle Fit / 1:1 (100%) zoom"),
-                                ("J", "Toggle Highlight / Shadow clipping overlay"),
-                                ("K", "Toggle GPU Focus Peaking overlay"),
-                                ("F", "Toggle Camera AF Focus Point box"),
-                                ("Ctrl + Z / Ctrl + Y", "Undo / Redo develop edit"),
-                                ("Ctrl + Shift + E", "Open Export dialog"),
-                                ("F11 / Esc", "Enter / exit fullscreen"),
-                                ("F1 / ?", "Toggle Keyboard Shortcuts"),
-                            ] {
+                            let s = &self.settings.shortcuts;
+                            let rows = [
+                                (
+                                    format!(
+                                        "{} / {}",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::PrevImage),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::NextImage)
+                                    ),
+                                    "Previous / Next image".to_string(),
+                                ),
+                                (
+                                    format!(
+                                        "{} / {}",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::PrevImageExtend),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::NextImageExtend)
+                                    ),
+                                    "Extend thumbnail multi-selection".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::SelectAll),
+                                    "Select all visible images".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::RefreshFolder),
+                                    "Refresh folder & thumbnails".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::ToggleCrop),
+                                    "Toggle interactive Crop & Rotate mode".to_string(),
+                                ),
+                                (
+                                    "Shift / Ctrl + Drag".to_string(),
+                                    "Constrain crop aspect ratio".to_string(),
+                                ),
+                                (
+                                    "Enter / Esc".to_string(),
+                                    "Confirm / Exit Crop mode or close dialog".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::ToggleCompare),
+                                    "Toggle Before / After split compare".to_string(),
+                                ),
+                                (
+                                    format!(
+                                        "{} / Double-click",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::ToggleZoom)
+                                    ),
+                                    "Toggle Fit / 1:1 (100%) zoom".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::ToggleClipping),
+                                    "Toggle Highlight / Shadow clipping overlay".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::ToggleFocusPeaking),
+                                    "Toggle GPU Focus Peaking overlay".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::ToggleFocusPoint),
+                                    "Toggle Camera AF Focus Point box".to_string(),
+                                ),
+                                (
+                                    format!(
+                                        "{} / {}",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::Undo),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::Redo)
+                                    ),
+                                    "Undo / Redo develop edit".to_string(),
+                                ),
+                                (
+                                    format!(
+                                        "{} / {}",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::CopyFile),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::PasteFile)
+                                    ),
+                                    "Copy / Paste file".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::Export),
+                                    "Open Export dialog".to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::TrashFile),
+                                    "Move active file to Trash".to_string(),
+                                ),
+                                (
+                                    format!(
+                                        "{} / Esc",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::ToggleFullscreen)
+                                    ),
+                                    "Enter / exit fullscreen".to_string(),
+                                ),
+                                (
+                                    format!(
+                                        "{} / {} / {} / {}",
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::ToggleFilmstrip),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::ToggleFolders),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::ToggleInspector),
+                                        s.display_list(rawsuite_develop_core::ShortcutAction::ToggleTabs),
+                                    ),
+                                    "Fullscreen panels: Filmstrip / Folders / Develop / Workspaces"
+                                        .to_string(),
+                                ),
+                                (
+                                    s.display_list(rawsuite_develop_core::ShortcutAction::ToggleHelp),
+                                    "Toggle Keyboard Shortcuts".to_string(),
+                                ),
+                            ];
+                            for (k, d) in rows {
                                 ui.label(RichText::new(k).monospace().strong());
                                 ui.label(d);
                                 ui.end_row();
@@ -4232,6 +4329,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                 (SettingsTab::Develop, "Develop"),
                                 (SettingsTab::Ai, "AI Denoise / Sharpen"),
                                 (SettingsTab::Performance, "Performance"),
+                                (SettingsTab::Shortcuts, "Shortcuts"),
                                 (SettingsTab::FileAssociations, "File Associations"),
                                 (SettingsTab::Updates, "Updates"),
                             ] {
@@ -4538,6 +4636,15 @@ impl eframe::App for RawSuiteDevelopApp {
                                                         changed = true;
                                                     }
                                                 });
+                                            }
+                                            SettingsTab::Shortcuts => {
+                                                if shortcuts_ui::render_shortcuts_tab(
+                                                    ui,
+                                                    &mut self.settings.shortcuts,
+                                                    &mut self.shortcut_settings,
+                                                ) {
+                                                    changed = true;
+                                                }
                                             }
                                             SettingsTab::FileAssociations => {
                                                 ui.label(RichText::new("File Associations").strong().size(18.0));

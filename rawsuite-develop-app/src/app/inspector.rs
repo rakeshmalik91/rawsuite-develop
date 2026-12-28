@@ -1683,12 +1683,14 @@ impl RawSuiteDevelopApp {
                 }
                 ui.add_space(4.0);
                 let export_btn_label = if self.selected_indices.len() > 1 {
-                    format!(
-                        "Batch Export ({} selected)... [Ctrl+Shift+E]",
-                        self.selected_indices.len()
+                    self.settings.shortcuts.tooltip(
+                        &format!("Batch Export ({} selected)...", self.selected_indices.len()),
+                        rawsuite_develop_core::ShortcutAction::Export,
                     )
                 } else {
-                    "Export... [Ctrl+Shift+E]".to_string()
+                    self.settings
+                        .shortcuts
+                        .tooltip("Export...", rawsuite_develop_core::ShortcutAction::Export)
                 };
                 if ui
                     .add_enabled(

@@ -2,6 +2,7 @@ pub mod color;
 pub mod document;
 pub mod error;
 pub mod history;
+pub mod keybindings;
 pub mod mask;
 pub mod params;
 pub mod tile;
@@ -16,6 +17,7 @@ pub use color::{
 pub use document::{EditDocument, ExportStatus, HistoryEntry, Snapshot, SourceId};
 pub use error::CoreError;
 pub use history::HistoryStack;
+pub use keybindings::{KeyBinding, ShortcutAction, ShortcutMap};
 pub use mask::{
     MaskError, apply_masked_rgb, apply_masked_rgba8, compress_mask_raster, output_uv_to_source_uv,
     output_uv_to_source_uv_with_center, rasterize_brush_strokes, rasterize_mask_layer,

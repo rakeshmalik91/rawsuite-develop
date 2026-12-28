@@ -200,11 +200,15 @@ impl RawSuiteDevelopApp {
             .or_else(|| self.loaded.as_ref().map(|l| l.path.clone()));
         match btn {
             FullscreenControlButton::Prev => {
+                let tip = self
+                    .settings
+                    .shortcuts
+                    .tooltip("Previous", rawsuite_develop_core::ShortcutAction::PrevImage);
                 if icon_button(
                     ui,
                     &self.icons,
                     "arrow_left",
-                    "Previous [←]",
+                    &tip,
                     selected_idx.is_some_and(|idx| idx > 0),
                 )
                 .clicked()
@@ -213,11 +217,15 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Next => {
+                let tip = self
+                    .settings
+                    .shortcuts
+                    .tooltip("Next", rawsuite_develop_core::ShortcutAction::NextImage);
                 if icon_button(
                     ui,
                     &self.icons,
                     "arrow_right",
-                    "Next [→]",
+                    &tip,
                     selected_idx.is_some_and(|idx| idx + 1 < self.filmstrip.len()),
                 )
                 .clicked()
@@ -244,11 +252,15 @@ impl RawSuiteDevelopApp {
                     ViewMode::Develop => "Develop",
                     ViewMode::SplitCompare => "Before / After",
                 };
+                let tip = self.settings.shortcuts.tooltip(
+                    &format!("Toggle {mode_label}"),
+                    rawsuite_develop_core::ShortcutAction::ToggleCompare,
+                );
                 if icon_button(
                     ui,
                     &self.icons,
                     "compare",
-                    &format!("Toggle {mode_label} [\\]"),
+                    &tip,
                     true,
                 )
                 .clicked()
@@ -264,12 +276,11 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Crop => {
-                let crop_tip = if self.crop_mode {
-                    "Finish Crop [C]"
-                } else {
-                    "Crop [C]"
-                };
-                if icon_button(ui, &self.icons, "crop", crop_tip, true).clicked() {
+                let crop_tip = self.settings.shortcuts.tooltip(
+                    if self.crop_mode { "Finish Crop" } else { "Crop" },
+                    rawsuite_develop_core::ShortcutAction::ToggleCrop,
+                );
+                if icon_button(ui, &self.icons, "crop", &crop_tip, true).clicked() {
                     self.crop_mode = !self.crop_mode;
                     self.crop_drag = None;
                     self.crop_drag_aspect = None;
@@ -282,11 +293,15 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Undo => {
+                let tip = self
+                    .settings
+                    .shortcuts
+                    .tooltip("Undo", rawsuite_develop_core::ShortcutAction::Undo);
                 if icon_button(
                     ui,
                     &self.icons,
                     "undo",
-                    "Undo [Ctrl+Z]",
+                    &tip,
                     self.history.can_undo(),
                 )
                 .clicked()
@@ -295,11 +310,15 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Redo => {
+                let tip = self
+                    .settings
+                    .shortcuts
+                    .tooltip("Redo", rawsuite_develop_core::ShortcutAction::Redo);
                 if icon_button(
                     ui,
                     &self.icons,
                     "redo",
-                    "Redo [Ctrl+Y]",
+                    &tip,
                     self.history.can_redo(),
                 )
                 .clicked()
@@ -308,11 +327,15 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Filmstrip => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Filmstrip",
+                    rawsuite_develop_core::ShortcutAction::ToggleFilmstrip,
+                );
                 let toggled = panel_icon_button(
                     ui,
                     &self.icons,
                     "filmstrip",
-                    "Filmstrip [B]",
+                    &tip,
                     &mut self.ui_state.fullscreen_panels.filmstrip.open,
                 );
                 if toggled {
@@ -323,33 +346,45 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Folders => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Folders",
+                    rawsuite_develop_core::ShortcutAction::ToggleFolders,
+                );
                 if panel_icon_button(
                     ui,
                     &self.icons,
                     "folder",
-                    "Folders [O]",
+                    &tip,
                     &mut self.ui_state.fullscreen_panels.folders.open,
                 ) {
                     self.ui_state_dirty = true;
                 }
             }
             FullscreenControlButton::Inspector => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Develop",
+                    rawsuite_develop_core::ShortcutAction::ToggleInspector,
+                );
                 if panel_icon_button(
                     ui,
                     &self.icons,
                     "sliders",
-                    "Develop [I]",
+                    &tip,
                     &mut self.ui_state.fullscreen_panels.inspector.open,
                 ) {
                     self.ui_state_dirty = true;
                 }
             }
             FullscreenControlButton::Workspaces => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Workspaces",
+                    rawsuite_develop_core::ShortcutAction::ToggleTabs,
+                );
                 if panel_icon_button(
                     ui,
                     &self.icons,
                     "layers",
-                    "Workspaces",
+                    &tip,
                     &mut self.ui_state.fullscreen_panels.tabs.open,
                 ) {
                     self.ui_state_dirty = true;
@@ -375,7 +410,11 @@ impl RawSuiteDevelopApp {
             FullscreenControlButton::Zoom100 => {
                 let mut is_100 =
                     !self.ui_state.fit_to_screen && (self.ui_state.zoom - 1.0).abs() < 0.01;
-                if panel_icon_button(ui, &self.icons, "loupe", "1:1 (100%) [Z]", &mut is_100) {
+                let tip = self
+                    .settings
+                    .shortcuts
+                    .tooltip("1:1 (100%)", rawsuite_develop_core::ShortcutAction::ToggleZoom);
+                if panel_icon_button(ui, &self.icons, "loupe", &tip, &mut is_100) {
                     self.ui_state.fit_to_screen = false;
                     self.ui_state.zoom = 1.0;
                     self.pan = Vec2::ZERO;
@@ -383,11 +422,15 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::Clipping => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Highlight / Shadow Clipping",
+                    rawsuite_develop_core::ShortcutAction::ToggleClipping,
+                );
                 if panel_icon_button(
                     ui,
                     &self.icons,
                     "warning",
-                    "Highlight / Shadow Clipping [J]",
+                    &tip,
                     &mut self.ui_state.clipping_overlay,
                 ) {
                     self.ui_state_dirty = true;
@@ -397,11 +440,15 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::FocusPeaking => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Focus Peaking",
+                    rawsuite_develop_core::ShortcutAction::ToggleFocusPeaking,
+                );
                 if panel_icon_button(
                     ui,
                     &self.icons,
                     "focus_peak",
-                    "Focus Peaking [K]",
+                    &tip,
                     &mut self.ui_state.focus_peaking,
                 ) {
                     self.ui_state_dirty = true;
@@ -411,22 +458,30 @@ impl RawSuiteDevelopApp {
                 }
             }
             FullscreenControlButton::FocusPoint => {
+                let tip = self.settings.shortcuts.tooltip(
+                    "Camera AF Focus Point",
+                    rawsuite_develop_core::ShortcutAction::ToggleFocusPoint,
+                );
                 if panel_icon_button(
                     ui,
                     &self.icons,
                     "target",
-                    "Camera AF Focus Point [F]",
+                    &tip,
                     &mut self.ui_state.show_focus_point,
                 ) {
                     self.ui_state_dirty = true;
                 }
             }
             FullscreenControlButton::Export => {
+                let tip = self
+                    .settings
+                    .shortcuts
+                    .tooltip("Export", rawsuite_develop_core::ShortcutAction::Export);
                 if icon_button(
                     ui,
                     &self.icons,
                     "export",
-                    "Export [Ctrl+E]",
+                    &tip,
                     current_path.is_some(),
                 )
                 .clicked()

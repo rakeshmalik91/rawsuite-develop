@@ -804,6 +804,9 @@ pub struct AppSettings {
     /// Layout and visible buttons for the floating fullscreen Controls panel.
     #[serde(default)]
     pub fullscreen_controls: FullscreenControlsConfig,
+    /// Customizable multi-binding keyboard shortcuts (missing entries use defaults).
+    #[serde(default)]
+    pub shortcuts: crate::keybindings::ShortcutMap,
 }
 
 /// Shape of the floating fullscreen Controls panel.
@@ -965,6 +968,7 @@ impl Default for AppSettings {
             associated_extensions: None,
             fullscreen_panel_opacity: default_fullscreen_panel_opacity(),
             fullscreen_controls: FullscreenControlsConfig::default(),
+            shortcuts: crate::keybindings::ShortcutMap::default(),
         }
     }
 }
