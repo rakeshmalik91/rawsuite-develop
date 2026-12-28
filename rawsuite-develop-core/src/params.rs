@@ -812,8 +812,8 @@ pub struct AppSettings {
 /// Shape of the floating fullscreen Controls panel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FullscreenControlsShape {
-    #[default]
     Horizontal,
+    #[default]
     Circular,
 }
 
