@@ -460,11 +460,6 @@ impl RawSuiteDevelopApp {
                 Some(name) => format!("Opening \"{name}\" (waiting for drive)..."),
                 None => "Opening last folder (waiting for drive)...".to_string(),
             })
-        } else if self.is_folder_scanning {
-            std::borrow::Cow::Owned(match &self.scanning_folder_name {
-                Some(name) => format!("Opening \"{name}\" (waiting for drive)..."),
-                None => "Opening last folder (waiting for drive)...".to_string(),
-            })
         } else if self.is_loading {
             std::borrow::Cow::Borrowed("Decoding initial RAW proxy...")
         } else {

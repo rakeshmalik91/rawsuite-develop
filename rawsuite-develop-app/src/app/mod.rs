@@ -868,18 +868,16 @@ struct DevelopClipboard {
 }
 
 fn paths_match(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
     #[cfg(windows)]
     {
-        a.as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+        a == b
+            || a.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
     }
     #[cfg(not(windows))]
     {
-        false
+        a == b
     }
 }
 
