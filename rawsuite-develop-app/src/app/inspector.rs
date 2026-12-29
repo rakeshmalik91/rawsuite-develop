@@ -1971,34 +1971,33 @@ impl RawSuiteDevelopApp {
         let mut swap_req: Option<(usize, usize)> = None;
         let mut delete_idx: Option<usize> = None;
         let mut toggle_changed = false;
+        let mut attach_mask_req: Option<(usize, u64)> = None;
+        let mut detach_mask_req: Option<(usize, u64)> = None;
+        let mut edit_mask_req: Option<(u64, u64)> = None;
 
         for idx in 0..len {
             let id = self.doc.layers[idx].id;
             let selected = self.selected_layer_id == Some(id);
             let mut enabled = self.doc.layers[idx].enabled;
             let label = self.doc.layers[idx].label.clone();
-            let mask_summary = if self.doc.layers[idx].mask_ids.is_empty() {
-                "Whole Image".to_string()
-            } else {
-                let names: Vec<&str> = self.doc.layers[idx]
-                    .mask_ids
-                    .iter()
-                    .filter_map(|mid| {
-                        self.doc
-                            .masks
-                            .iter()
-                            .find(|m| m.id == *mid)
-                            .map(|m| m.label.as_str())
-                    })
-                    .collect();
-                if names.is_empty() {
-                    "Whole Image".to_string()
-                } else if names.len() == 1 {
-                    names[0].to_string()
-                } else {
-                    format!("{} +{}", names[0], names.len() - 1)
-                }
-            };
+            let assigned_masks: Vec<(u64, String)> = self.doc.layers[idx]
+                .mask_ids
+                .iter()
+                .filter_map(|mid| {
+                    self.doc
+                        .masks
+                        .iter()
+                        .find(|m| m.id == *mid)
+                        .map(|m| (*mid, m.label.clone()))
+                })
+                .collect();
+            let unassigned_masks: Vec<(u64, String)> = self
+                .doc
+                .masks
+                .iter()
+                .filter(|m| !self.doc.layers[idx].mask_ids.contains(&m.id))
+                .map(|m| (m.id, m.label.clone()))
+                .collect();
 
             let is_renaming = self.renaming_layer_id == Some(id);
             ui.horizontal(|ui| {
@@ -2070,12 +2069,6 @@ impl RawSuiteDevelopApp {
                         .on_hover_text("Sliders below edit this layer");
                     }
                 }
-                let badge_color = if self.doc.layers[idx].mask_ids.is_empty() {
-                    Color32::from_rgb(148, 163, 184)
-                } else {
-                    Color32::from_rgb(134, 239, 172)
-                };
-                ui.label(RichText::new(mask_summary).size(10.5).color(badge_color));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add_enabled(len > 1, egui::Button::new(self.icons.image("trash", 12.0, Color32::WHITE)).small())
@@ -2131,6 +2124,142 @@ impl RawSuiteDevelopApp {
                     }
                 });
             });
+
+            // 1 -> n layer-to-mask mapping row underneath each layer
+            ui.indent(("layer_mask_map", id), |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
+                    ui.label(
+                        RichText::new("↳")
+                            .size(10.5)
+                            .color(Color32::from_rgb(100, 116, 139)),
+                    );
+                    if assigned_masks.is_empty() {
+                        ui.label(
+                            RichText::new("Whole Image")
+                                .size(10.5)
+                                .color(Color32::from_rgb(148, 163, 184)),
+                        );
+                    } else {
+                        for (mid, mlabel) in &assigned_masks {
+                            let mask_is_editing =
+                                selected && self.mask_editor_selected == Some(*mid);
+                            let chip_fill = if mask_is_editing {
+                                Color32::from_rgb(29, 78, 216)
+                            } else {
+                                Color32::from_rgb(20, 46, 36)
+                            };
+                            let chip_stroke = if mask_is_editing {
+                                Stroke::new(1.0, Color32::from_rgb(96, 165, 250))
+                            } else {
+                                Stroke::new(1.0, Color32::from_rgb(52, 128, 86))
+                            };
+                            let chip_text_color = if mask_is_editing {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(134, 239, 172)
+                            };
+                            egui::Frame::new()
+                                .fill(chip_fill)
+                                .stroke(chip_stroke)
+                                .corner_radius(CornerRadius::same(4))
+                                .inner_margin(egui::Margin::symmetric(5, 1))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 3.0;
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(mlabel)
+                                                        .size(10.5)
+                                                        .color(chip_text_color),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_text(
+                                                "Click to select this layer & mask for editing",
+                                            )
+                                            .clicked()
+                                        {
+                                            edit_mask_req = Some((id, *mid));
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("×")
+                                                        .size(10.5)
+                                                        .color(Color32::from_rgb(203, 213, 225)),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_text("Remove this mask from layer")
+                                            .clicked()
+                                        {
+                                            detach_mask_req = Some((idx, *mid));
+                                        }
+                                    });
+                                });
+                        }
+                    }
+                    if !unassigned_masks.is_empty() {
+                        ui.menu_button(
+                            RichText::new("+ Mask")
+                                .size(10.0)
+                                .color(Color32::from_rgb(148, 163, 184)),
+                            |ui| {
+                                for (mid, mlabel) in &unassigned_masks {
+                                    if ui.button(mlabel).clicked() {
+                                        attach_mask_req = Some((idx, *mid));
+                                        ui.close();
+                                    }
+                                }
+                            },
+                        )
+                        .response
+                        .on_hover_text("Assign an existing mask to this layer");
+                    }
+                });
+            });
+            ui.add_space(2.0);
+        }
+
+        if let Some((lid, mid)) = edit_mask_req {
+            self.selected_layer_id = Some(lid);
+            self.mask_editor_selected = Some(mid);
+            self.mask_paint_mode = false;
+            self.mask_stroke_active = false;
+        }
+        if let Some((lidx, mid)) = attach_mask_req
+            && lidx < self.doc.layers.len()
+        {
+            let layer = &mut self.doc.layers[lidx];
+            if !layer.mask_ids.contains(&mid) {
+                layer.mask_ids.push(mid);
+                if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                    ai.mask_ids = layer.mask_ids.clone();
+                    ai.mask_id = None;
+                } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                    ai.mask_ids = layer.mask_ids.clone();
+                    ai.mask_id = None;
+                }
+                self.sync_legacy_from_layers();
+                self.mark_dirty_and_push_history_labeled(None, Some("Assign Mask to Layer"));
+            }
+        }
+        if let Some((lidx, mid)) = detach_mask_req
+            && lidx < self.doc.layers.len()
+        {
+            let layer = &mut self.doc.layers[lidx];
+            layer.mask_ids.retain(|&m| m != mid);
+            if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
+                ai.mask_ids = layer.mask_ids.clone();
+                ai.mask_id = None;
+            } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                ai.mask_ids = layer.mask_ids.clone();
+                ai.mask_id = None;
+            }
+            self.sync_legacy_from_layers();
+            self.mark_dirty_and_push_history_labeled(None, Some("Remove Mask from Layer"));
         }
 
         if let Some(idx) = self.selected_layer_index() {
