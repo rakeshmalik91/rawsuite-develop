@@ -110,6 +110,99 @@ fn ai_denoise_mask_layers(
     ai_mask_layers_for_ids(&ids, masks, "AI Denoise")
 }
 
+fn hash_mask_cache_key(
+    masks: &[(&MaskLayer, f32)],
+    width: u32,
+    height: u32,
+    crop: &CropParams,
+    rotation_center: Option<[f32; 2]>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    width.hash(&mut h);
+    height.hash(&mut h);
+    crop.rotation_degrees.to_bits().hash(&mut h);
+    crop.scale_x.to_bits().hash(&mut h);
+    crop.scale_y.to_bits().hash(&mut h);
+    crop.shear_x.to_bits().hash(&mut h);
+    crop.shear_y.to_bits().hash(&mut h);
+    if let Some(r) = &crop.region {
+        1u8.hash(&mut h);
+        r.x.to_bits().hash(&mut h);
+        r.y.to_bits().hash(&mut h);
+        r.width.to_bits().hash(&mut h);
+        r.height.to_bits().hash(&mut h);
+    } else {
+        0u8.hash(&mut h);
+    }
+    if let Some(c) = rotation_center {
+        1u8.hash(&mut h);
+        c[0].to_bits().hash(&mut h);
+        c[1].to_bits().hash(&mut h);
+    } else {
+        0u8.hash(&mut h);
+    }
+    masks.len().hash(&mut h);
+    for &(mask, layer_opacity) in masks {
+        mask.id.hash(&mut h);
+        std::mem::discriminant(&mask.kind).hash(&mut h);
+        mask.invert.hash(&mut h);
+        mask.opacity.to_bits().hash(&mut h);
+        layer_opacity.to_bits().hash(&mut h);
+        mask.segmentation_feather.to_bits().hash(&mut h);
+        mask.brush_strokes.len().hash(&mut h);
+        for s in &mask.brush_strokes {
+            s.radius.to_bits().hash(&mut h);
+            s.hardness.to_bits().hash(&mut h);
+            s.subtract.hash(&mut h);
+            s.points.len().hash(&mut h);
+            if let Some(p) = s.points.first() {
+                p[0].to_bits().hash(&mut h);
+                p[1].to_bits().hash(&mut h);
+            }
+            if let Some(p) = s.points.last() {
+                p[0].to_bits().hash(&mut h);
+                p[1].to_bits().hash(&mut h);
+            }
+        }
+        if let Some(g) = &mask.linear_gradient {
+            1u8.hash(&mut h);
+            g.start[0].to_bits().hash(&mut h);
+            g.start[1].to_bits().hash(&mut h);
+            g.end[0].to_bits().hash(&mut h);
+            g.end[1].to_bits().hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
+        }
+        if let Some(g) = &mask.radial_gradient {
+            1u8.hash(&mut h);
+            g.center[0].to_bits().hash(&mut h);
+            g.center[1].to_bits().hash(&mut h);
+            g.radius[0].to_bits().hash(&mut h);
+            g.radius[1].to_bits().hash(&mut h);
+            g.feather.to_bits().hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
+        }
+        if let Some(seg) = &mask.segmentation {
+            1u8.hash(&mut h);
+            seg.width.hash(&mut h);
+            seg.height.hash(&mut h);
+            seg.compressed_coverage.len().hash(&mut h);
+            (seg.compressed_coverage.as_ptr() as usize).hash(&mut h);
+            if !seg.compressed_coverage.is_empty() {
+                let step = (seg.compressed_coverage.len() / 16).max(1);
+                for &b in seg.compressed_coverage.iter().step_by(step) {
+                    b.hash(&mut h);
+                }
+            }
+        } else {
+            0u8.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 fn upload_mask_coverage(
     ctx: &GpuContext,
     width: u32,
@@ -449,6 +542,13 @@ struct LoadedImageState {
     egui_before_tex_id: Option<TextureId>,
     histogram: HistogramBins,
     dirty_gpu: bool,
+    /// Cached `R8Unorm` mask coverage textures keyed by layer ID -> `(inputs_hash, texture)`.
+    /// Prevents re-rasterizing and re-uploading masks on every slider drag frame.
+    mask_tex_cache: HashMap<u64, (u64, wgpu::Texture)>,
+    /// Reusable full-proxy `RGBA16F` scratch textures to avoid allocating 2 textures per layer per frame.
+    scratch_local_tex: Option<wgpu::Texture>,
+    scratch_comp_a: Option<wgpu::Texture>,
+    scratch_comp_b: Option<wgpu::Texture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2268,6 +2368,10 @@ impl RawSuiteDevelopApp {
             egui_before_tex_id,
             histogram: HistogramBins::default(),
             dirty_gpu: true,
+            mask_tex_cache: HashMap::new(),
+            scratch_local_tex: None,
+            scratch_comp_a: None,
+            scratch_comp_b: None,
         });
     }
 
@@ -2921,11 +3025,23 @@ impl RawSuiteDevelopApp {
                 let develop_input = loaded.ai_input_tex.as_ref().unwrap_or(&loaded.input_tex);
                 pipe.execute(ctx, develop_input, &loaded.output_tex, &uniforms);
 
-                let mut composed_output = None;
+                let mut composed_is_a = false;
+                let mut has_composed = false;
                 let mask_rotation_center = self
                     .crop_mode
                     .then_some([uniforms.rot_center_x, uniforms.rot_center_y]);
                 let default_develop = DevelopParams::default();
+                let mut active_cache_ids = HashSet::new();
+
+                let ensure_scratch = |slot: &mut Option<wgpu::Texture>| {
+                    if slot
+                        .as_ref()
+                        .is_none_or(|t| t.width() != loaded.proxy_w || t.height() != loaded.proxy_h)
+                    {
+                        *slot = Some(create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h));
+                    }
+                };
+
                 if self.doc.layers.is_empty() {
                     for mask in self
                         .doc
@@ -2933,41 +3049,60 @@ impl RawSuiteDevelopApp {
                         .iter()
                         .filter(|mask| mask_has_active_local_edits(mask, &default_develop))
                     {
-                        let coverage = match rasterize_mask_layer_for_output_with_center(
-                            mask,
-                            loaded.proxy_w,
-                            loaded.proxy_h,
+                        let cache_id = u64::MAX.wrapping_sub(mask.id);
+                        active_cache_ids.insert(cache_id);
+                        let key = hash_mask_cache_key(
+                            &[(mask, 1.0)],
                             loaded.proxy_w,
                             loaded.proxy_h,
                             &crop_for_preview,
                             mask_rotation_center,
-                        ) {
-                            Ok(coverage) => coverage,
-                            Err(error) => {
-                                local_render_error = Some(format!(
-                                    "Could not render local mask '{}': {error}",
-                                    mask.label
-                                ));
-                                break;
-                            }
-                        };
-                        let mask_texture = match upload_mask_coverage(
-                            ctx,
-                            loaded.proxy_w,
-                            loaded.proxy_h,
-                            &coverage,
-                        ) {
-                            Ok(texture) => texture,
-                            Err(error) => {
-                                local_render_error = Some(format!(
-                                    "Could not render local mask '{}': {error}",
-                                    mask.label
-                                ));
-                                break;
-                            }
-                        };
-                        let local_texture =
-                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        );
+                        if loaded
+                            .mask_tex_cache
+                            .get(&cache_id)
+                            .is_none_or(|(k, _)| *k != key)
+                        {
+                            let coverage = match rasterize_mask_layer_for_output_with_center(
+                                mask,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                &crop_for_preview,
+                                mask_rotation_center,
+                            ) {
+                                Ok(coverage) => coverage,
+                                Err(error) => {
+                                    local_render_error = Some(format!(
+                                        "Could not render local mask '{}': {error}",
+                                        mask.label
+                                    ));
+                                    break;
+                                }
+                            };
+                            let mask_texture = match upload_mask_coverage(
+                                ctx,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                &coverage,
+                            ) {
+                                Ok(texture) => texture,
+                                Err(error) => {
+                                    local_render_error = Some(format!(
+                                        "Could not render local mask '{}': {error}",
+                                        mask.label
+                                    ));
+                                    break;
+                                }
+                            };
+                            loaded.mask_tex_cache.insert(cache_id, (key, mask_texture));
+                        }
+                        let mask_texture = &loaded.mask_tex_cache[&cache_id].1;
+                        ensure_scratch(&mut loaded.scratch_local_tex);
+                        ensure_scratch(&mut loaded.scratch_comp_a);
+                        ensure_scratch(&mut loaded.scratch_comp_b);
+                        let local_texture = loaded.scratch_local_tex.as_ref().unwrap();
                         let effective_develop =
                             combine_develop_params(&base_develop, &mask.develop_override);
                         let mut local_uniforms = DevelopUniforms::from_params(
@@ -2988,19 +3123,37 @@ impl RawSuiteDevelopApp {
                         local_uniforms.shear_y = uniforms.shear_y;
                         local_uniforms.clipping_overlay = uniforms.clipping_overlay;
                         local_uniforms.focus_peaking = uniforms.focus_peaking;
-                        pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
-                        let composite_texture =
-                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        pipe.execute(ctx, develop_input, local_texture, &local_uniforms);
+                        let (src_tex, dst_tex, next_is_a) = if !has_composed {
+                            (
+                                &loaded.output_tex,
+                                loaded.scratch_comp_a.as_ref().unwrap(),
+                                true,
+                            )
+                        } else if composed_is_a {
+                            (
+                                loaded.scratch_comp_a.as_ref().unwrap(),
+                                loaded.scratch_comp_b.as_ref().unwrap(),
+                                false,
+                            )
+                        } else {
+                            (
+                                loaded.scratch_comp_b.as_ref().unwrap(),
+                                loaded.scratch_comp_a.as_ref().unwrap(),
+                                true,
+                            )
+                        };
                         compositor.execute(
                             ctx,
-                            composed_output.as_ref().unwrap_or(&loaded.output_tex),
-                            &local_texture,
-                            &mask_texture,
-                            &composite_texture,
+                            src_tex,
+                            local_texture,
+                            mask_texture,
+                            dst_tex,
                             loaded.proxy_w,
                             loaded.proxy_h,
                         );
-                        composed_output = Some(composite_texture);
+                        composed_is_a = next_is_a;
+                        has_composed = true;
                     }
                 } else {
                     for layer in gpu_layers
@@ -3027,41 +3180,59 @@ impl RawSuiteDevelopApp {
                         if mask_pairs.is_empty() {
                             continue;
                         }
-                        let coverage = match combine_output_masks_coverage(
+                        active_cache_ids.insert(layer.id);
+                        let key = hash_mask_cache_key(
                             &mask_pairs,
-                            loaded.proxy_w,
-                            loaded.proxy_h,
                             loaded.proxy_w,
                             loaded.proxy_h,
                             &crop_for_preview,
                             mask_rotation_center,
-                        ) {
-                            Ok(coverage) => coverage,
-                            Err(error) => {
-                                local_render_error = Some(format!(
-                                    "Could not render layer '{}': {error}",
-                                    layer.label
-                                ));
-                                break;
-                            }
-                        };
-                        let mask_texture = match upload_mask_coverage(
-                            ctx,
-                            loaded.proxy_w,
-                            loaded.proxy_h,
-                            &coverage,
-                        ) {
-                            Ok(texture) => texture,
-                            Err(error) => {
-                                local_render_error = Some(format!(
-                                    "Could not render layer '{}': {error}",
-                                    layer.label
-                                ));
-                                break;
-                            }
-                        };
-                        let local_texture =
-                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        );
+                        if loaded
+                            .mask_tex_cache
+                            .get(&layer.id)
+                            .is_none_or(|(k, _)| *k != key)
+                        {
+                            let coverage = match combine_output_masks_coverage(
+                                &mask_pairs,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                &crop_for_preview,
+                                mask_rotation_center,
+                            ) {
+                                Ok(coverage) => coverage,
+                                Err(error) => {
+                                    local_render_error = Some(format!(
+                                        "Could not render layer '{}': {error}",
+                                        layer.label
+                                    ));
+                                    break;
+                                }
+                            };
+                            let mask_texture = match upload_mask_coverage(
+                                ctx,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                &coverage,
+                            ) {
+                                Ok(texture) => texture,
+                                Err(error) => {
+                                    local_render_error = Some(format!(
+                                        "Could not render layer '{}': {error}",
+                                        layer.label
+                                    ));
+                                    break;
+                                }
+                            };
+                            loaded.mask_tex_cache.insert(layer.id, (key, mask_texture));
+                        }
+                        let mask_texture = &loaded.mask_tex_cache[&layer.id].1;
+                        ensure_scratch(&mut loaded.scratch_local_tex);
+                        ensure_scratch(&mut loaded.scratch_comp_a);
+                        ensure_scratch(&mut loaded.scratch_comp_b);
+                        let local_texture = loaded.scratch_local_tex.as_ref().unwrap();
                         let effective_develop = combine_develop_params(&base_develop, layer_params);
                         let mut local_uniforms = DevelopUniforms::from_params(
                             &effective_develop,
@@ -3081,24 +3252,48 @@ impl RawSuiteDevelopApp {
                         local_uniforms.shear_y = uniforms.shear_y;
                         local_uniforms.clipping_overlay = uniforms.clipping_overlay;
                         local_uniforms.focus_peaking = uniforms.focus_peaking;
-                        pipe.execute(ctx, develop_input, &local_texture, &local_uniforms);
-                        let composite_texture =
-                            create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h);
+                        pipe.execute(ctx, develop_input, local_texture, &local_uniforms);
+                        let (src_tex, dst_tex, next_is_a) = if !has_composed {
+                            (
+                                &loaded.output_tex,
+                                loaded.scratch_comp_a.as_ref().unwrap(),
+                                true,
+                            )
+                        } else if composed_is_a {
+                            (
+                                loaded.scratch_comp_a.as_ref().unwrap(),
+                                loaded.scratch_comp_b.as_ref().unwrap(),
+                                false,
+                            )
+                        } else {
+                            (
+                                loaded.scratch_comp_b.as_ref().unwrap(),
+                                loaded.scratch_comp_a.as_ref().unwrap(),
+                                true,
+                            )
+                        };
                         compositor.execute(
                             ctx,
-                            composed_output.as_ref().unwrap_or(&loaded.output_tex),
-                            &local_texture,
-                            &mask_texture,
-                            &composite_texture,
+                            src_tex,
+                            local_texture,
+                            mask_texture,
+                            dst_tex,
                             loaded.proxy_w,
                             loaded.proxy_h,
                         );
-                        composed_output = Some(composite_texture);
+                        composed_is_a = next_is_a;
+                        has_composed = true;
                     }
                 }
-                if local_render_error.is_none()
-                    && let Some(output) = composed_output
-                {
+                loaded
+                    .mask_tex_cache
+                    .retain(|id, _| active_cache_ids.contains(id));
+                if local_render_error.is_none() && has_composed {
+                    let output = if composed_is_a {
+                        loaded.scratch_comp_a.as_ref().unwrap()
+                    } else {
+                        loaded.scratch_comp_b.as_ref().unwrap()
+                    };
                     let mut encoder =
                         ctx.device
                             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
