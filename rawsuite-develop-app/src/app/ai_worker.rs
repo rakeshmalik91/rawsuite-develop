@@ -54,6 +54,35 @@ struct StageFullCacheKey {
     model_id: String,
     sigma_strength_bits: u32,
     prior_steps: Vec<PipelineStepCacheKey>,
+    /// Mask revisions and opacities used for ROI skipping so masked caches never go stale.
+    masks_key: Vec<(u64, u32)>,
+}
+
+impl StageFullCacheKey {
+    fn matches_except_region(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.proxy_max_edge == other.proxy_max_edge
+            && self.is_sharpen == other.is_sharpen
+            && self.use_gpu == other.use_gpu
+            && self.model_id == other.model_id
+            && self.sigma_strength_bits == other.sigma_strength_bits
+            && self.prior_steps == other.prior_steps
+            && self.masks_key == other.masks_key
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct TileCacheKey {
+    path: PathBuf,
+    proxy_max_edge: u32,
+    is_sharpen: bool,
+    use_gpu: bool,
+    model_id: String,
+    sigma_strength_bits: u32,
+    prior_steps: Vec<PipelineStepCacheKey>,
+    tile_x: usize,
+    tile_y: usize,
+    tile_size: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -191,6 +220,8 @@ pub(super) fn spawn_worker(
                 LruCache::new(NonZeroUsize::new(6).expect("non-zero"));
             let mut stage_full_cache: LruCache<StageFullCacheKey, Vec<f32>> =
                 LruCache::new(NonZeroUsize::new(8).expect("non-zero"));
+            let tile_cache: std::cell::RefCell<LruCache<TileCacheKey, Vec<f32>>> =
+                std::cell::RefCell::new(LruCache::new(NonZeroUsize::new(96).expect("non-zero")));
             while let Ok(request) = request_rx.recv() {
                 let Request::Process {
                     generation,
@@ -335,6 +366,11 @@ pub(super) fn spawn_worker(
                                 } else {
                                     stage.strength
                                 };
+                                let masks_key: Vec<(u64, u32)> = stage
+                                    .masks
+                                    .iter()
+                                    .map(|(m, op)| (super::mask_layer_revision(Some(m)), op.to_bits()))
+                                    .collect();
                                 let full_key = StageFullCacheKey {
                                     path: path.clone(),
                                     proxy_max_edge: if is_full_res_proxy {
@@ -348,6 +384,7 @@ pub(super) fn spawn_worker(
                                     model_id: stage.model_id.clone(),
                                     sigma_strength_bits: run_strength.to_bits(),
                                     prior_steps: prior_steps.clone(),
+                                    masks_key,
                                 };
                                 let precomputed_mask_crop = if !stage.masks.is_empty() {
                                     let mask = combine_mask_layers_coverage_with_opacities(
@@ -359,26 +396,42 @@ pub(super) fn spawn_worker(
                                 } else {
                                     None
                                 };
+                                // Check exact match first, then any cached superset region that
+                                // fully contains `ai_region` (makes zooming in instant for all layers,
+                                // including stacked AI layers and masked stages).
+                                let cached_superset: Option<Vec<f32>> =
+                                    if let Some(exact) = stage_full_cache.get(&full_key) {
+                                        Some(exact.clone())
+                                    } else {
+                                        stage_full_cache.iter().find_map(|(k, v)| {
+                                            if k.matches_except_region(&full_key)
+                                                && k.region.contains(ai_region)
+                                            {
+                                                let sub = PreviewRegion {
+                                                    x: ai_region.x - k.region.x,
+                                                    y: ai_region.y - k.region.y,
+                                                    width: ai_region.width,
+                                                    height: ai_region.height,
+                                                };
+                                                Some(crop_rgb(v, k.region.width, sub))
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                    };
                                 let processed_crop = if stage.strength == 0.0 {
                                     working_crop.clone()
-                                } else if let Some(cached) = stage_full_cache.get(&full_key) {
+                                } else if let Some(cached) = cached_superset {
                                     if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
                                         rawsuite_develop_ai::blend_linear_rgb(
                                             &working_crop,
-                                            cached,
+                                            &cached,
                                             stage.strength,
                                         )
                                     } else {
-                                        cached.clone()
+                                        cached
                                     }
                                 } else {
-                                    let _ = response_tx.send(Response::Progress {
-                                        generation,
-                                        stage: stage_label,
-                                        completed: 0,
-                                        total: 1,
-                                    });
-                                    egui_ctx.request_repaint();
                                     let mut on_prog = |completed, total| {
                                         let _ = response_tx.send(Response::Progress {
                                             generation,
@@ -389,7 +442,91 @@ pub(super) fn spawn_worker(
                                         egui_ctx.request_repaint();
                                     };
                                     let roi_ref = precomputed_mask_crop.as_deref();
-                                    let unblended = if stage.is_sharpen {
+                                    let restore_spec = if prior_steps.is_empty() {
+                                        resolve_restore_model_spec(stage.is_sharpen, &stage.model_id)
+                                            .ok()
+                                            .flatten()
+                                    } else {
+                                        None
+                                    };
+                                    let unblended = if let Some((
+                                        model_path,
+                                        sha,
+                                        label,
+                                        max_strength,
+                                        max_blend_strength,
+                                    )) = restore_spec
+                                    {
+                                        // Use the global image-space tile cache so panning/resizing
+                                        // only runs ONNX inference on newly exposed diff tiles.
+                                        let full_src = if is_full_res_proxy {
+                                            &linear_rgb
+                                        } else {
+                                            &raw.data
+                                        };
+                                        let base_proxy_edge = if is_full_res_proxy {
+                                            proxy_max_edge
+                                        } else {
+                                            0
+                                        };
+                                        let model_id_str = stage.model_id.clone();
+                                        let prior_clone = prior_steps.clone();
+                                        let sigma_bits = run_strength.to_bits();
+                                        let mut lookup = |coord: rawsuite_develop_ai::TileCoord| {
+                                            let key = TileCacheKey {
+                                                path: path.clone(),
+                                                proxy_max_edge: base_proxy_edge,
+                                                is_sharpen: stage.is_sharpen,
+                                                use_gpu: stage.use_gpu,
+                                                model_id: model_id_str.clone(),
+                                                sigma_strength_bits: sigma_bits,
+                                                prior_steps: prior_clone.clone(),
+                                                tile_x: coord.x,
+                                                tile_y: coord.y,
+                                                tile_size: coord.tile_size,
+                                            };
+                                            tile_cache.borrow_mut().get(&key).cloned()
+                                        };
+                                        let mut store = |coord: rawsuite_develop_ai::TileCoord,
+                                                         data: Vec<f32>| {
+                                            let key = TileCacheKey {
+                                                path: path.clone(),
+                                                proxy_max_edge: base_proxy_edge,
+                                                is_sharpen: stage.is_sharpen,
+                                                use_gpu: stage.use_gpu,
+                                                model_id: model_id_str.clone(),
+                                                sigma_strength_bits: sigma_bits,
+                                                prior_steps: prior_clone.clone(),
+                                                tile_x: coord.x,
+                                                tile_y: coord.y,
+                                                tile_size: coord.tile_size,
+                                            };
+                                            tile_cache.borrow_mut().put(key, data);
+                                        };
+                                        rawsuite_develop_ai::restore_linear_rgb_region_with_tile_cache(
+                                            &model_path,
+                                            sha,
+                                            label,
+                                            stage.use_gpu,
+                                            full_src,
+                                            ai_src_w,
+                                            ai_src_h,
+                                            (
+                                                ai_region.x,
+                                                ai_region.y,
+                                                ai_region.width,
+                                                ai_region.height,
+                                            ),
+                                            run_strength,
+                                            max_strength,
+                                            max_blend_strength,
+                                            roi_ref,
+                                            &mut lookup,
+                                            &mut store,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    } else if stage.is_sharpen {
                                         run_ai_sharpen_with_roi(
                                             &stage.model_id,
                                             stage.use_gpu,
@@ -414,11 +551,8 @@ pub(super) fn spawn_worker(
                                             &mut on_prog,
                                         )?
                                     };
-                                    // Only cache full-frame unmasked results so a mask-skipped
-                                    // inference never poisons future edits with a broader mask.
-                                    if roi_ref.is_none() {
-                                        stage_full_cache.put(full_key, unblended.clone());
-                                    }
+                                    // Safe to cache masked stages because `masks_key` is part of `StageFullCacheKey`.
+                                    stage_full_cache.put(full_key, unblended.clone());
                                     if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
                                         rawsuite_develop_ai::blend_linear_rgb(
                                             &working_crop,
@@ -522,6 +656,13 @@ pub(super) fn combine_mask_layers_coverage_with_opacities(
 }
 
 impl PreviewRegion {
+    pub(super) fn contains(self, inner: Self) -> bool {
+        inner.x >= self.x
+            && inner.y >= self.y
+            && inner.x.saturating_add(inner.width) <= self.x.saturating_add(self.width)
+            && inner.y.saturating_add(inner.height) <= self.y.saturating_add(self.height)
+    }
+
     pub(super) fn clamp_to(self, width: u32, height: u32) -> Option<Self> {
         let x = self.x.min(width);
         let y = self.y.min(height);
@@ -581,6 +722,85 @@ fn crop_mask(
 
 pub(super) fn model_path() -> Result<PathBuf, String> {
     resolve_ai_model_path(rawsuite_develop_ai::MODEL_FILE, "AI denoise")
+}
+
+type RestoreModelSpec = (PathBuf, &'static str, &'static str, f32, f32);
+
+fn resolve_restore_model_spec(
+    is_sharpen: bool,
+    model_id: &str,
+) -> Result<Option<RestoreModelSpec>, String> {
+    if is_sharpen {
+        match model_id {
+            rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => Ok(None),
+            rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(rawsuite_develop_ai::NAFNET_REDS_MODEL_FILE, "NAFNet REDS")?,
+                rawsuite_develop_ai::NAFNET_REDS_MODEL_SHA256,
+                "NAFNet REDS",
+                5.0,
+                5.0,
+            ))),
+            rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(
+                    rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_FILE,
+                    "Restormer Defocus",
+                )?,
+                rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_SHA256,
+                "Restormer Defocus",
+                5.0,
+                5.0,
+            ))),
+            rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(
+                    rawsuite_develop_ai::RESTORMER_MOTION_MODEL_FILE,
+                    "Restormer Motion",
+                )?,
+                rawsuite_develop_ai::RESTORMER_MOTION_MODEL_SHA256,
+                "Restormer Motion",
+                5.0,
+                5.0,
+            ))),
+            rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE, "SCUNet GAN")?,
+                rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
+                "SCUNet GAN",
+                5.0,
+                5.0,
+            ))),
+            _ => Ok(Some((
+                resolve_ai_model_path(rawsuite_develop_ai::SHARPEN_MODEL_FILE, "AI sharpen")?,
+                rawsuite_develop_ai::SHARPEN_MODEL_SHA256,
+                "AI sharpen",
+                5.0,
+                5.0,
+            ))),
+        }
+    } else {
+        match model_id {
+            rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(rawsuite_develop_ai::NAFNET_SIDD_MODEL_FILE, "NAFNet SIDD")?,
+                rawsuite_develop_ai::NAFNET_SIDD_MODEL_SHA256,
+                "NAFNet SIDD",
+                20.0,
+                1.0,
+            ))),
+            rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(rawsuite_develop_ai::SCUNET_PSNR_MODEL_FILE, "SCUNet PSNR")?,
+                rawsuite_develop_ai::SCUNET_PSNR_MODEL_SHA256,
+                "SCUNet PSNR",
+                20.0,
+                1.0,
+            ))),
+            rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => Ok(Some((
+                resolve_ai_model_path(rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE, "SCUNet GAN")?,
+                rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
+                "SCUNet GAN",
+                20.0,
+                1.0,
+            ))),
+            _ => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -923,6 +1143,32 @@ pub(super) fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_region_contains_handles_zoom_in_and_out() {
+        let outer = PreviewRegion {
+            x: 100,
+            y: 200,
+            width: 800,
+            height: 600,
+        };
+        let inner = PreviewRegion {
+            x: 200,
+            y: 250,
+            width: 400,
+            height: 300,
+        };
+        let outside = PreviewRegion {
+            x: 50,
+            y: 250,
+            width: 400,
+            height: 300,
+        };
+        assert!(outer.contains(outer));
+        assert!(outer.contains(inner));
+        assert!(!inner.contains(outer));
+        assert!(!outer.contains(outside));
+    }
 
     #[test]
     fn preview_region_crop_and_paste_only_changes_requested_pixels() {

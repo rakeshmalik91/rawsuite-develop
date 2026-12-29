@@ -628,6 +628,343 @@ pub fn restore_linear_rgb_with_progress(
     )
 }
 
+/// Coordinates of a single tile on the global image-space AI tiling grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TileCoord {
+    pub x: usize,
+    pub y: usize,
+    pub tile_size: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn restore_linear_rgb_region_with_tile_cache(
+    model_path: &Path,
+    expected_sha256: &str,
+    label: &str,
+    allow_directml: bool,
+    full_rgb: &[f32],
+    full_width: u32,
+    full_height: u32,
+    region: (u32, u32, u32, u32),
+    strength: f32,
+    max_strength: f32,
+    max_blend_strength: f32,
+    region_roi_mask: Option<&[u8]>,
+    tile_lookup: &mut dyn FnMut(TileCoord) -> Option<Vec<f32>>,
+    tile_store: &mut dyn FnMut(TileCoord, Vec<f32>),
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    let fw = full_width as usize;
+    let fh = full_height as usize;
+    let (rx_u, ry_u, rw_u, rh_u) = region;
+    let rx = rx_u as usize;
+    let ry = ry_u as usize;
+    let rw = rw_u as usize;
+    let rh = rh_u as usize;
+    let full_pixels = fw
+        .checked_mul(fh)
+        .ok_or_else(|| format!("{label} image dimensions overflow"))?;
+    let region_pixels = rw
+        .checked_mul(rh)
+        .ok_or_else(|| format!("{label} region dimensions overflow"))?;
+    if fw == 0
+        || fh == 0
+        || rw == 0
+        || rh == 0
+        || rx.saturating_add(rw) > fw
+        || ry.saturating_add(rh) > fh
+        || full_rgb.len() != full_pixels.saturating_mul(3)
+    {
+        return Err(format!("{label} received invalid region or RGB buffer"));
+    }
+    if !strength.is_finite() || !(0.0..=max_strength).contains(&strength) {
+        return Err(format!(
+            "AI restoration strength must be between 0 and {}%",
+            (max_strength * 100.0).round() as u32
+        ));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("AI sharpen cancelled".to_string());
+    }
+    let extract_region = || -> Vec<f32> {
+        let mut out = Vec::with_capacity(region_pixels * 3);
+        for y in ry..ry + rh {
+            let start = (y * fw + rx) * 3;
+            out.extend_from_slice(&full_rgb[start..start + rw * 3]);
+        }
+        out
+    };
+    if strength == 0.0 {
+        return Ok(extract_region());
+    }
+    if let Some(mask) = region_roi_mask {
+        if mask.len() != region_pixels {
+            return Err(format!("{label} ROI mask dimensions do not match region"));
+        }
+        if !mask.par_iter().any(|&v| v > 0) {
+            return Ok(extract_region());
+        }
+    }
+    // Very small crops fall back to fast deconvolution (matches sharpen_linear_rgb).
+    if max_blend_strength > 1.0 && rw.min(rh) < 256 {
+        let crop = extract_region();
+        return deconvolve_linear_rgb_with_progress(
+            &crop,
+            rw_u,
+            rh_u,
+            strength.clamp(0.0, 5.0),
+            cancel,
+            on_progress,
+        );
+    }
+
+    let runners = SHARPENER.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut runners = runners
+        .lock()
+        .map_err(|_| format!("{label} runtime lock was poisoned"))?;
+    let key = (model_path.to_path_buf(), allow_directml);
+    if !runners.contains_key(&key) {
+        runners.retain(|k, _| k.1 != allow_directml);
+        let loaded = Sharpener::load(model_path, expected_sha256, label, allow_directml)?;
+        runners.insert(key.clone(), loaded);
+    }
+    let runner = runners.get_mut(&key).expect("model initialized");
+    let tile_size = runner.tile_size;
+    let exposure_scale = crate::compute_robust_exposure_scale(full_rgb);
+    let full_window = hann_window(tile_size);
+    let xs = sharpen_tile_positions(fw, tile_size);
+    let ys = sharpen_tile_positions(fh, tile_size);
+
+    // Collect only tiles on the global image-space grid that intersect `region`
+    // (and overlap a non-zero ROI mask pixel if masked).
+    let mut tiles: Vec<(usize, usize, usize, usize, bool)> = Vec::new();
+    let mut missing_count = 0usize;
+    for &ty in &ys {
+        let th = tile_size.min(fh - ty);
+        if ty + th <= ry || ty >= ry + rh {
+            continue;
+        }
+        for &tx in &xs {
+            let tw = tile_size.min(fw - tx);
+            if tx + tw <= rx || tx >= rx + rw {
+                continue;
+            }
+            let active = region_roi_mask.is_none_or(|mask| {
+                let ix0 = tx.max(rx) - rx;
+                let iy0 = ty.max(ry) - ry;
+                let ix1 = (tx + tw).min(rx + rw) - rx;
+                let iy1 = (ty + th).min(ry + rh) - ry;
+                crate::tile_has_active_mask(mask, rw, ix0, iy0, ix1 - ix0, iy1 - iy0)
+            });
+            if active && tile_lookup(TileCoord { x: tx, y: ty, tile_size }).is_none() {
+                missing_count += 1;
+            }
+            tiles.push((tx, ty, tw, th, active));
+        }
+    }
+
+    let total_to_run = missing_count.max(1);
+    let mut completed = 0usize;
+    let mut accumulated = vec![0.0_f32; region_pixels * 3];
+    let mut weight_sum = vec![0.0_f32; region_pixels];
+
+    for (tx, ty, tw, th, active) in tiles {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("AI sharpen cancelled".to_string());
+        }
+        let custom_x;
+        let window_x = if tw == tile_size {
+            &full_window
+        } else {
+            custom_x = hann_window(tw);
+            &custom_x
+        };
+        let custom_y;
+        let window_y = if th == tile_size {
+            &full_window
+        } else {
+            custom_y = hann_window(th);
+            &custom_y
+        };
+        let ix0 = tx.max(rx);
+        let iy0 = ty.max(ry);
+        let ix1 = (tx + tw).min(rx + rw);
+        let iy1 = (ty + th).min(ry + rh);
+
+        if !active {
+            for gy in iy0..iy1 {
+                let wy = window_y[gy - ty];
+                let reg_row = (gy - ry) * rw;
+                let full_row = gy * fw;
+                for gx in ix0..ix1 {
+                    let w = window_x[gx - tx] * wy;
+                    let r_idx = reg_row + (gx - rx);
+                    weight_sum[r_idx] += w;
+                    let f_src = (full_row + gx) * 3;
+                    let dst = r_idx * 3;
+                    for c in 0..3 {
+                        accumulated[dst + c] +=
+                            linear_to_srgb((full_rgb[f_src + c] / exposure_scale).clamp(0.0, 1.0))
+                                * w;
+                    }
+                }
+            }
+            continue;
+        }
+
+        let coord = TileCoord { x: tx, y: ty, tile_size };
+        let tile_srgb = if let Some(cached) = tile_lookup(coord)
+            && cached.len() == tw * th * 3
+        {
+            cached
+        } else {
+            let padded_w = tile_size;
+            let padded_h = tile_size;
+            let plane_len = padded_w * padded_h;
+            let mut image_tensor = vec![0.0_f32; 3 * plane_len];
+            let mut input_tile_srgb = vec![0.0_f32; tw * th * 3];
+            for py in 0..th {
+                let full_row = (ty + py) * fw + tx;
+                let dst_row = py * tw * 3;
+                for px in 0..tw {
+                    let src = (full_row + px) * 3;
+                    let dst = dst_row + px * 3;
+                    for c in 0..3 {
+                        input_tile_srgb[dst + c] =
+                            linear_to_srgb((full_rgb[src + c] / exposure_scale).clamp(0.0, 1.0));
+                    }
+                }
+            }
+            for py in 0..padded_h {
+                let sy = reflect_index(py, th);
+                let src_row = sy * tw;
+                let dst_row = py * padded_w;
+                for px in 0..padded_w {
+                    let sx = reflect_index(px, tw);
+                    let src = (src_row + sx) * 3;
+                    let dst = dst_row + px;
+                    image_tensor[dst] = input_tile_srgb[src];
+                    image_tensor[plane_len + dst] = input_tile_srgb[src + 1];
+                    image_tensor[2 * plane_len + dst] = input_tile_srgb[src + 2];
+                }
+            }
+            let image = Tensor::from_array((
+                [1_usize, 3, padded_h, padded_w],
+                image_tensor.into_boxed_slice(),
+            ))
+            .map_err(|error| format!("Unable to prepare AI sharpen image tensor: {error}"))?;
+            let outputs = runner
+                .session
+                .run(ort::inputs![runner.input_name.as_str() => image])
+                .map_err(|error| format!("AI sharpen inference failed: {error}"))?;
+            let (_, output_data) = outputs[0]
+                .try_extract_tensor::<f32>()
+                .map_err(|error| format!("Unable to read AI sharpen output: {error}"))?;
+            if output_data.len() != 3 * plane_len {
+                return Err(format!(
+                    "AI sharpen model returned {} values for a {}x{} tile",
+                    output_data.len(),
+                    padded_w,
+                    padded_h
+                ));
+            }
+            let mut tile_exploded = false;
+            let mut tile_delta_sum = 0.0_f64;
+            'check_cached_tile: for py in 0..th {
+                let src_row = py * padded_w;
+                let in_row = py * tw * 3;
+                for px in 0..tw {
+                    let s = src_row + px;
+                    let inp = in_row + px * 3;
+                    for c in 0..3 {
+                        let v = output_data[c * plane_len + s];
+                        if !v.is_finite() {
+                            return Err("AI sharpen model returned non-finite pixels".to_string());
+                        }
+                        if !(-2.0..=3.0).contains(&v) {
+                            tile_exploded = true;
+                            break 'check_cached_tile;
+                        }
+                        tile_delta_sum += (v - input_tile_srgb[inp + c]).abs() as f64;
+                    }
+                }
+            }
+            if !tile_exploded && tile_delta_sum / (tw * th * 3) as f64 > 0.45 {
+                tile_exploded = true;
+            }
+            let produced = if tile_exploded && max_blend_strength <= 1.0 {
+                smooth_tile_fallback(&input_tile_srgb, tw, th, 0, 0, tw, th)
+            } else if tile_exploded {
+                input_tile_srgb
+            } else {
+                let mut out_srgb = vec![0.0_f32; tw * th * 3];
+                for py in 0..th {
+                    let src_row = py * padded_w;
+                    let dst_row = py * tw * 3;
+                    for px in 0..tw {
+                        let s = src_row + px;
+                        let dst = dst_row + px * 3;
+                        for c in 0..3 {
+                            out_srgb[dst + c] = output_data[c * plane_len + s].clamp(0.0, 1.0);
+                        }
+                    }
+                }
+                out_srgb
+            };
+            tile_store(coord, produced.clone());
+            completed += 1;
+            on_progress(completed, total_to_run);
+            produced
+        };
+
+        for gy in iy0..iy1 {
+            let py = gy - ty;
+            let wy = window_y[py];
+            let reg_row = (gy - ry) * rw;
+            let tile_row = py * tw;
+            for gx in ix0..ix1 {
+                let px = gx - tx;
+                let w = window_x[px] * wy;
+                let r_idx = reg_row + (gx - rx);
+                weight_sum[r_idx] += w;
+                let t_src = (tile_row + px) * 3;
+                let dst = r_idx * 3;
+                for c in 0..3 {
+                    accumulated[dst + c] += tile_srgb[t_src + c] * w;
+                }
+            }
+        }
+    }
+
+    let blend_strength = strength.min(max_blend_strength);
+    let mut region_input = Vec::with_capacity(region_pixels * 3);
+    for y in ry..ry + rh {
+        let start = (y * fw + rx) * 3;
+        region_input.extend_from_slice(&full_rgb[start..start + rw * 3]);
+    }
+    accumulated
+        .par_chunks_exact_mut(3)
+        .zip(region_input.par_chunks_exact(3).zip(weight_sum.par_iter().copied()))
+        .try_for_each(|(pixel, (input, weight))| {
+            if weight <= 0.0 {
+                return Err("AI sharpen left an uncovered region pixel".to_string());
+            }
+            for c in 0..3 {
+                let original = input[c];
+                let original_scaled = original / exposure_scale;
+                let model_input = original_scaled.clamp(0.0, 1.0);
+                let restored_scaled = srgb_to_linear((pixel[c] / weight).clamp(0.0, 1.0))
+                    + (original_scaled - model_input);
+                let restored = restored_scaled * exposure_scale;
+                pixel[c] = blend_denoised_value(original, restored, blend_strength).max(0.0);
+            }
+            Ok(())
+        })?;
+    crate::preserve_low_frequency_color(&region_input, &mut accumulated, rw, rh);
+    Ok(accumulated)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn restore_linear_rgb_with_roi_progress(
     model_path: &Path,
@@ -1203,5 +1540,23 @@ mod tests {
         mask[2 * w + 3] = 1;
         mask[5 * w + 7] = 255;
         assert_eq!(mask_active_bbox(&mask, w, h), Some((3, 2, 8, 6)));
+    }
+
+    #[test]
+    fn tile_coord_grid_covers_region_with_stable_keys() {
+        let xs = sharpen_tile_positions(1600, 512);
+        let ys = sharpen_tile_positions(1200, 512);
+        // Overlapping global tile grid stays identical regardless of viewport pan.
+        assert_eq!(xs.first(), Some(&0));
+        assert_eq!(*xs.last().unwrap() + 512, 1600);
+        assert_eq!(ys.first(), Some(&0));
+        assert_eq!(*ys.last().unwrap() + 512, 1200);
+        let c1 = TileCoord {
+            x: xs[1],
+            y: ys[1],
+            tile_size: 512,
+        };
+        assert_eq!(c1.x, 512 - SHARPEN_TILE_OVERLAP);
+        assert_eq!(c1.y, 512 - SHARPEN_TILE_OVERLAP);
     }
 }

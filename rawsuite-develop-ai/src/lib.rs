@@ -135,8 +135,9 @@ pub use sharpen::{
     RESTORMER_MOTION_MODEL_FILE, RESTORMER_MOTION_MODEL_SHA256, SCUNET_GAN_MODEL_FILE,
     SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256, SHARPEN_MODEL_FILE,
     SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, deconvolve_linear_rgb_with_progress,
-    restore_linear_rgb_with_progress, restore_linear_rgb_with_roi_progress, sharpen_linear_rgb,
-    sharpen_linear_rgb_with_progress,
+    restore_linear_rgb_region_with_tile_cache, restore_linear_rgb_with_progress,
+    restore_linear_rgb_with_roi_progress, sharpen_linear_rgb, sharpen_linear_rgb_with_progress,
+    TileCoord,
 };
 pub use upscale::{
     MAX_UPSCALE_INPUT_EDGE, MAX_UPSCALE_INPUT_PIXELS, UPSCALE_FACTOR, UPSCALE_MODEL_FILE,
