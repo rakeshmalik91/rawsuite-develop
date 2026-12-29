@@ -349,6 +349,16 @@ pub(super) fn spawn_worker(
                                     sigma_strength_bits: run_strength.to_bits(),
                                     prior_steps: prior_steps.clone(),
                                 };
+                                let precomputed_mask_crop = if !stage.masks.is_empty() {
+                                    let mask = combine_mask_layers_coverage_with_opacities(
+                                        &stage.masks,
+                                        ai_src_w,
+                                        ai_src_h,
+                                    )?;
+                                    Some(crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?)
+                                } else {
+                                    None
+                                };
                                 let processed_crop = if stage.strength == 0.0 {
                                     working_crop.clone()
                                 } else if let Some(cached) = stage_full_cache.get(&full_key) {
@@ -378,30 +388,37 @@ pub(super) fn spawn_worker(
                                         });
                                         egui_ctx.request_repaint();
                                     };
+                                    let roi_ref = precomputed_mask_crop.as_deref();
                                     let unblended = if stage.is_sharpen {
-                                        run_ai_sharpen(
+                                        run_ai_sharpen_with_roi(
                                             &stage.model_id,
                                             stage.use_gpu,
                                             &working_crop,
                                             ai_region.width,
                                             ai_region.height,
                                             run_strength,
+                                            roi_ref,
                                             &cancel,
                                             &mut on_prog,
                                         )?
                                     } else {
-                                        run_ai_denoise(
+                                        run_ai_denoise_with_roi(
                                             &stage.model_id,
                                             stage.use_gpu,
                                             &working_crop,
                                             ai_region.width,
                                             ai_region.height,
                                             run_strength,
+                                            roi_ref,
                                             &cancel,
                                             &mut on_prog,
                                         )?
                                     };
-                                    stage_full_cache.put(full_key, unblended.clone());
+                                    // Only cache full-frame unmasked results so a mask-skipped
+                                    // inference never poisons future edits with a broader mask.
+                                    if roi_ref.is_none() {
+                                        stage_full_cache.put(full_key, unblended.clone());
+                                    }
                                     if can_blend_from_full && (stage.strength - 1.0).abs() > 1e-6 {
                                         rawsuite_develop_ai::blend_linear_rgb(
                                             &working_crop,
@@ -412,14 +429,7 @@ pub(super) fn spawn_worker(
                                         unblended
                                     }
                                 };
-                                working_crop = if !stage.masks.is_empty() {
-                                    let mask = combine_mask_layers_coverage_with_opacities(
-                                        &stage.masks,
-                                        ai_src_w,
-                                        ai_src_h,
-                                    )?;
-                                    let mask_crop =
-                                        crop_mask(&mask, ai_src_w, ai_src_h, ai_region)?;
+                                working_crop = if let Some(mask_crop) = precomputed_mask_crop {
                                     apply_masked_rgb(&working_crop, &processed_crop, &mask_crop)
                                         .map_err(|error| error.to_string())?
                                 } else {
@@ -573,6 +583,7 @@ pub(super) fn model_path() -> Result<PathBuf, String> {
     resolve_ai_model_path(rawsuite_develop_ai::MODEL_FILE, "AI denoise")
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_ai_denoise(
     model_id: &str,
@@ -584,13 +595,38 @@ pub(super) fn run_ai_denoise(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
+    run_ai_denoise_with_roi(
+        model_id,
+        use_gpu,
+        rgb,
+        width,
+        height,
+        strength,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_ai_denoise_with_roi(
+    model_id: &str,
+    use_gpu: bool,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    roi_mask: Option<&[u8]>,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
     match model_id {
         rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => {
             let path = resolve_ai_model_path(
                 rawsuite_develop_ai::NAFNET_SIDD_MODEL_FILE,
                 "NAFNet SIDD",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::NAFNET_SIDD_MODEL_SHA256,
                 "NAFNet SIDD",
@@ -601,6 +637,7 @@ pub(super) fn run_ai_denoise(
                 strength,
                 20.0,
                 1.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
@@ -610,7 +647,7 @@ pub(super) fn run_ai_denoise(
                 rawsuite_develop_ai::SCUNET_PSNR_MODEL_FILE,
                 "SCUNet PSNR",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::SCUNET_PSNR_MODEL_SHA256,
                 "SCUNet PSNR",
@@ -621,6 +658,7 @@ pub(super) fn run_ai_denoise(
                 strength,
                 20.0,
                 1.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
@@ -630,7 +668,7 @@ pub(super) fn run_ai_denoise(
                 rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE,
                 "SCUNet GAN",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
                 "SCUNet GAN",
@@ -641,19 +679,21 @@ pub(super) fn run_ai_denoise(
                 strength,
                 20.0,
                 1.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
         }
         _ => {
             let path = model_path()?;
-            rawsuite_develop_ai::denoise_linear_rgb_with_ep_progress(
+            rawsuite_develop_ai::denoise_linear_rgb_with_ep_roi_progress(
                 &path,
                 use_gpu,
                 rgb,
                 width,
                 height,
                 strength,
+                roi_mask,
                 cancel,
                 on_progress,
             )
@@ -661,6 +701,7 @@ pub(super) fn run_ai_denoise(
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_ai_sharpen(
     model_id: &str,
@@ -669,6 +710,31 @@ pub(super) fn run_ai_sharpen(
     width: u32,
     height: u32,
     strength: f32,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    run_ai_sharpen_with_roi(
+        model_id,
+        use_gpu,
+        rgb,
+        width,
+        height,
+        strength,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_ai_sharpen_with_roi(
+    model_id: &str,
+    use_gpu: bool,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    roi_mask: Option<&[u8]>,
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
@@ -688,7 +754,7 @@ pub(super) fn run_ai_sharpen(
                 rawsuite_develop_ai::NAFNET_REDS_MODEL_FILE,
                 "NAFNet REDS",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::NAFNET_REDS_MODEL_SHA256,
                 "NAFNet REDS",
@@ -699,6 +765,7 @@ pub(super) fn run_ai_sharpen(
                 strength,
                 5.0,
                 5.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
@@ -708,7 +775,7 @@ pub(super) fn run_ai_sharpen(
                 rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_FILE,
                 "Restormer Defocus",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_SHA256,
                 "Restormer Defocus",
@@ -719,6 +786,7 @@ pub(super) fn run_ai_sharpen(
                 strength,
                 5.0,
                 5.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
@@ -728,7 +796,7 @@ pub(super) fn run_ai_sharpen(
                 rawsuite_develop_ai::RESTORMER_MOTION_MODEL_FILE,
                 "Restormer Motion",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::RESTORMER_MOTION_MODEL_SHA256,
                 "Restormer Motion",
@@ -739,6 +807,7 @@ pub(super) fn run_ai_sharpen(
                 strength,
                 5.0,
                 5.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
@@ -748,7 +817,7 @@ pub(super) fn run_ai_sharpen(
                 rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE,
                 "SCUNet GAN",
             )?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::SCUNET_GAN_MODEL_SHA256,
                 "SCUNet GAN",
@@ -759,13 +828,14 @@ pub(super) fn run_ai_sharpen(
                 strength,
                 5.0,
                 5.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )
         }
         _ => {
             let path = resolve_ai_model_path(rawsuite_develop_ai::SHARPEN_MODEL_FILE, "AI sharpen")?;
-            rawsuite_develop_ai::restore_linear_rgb_with_progress(
+            rawsuite_develop_ai::restore_linear_rgb_with_roi_progress(
                 &path,
                 rawsuite_develop_ai::SHARPEN_MODEL_SHA256,
                 "AI sharpen",
@@ -776,6 +846,7 @@ pub(super) fn run_ai_sharpen(
                 strength,
                 5.0,
                 5.0,
+                roi_mask,
                 cancel,
                 on_progress,
             )

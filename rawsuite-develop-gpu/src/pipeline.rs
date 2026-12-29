@@ -568,56 +568,73 @@ fn crop_rotate_xyz_rgba32(
     let (sin, cos) = rotation_rad.sin_cos();
     let aspect = width as f32 / height.max(1) as f32;
     let [center_x, center_y] = rotation_center;
+    let has_rot = rotation_rad.abs() > 1e-5;
+    let has_affine = (scale_x - 1.0).abs() > 1e-5
+        || (scale_y - 1.0).abs() > 1e-5
+        || shear_x.abs() > 1e-5
+        || shear_y.abs() > 1e-5;
+    let det = (scale_x * scale_y - shear_x * shear_y).max(0.05);
+    let row_floats = out_width as usize * 4;
+    let src_w = width as usize;
+    let max_ix = width as i32 - 1;
+    let max_iy = height as i32 - 1;
 
-    for oy in 0..out_height {
-        for ox in 0..out_width {
-            let mut u = x + (ox as f32 + 0.5) / out_width as f32 * crop_width;
-            let mut v = y + (oy as f32 + 0.5) / out_height as f32 * crop_height;
-            if rotation_rad.abs() > 1e-5 {
-                let px = (u - center_x) * aspect;
-                let py = v - center_y;
-                u = (px * cos - py * sin) / aspect + center_x;
-                v = px * sin + py * cos + center_y;
-            }
-            if (scale_x - 1.0).abs() > 1e-5
-                || (scale_y - 1.0).abs() > 1e-5
-                || shear_x.abs() > 1e-5
-                || shear_y.abs() > 1e-5
-            {
-                let px = (u - center_x) * aspect;
-                let py = v - center_y;
-                let det = (scale_x * scale_y - shear_x * shear_y).max(0.05);
-                let source_x = (scale_y * px - shear_x * py) / det;
-                let source_y = (-shear_y * px + scale_x * py) / det;
-                u = source_x / aspect + center_x;
-                v = source_y + center_y;
-            }
+    use rayon::prelude::*;
+    output
+        .par_chunks_mut(row_floats)
+        .enumerate()
+        .for_each(|(oy, row)| {
+            let base_v = y + (oy as f32 + 0.5) / out_height as f32 * crop_height;
+            for ox in 0..out_width {
+                let mut u = x + (ox as f32 + 0.5) / out_width as f32 * crop_width;
+                let mut v = base_v;
+                if has_rot {
+                    let px = (u - center_x) * aspect;
+                    let py = v - center_y;
+                    u = (px * cos - py * sin) / aspect + center_x;
+                    v = px * sin + py * cos + center_y;
+                }
+                if has_affine {
+                    let px = (u - center_x) * aspect;
+                    let py = v - center_y;
+                    let source_x = (scale_y * px - shear_x * py) / det;
+                    let source_y = (-shear_y * px + scale_x * py) / det;
+                    u = source_x / aspect + center_x;
+                    v = source_y + center_y;
+                }
 
-            let dst = ((oy as usize * out_width as usize) + ox as usize) * 4;
-            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
-                output[dst + 3] = 1.0;
-                continue;
-            }
+                let dst = ox as usize * 4;
+                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                    row[dst + 3] = 1.0;
+                    continue;
+                }
 
-            let sx = u * width as f32 - 0.5;
-            let sy = v * height as f32 - 0.5;
-            let x0 = sx.floor() as i32;
-            let y0 = sy.floor() as i32;
-            let tx = sx - x0 as f32;
-            let ty = sy - y0 as f32;
-            let sample = |ix: i32, iy: i32, channel: usize| -> f32 {
-                let ix = ix.clamp(0, width as i32 - 1) as usize;
-                let iy = iy.clamp(0, height as i32 - 1) as usize;
-                source[(iy * width as usize + ix) * 4 + channel]
-            };
-            for channel in 0..4 {
-                let top = sample(x0, y0, channel) * (1.0 - tx) + sample(x0 + 1, y0, channel) * tx;
-                let bottom =
-                    sample(x0, y0 + 1, channel) * (1.0 - tx) + sample(x0 + 1, y0 + 1, channel) * tx;
-                output[dst + channel] = top * (1.0 - ty) + bottom * ty;
+                let sx = u * width as f32 - 0.5;
+                let sy = v * height as f32 - 0.5;
+                let x0 = sx.floor() as i32;
+                let y0 = sy.floor() as i32;
+                let tx = sx - x0 as f32;
+                let ty = sy - y0 as f32;
+                let ix0 = x0.clamp(0, max_ix) as usize;
+                let ix1 = (x0 + 1).clamp(0, max_ix) as usize;
+                let iy0 = y0.clamp(0, max_iy) as usize;
+                let iy1 = (y0 + 1).clamp(0, max_iy) as usize;
+                let p00 = (iy0 * src_w + ix0) * 4;
+                let p10 = (iy0 * src_w + ix1) * 4;
+                let p01 = (iy1 * src_w + ix0) * 4;
+                let p11 = (iy1 * src_w + ix1) * 4;
+                let w00 = (1.0 - tx) * (1.0 - ty);
+                let w10 = tx * (1.0 - ty);
+                let w01 = (1.0 - tx) * ty;
+                let w11 = tx * ty;
+                for channel in 0..4 {
+                    row[dst + channel] = source[p00 + channel] * w00
+                        + source[p10 + channel] * w10
+                        + source[p01 + channel] * w01
+                        + source[p11 + channel] * w11;
+                }
             }
-        }
-    }
+        });
     (output, out_width, out_height)
 }
 

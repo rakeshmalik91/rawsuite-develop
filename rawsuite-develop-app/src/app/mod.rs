@@ -606,6 +606,7 @@ struct QueuedExportJob {
     working_space: WorkingColorSpace,
     tile_size: u32,
     uniforms: Option<DevelopUniforms>,
+    cached_depth: Option<rawsuite_develop_ai::DepthMap>,
 }
 
 #[derive(PartialEq, Eq)]

@@ -109,6 +109,7 @@ impl Sharpener {
         strength: f32,
         max_strength: f32,
         max_blend_strength: f32,
+        roi_mask: Option<&[u8]>,
         cancel: &AtomicBool,
         on_progress: &mut impl FnMut(usize, usize),
     ) -> Result<Vec<f32>, String> {
@@ -151,6 +152,15 @@ impl Sharpener {
             );
         }
 
+        if let Some(mask) = roi_mask {
+            if mask.len() != pixel_count {
+                return Err("AI restoration ROI mask dimensions do not match image".to_string());
+            }
+            if !mask.par_iter().any(|&v| v > 0) {
+                return Ok(rgb.to_vec());
+            }
+        }
+
         let exposure_scale = crate::compute_robust_exposure_scale(rgb);
         let srgb_input: Vec<f32> = rgb
             .par_iter()
@@ -162,16 +172,64 @@ impl Sharpener {
         let mut weight_sum = vec![0.0_f32; pixel_count];
         let xs = sharpen_tile_positions(width, tile_size);
         let ys = sharpen_tile_positions(height, tile_size);
-        let total_tiles = xs.len().saturating_mul(ys.len()).max(1);
+        let mut active_tiles = Vec::with_capacity(xs.len().saturating_mul(ys.len()));
+        let mut total_tiles = 0usize;
+        for &y in &ys {
+            let tile_h = tile_size.min(height - y);
+            for &x in &xs {
+                let tile_w = tile_size.min(width - x);
+                let active = roi_mask.is_none_or(|mask| {
+                    crate::tile_has_active_mask(mask, width, x, y, tile_w, tile_h)
+                });
+                if active {
+                    total_tiles += 1;
+                }
+                active_tiles.push(active);
+            }
+        }
+        let total_tiles = total_tiles.max(1);
         let mut completed_tiles = 0usize;
+        let mut tile_idx = 0usize;
 
         for &y in &ys {
             for &x in &xs {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("AI sharpen cancelled".to_string());
                 }
+                let is_active = active_tiles[tile_idx];
+                tile_idx += 1;
                 let tile_w = tile_size.min(width - x);
                 let tile_h = tile_size.min(height - y);
+                let custom_x;
+                let window_x = if tile_w == tile_size {
+                    &full_window
+                } else {
+                    custom_x = hann_window(tile_w);
+                    &custom_x
+                };
+                let custom_y;
+                let window_y = if tile_h == tile_size {
+                    &full_window
+                } else {
+                    custom_y = hann_window(tile_h);
+                    &custom_y
+                };
+                if !is_active {
+                    // Skip ONNX inference for tiles fully outside the ROI mask.
+                    for (ty, &wy) in window_y.iter().enumerate().take(tile_h) {
+                        for (tx, &wx) in window_x.iter().enumerate().take(tile_w) {
+                            let target_pixel = (y + ty) * width + x + tx;
+                            let weight = wx * wy;
+                            weight_sum[target_pixel] += weight;
+                            let src = target_pixel * 3;
+                            for channel in 0..3 {
+                                accumulated[src + channel] +=
+                                    srgb_input[src + channel] * weight;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let padded_w = tile_size;
                 let padded_h = tile_size;
                 let mut image_tensor = vec![0.0_f32; 3 * padded_w * padded_h];
@@ -213,20 +271,6 @@ impl Sharpener {
                     ));
                 }
 
-                let custom_x;
-                let window_x = if tile_w == tile_size {
-                    &full_window
-                } else {
-                    custom_x = hann_window(tile_w);
-                    &custom_x
-                };
-                let custom_y;
-                let window_y = if tile_h == tile_size {
-                    &full_window
-                } else {
-                    custom_y = hann_window(tile_h);
-                    &custom_y
-                };
                 // Guard against NAFNet numerical blowups on noisy/flat tiles (e.g. -1420..+1929
                 // rainbow checkerboard). Fall back to the clean input tile when a tile explodes.
                 let mut tile_exploded = false;
@@ -491,6 +535,48 @@ pub fn restore_linear_rgb_with_progress(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
+    restore_linear_rgb_with_roi_progress(
+        model_path,
+        expected_sha256,
+        label,
+        allow_directml,
+        rgb,
+        width,
+        height,
+        strength,
+        max_strength,
+        max_blend_strength,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn restore_linear_rgb_with_roi_progress(
+    model_path: &Path,
+    expected_sha256: &str,
+    label: &str,
+    allow_directml: bool,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    max_strength: f32,
+    max_blend_strength: f32,
+    roi_mask: Option<&[u8]>,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    let pixel_count = (width as usize).saturating_mul(height as usize);
+    if let Some(mask) = roi_mask {
+        if mask.len() != pixel_count {
+            return Err(format!("{label} ROI mask dimensions do not match image"));
+        }
+        if !mask.par_iter().any(|&v| v > 0) {
+            return Ok(rgb.to_vec());
+        }
+    }
     let runners = SHARPENER.get_or_init(|| Mutex::new(HashMap::new()));
     let mut runners = runners
         .lock()
@@ -513,6 +599,7 @@ pub fn restore_linear_rgb_with_progress(
             strength,
             max_strength,
             max_blend_strength,
+            roi_mask,
             cancel,
             on_progress,
         )

@@ -50,6 +50,7 @@ impl RawSuiteDevelopApp {
             raw.width,
             raw.height,
         );
+        let cached_depth = loaded.depth_map.as_ref().map(|(_, d)| d.clone());
         let job = QueuedExportJob {
             format,
             gpu_ctx,
@@ -68,6 +69,7 @@ impl RawSuiteDevelopApp {
             working_space,
             tile_size,
             uniforms: Some(uniforms),
+            cached_depth,
         };
         if self.active_exports_count >= Self::max_parallel_exports() {
             let name = job
@@ -111,6 +113,7 @@ impl RawSuiteDevelopApp {
             working_space,
             tile_size,
             uniforms,
+            cached_depth,
         } = job;
         if !overwrite_existing {
             out_path_buf = unique_export_path(&out_path_buf);
@@ -203,10 +206,13 @@ impl RawSuiteDevelopApp {
                     }
                 }
                 let has_ai_stages = !ai_steps.is_empty();
+                let mut ai_mask_cache: std::collections::HashMap<Vec<(u64, u32)>, Vec<u8>> =
+                    std::collections::HashMap::new();
                 let xyz = if has_ai_stages {
                     // Run AI denoise/sharpen sequentially across parallel export workers
                     // so GPU/CPU memory and model sessions do not contend.
                     let _ai_guard = ai_mutex.lock().ok();
+                    let crop_roi_bounds = axis_aligned_crop_bounds(&crop, raw.width, raw.height);
                     (|| {
                         let mut linear_rgb = raw.data.clone();
                         for step in &ai_steps {
@@ -230,12 +236,25 @@ impl RawSuiteDevelopApp {
                                                 params,
                                                 *ws,
                                             );
-                                            let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
-                                                step_masks,
-                                                raw.width,
-                                                raw.height,
-                                            )?;
-                                            linear_rgb = apply_masked_rgb(&linear_rgb, &dev_rgb, &mask)
+                                            let cache_key: Vec<(u64, u32)> = step_masks
+                                                .iter()
+                                                .map(|(m, op)| (m.id, op.to_bits()))
+                                                .collect();
+                                            let mask = if let Some(cached) =
+                                                ai_mask_cache.get(&cache_key)
+                                            {
+                                                cached
+                                            } else {
+                                                let computed = ai_worker::combine_mask_layers_coverage_with_opacities(
+                                                    step_masks,
+                                                    raw.width,
+                                                    raw.height,
+                                                )?;
+                                                ai_mask_cache
+                                                    .entry(cache_key)
+                                                    .or_insert(computed)
+                                            };
+                                            linear_rgb = apply_masked_rgb(&linear_rgb, &dev_rgb, mask)
                                                 .map_err(|error| error.to_string())?;
                                         }
                                     }
@@ -262,36 +281,71 @@ impl RawSuiteDevelopApp {
                                         }
                                         egui_ctx.request_repaint();
                                     };
-                                    let processed_rgb = if stage.is_sharpen {
-                                        ai_worker::run_ai_sharpen(
-                                            &stage.model_id,
-                                            stage.use_gpu,
-                                            &linear_rgb,
-                                            raw.width,
-                                            raw.height,
-                                            stage.strength,
-                                            &cancel,
-                                            &mut on_prog,
-                                        )?
-                                    } else {
-                                        ai_worker::run_ai_denoise(
-                                            &stage.model_id,
-                                            stage.use_gpu,
-                                            &linear_rgb,
-                                            raw.width,
-                                            raw.height,
-                                            stage.strength,
-                                            &cancel,
-                                            &mut on_prog,
-                                        )?
-                                    };
-                                    linear_rgb = if !stage.masks.is_empty() {
-                                        let mask = ai_worker::combine_mask_layers_coverage_with_opacities(
+                                    let cached_mask_key: Option<Vec<(u64, u32)>> =
+                                        (!stage.masks.is_empty()).then(|| {
+                                            stage
+                                                .masks
+                                                .iter()
+                                                .map(|(m, op)| (m.id, op.to_bits()))
+                                                .collect()
+                                        });
+                                    if let Some(ref key) = cached_mask_key
+                                        && !ai_mask_cache.contains_key(key)
+                                    {
+                                        let computed = ai_worker::combine_mask_layers_coverage_with_opacities(
                                             &stage.masks,
                                             raw.width,
                                             raw.height,
                                         )?;
-                                        apply_masked_rgb(&linear_rgb, &processed_rgb, &mask)
+                                        ai_mask_cache.insert(key.clone(), computed);
+                                    }
+                                    let stage_mask_ref = cached_mask_key
+                                        .as_ref()
+                                        .and_then(|k| ai_mask_cache.get(k))
+                                        .map(Vec::as_slice);
+                                    // Intersect with active axis-aligned crop bounds so tiles outside
+                                    // the crop (or outside the mask) are skipped during AI inference.
+                                    let roi_owned: Option<Vec<u8>> = match (stage_mask_ref, crop_roi_bounds) {
+                                        (Some(mask), Some(bounds)) => {
+                                            Some(intersect_mask_with_bounds(
+                                                mask, raw.width, raw.height, bounds,
+                                            ))
+                                        }
+                                        (None, Some(bounds)) => {
+                                            Some(build_bounds_roi_mask(
+                                                raw.width, raw.height, bounds,
+                                            ))
+                                        }
+                                        _ => None,
+                                    };
+                                    let roi_ref = roi_owned.as_deref().or(stage_mask_ref);
+                                    let processed_rgb = if stage.is_sharpen {
+                                        ai_worker::run_ai_sharpen_with_roi(
+                                            &stage.model_id,
+                                            stage.use_gpu,
+                                            &linear_rgb,
+                                            raw.width,
+                                            raw.height,
+                                            stage.strength,
+                                            roi_ref,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    } else {
+                                        ai_worker::run_ai_denoise_with_roi(
+                                            &stage.model_id,
+                                            stage.use_gpu,
+                                            &linear_rgb,
+                                            raw.width,
+                                            raw.height,
+                                            stage.strength,
+                                            roi_ref,
+                                            &cancel,
+                                            &mut on_prog,
+                                        )?
+                                    };
+                                    linear_rgb = if let Some(mask) = stage_mask_ref {
+                                        apply_masked_rgb(&linear_rgb, &processed_rgb, mask)
                                             .map_err(|error| error.to_string())?
                                     } else {
                                         processed_rgb
@@ -431,35 +485,43 @@ impl RawSuiteDevelopApp {
                                             stage_started_at: Instant::now(),
                                         };
                                     }
-                                    let (src_w, src_h, lin_rgb) = raw.build_linear_proxy_rgb(1024);
-                                    let white =
-                                        rawsuite_develop_ai::compute_exposure_white_point(&lin_rgb);
-                                    let inv_white = 1.0 / white.max(1e-6);
-                                    let srgb_u8: Vec<u8> = lin_rgb
-                                        .iter()
-                                        .map(|&v| {
-                                            let c = (v * inv_white).clamp(0.0, 1.0);
-                                            let s = if c <= 0.003_130_8 {
-                                                c * 12.92
-                                            } else {
-                                                1.055 * c.powf(1.0 / 2.4) - 0.055
-                                            };
-                                            (s * 255.0).round().clamp(0.0, 255.0) as u8
-                                        })
-                                        .collect();
-                                    let model_path = ai_worker::resolve_ai_model_path(
-                                        rawsuite_develop_ai::DEPTH_MODEL_FILE,
-                                        "AI Depth",
-                                    )?;
-                                    let depth = rawsuite_develop_ai::estimate_depth_srgb_rgb8(
-                                        &model_path,
-                                        &srgb_u8,
-                                        src_w,
-                                        src_h,
-                                        src_w,
-                                        src_h,
-                                        use_gpu_for_ai,
-                                    )?;
+                                    let depth = if let Some(cached) = cached_depth {
+                                        cached
+                                    } else {
+                                        use rayon::prelude::*;
+                                        let (src_w, src_h, lin_rgb) =
+                                            raw.build_linear_proxy_rgb(1024);
+                                        let white =
+                                            rawsuite_develop_ai::compute_exposure_white_point(
+                                                &lin_rgb,
+                                            );
+                                        let inv_white = 1.0 / white.max(1e-6);
+                                        let srgb_u8: Vec<u8> = lin_rgb
+                                            .par_iter()
+                                            .map(|&v| {
+                                                let c = (v * inv_white).clamp(0.0, 1.0);
+                                                let s = if c <= 0.003_130_8 {
+                                                    c * 12.92
+                                                } else {
+                                                    1.055 * c.powf(1.0 / 2.4) - 0.055
+                                                };
+                                                (s * 255.0).round().clamp(0.0, 255.0) as u8
+                                            })
+                                            .collect();
+                                        let model_path = ai_worker::resolve_ai_model_path(
+                                            rawsuite_develop_ai::DEPTH_MODEL_FILE,
+                                            "AI Depth",
+                                        )?;
+                                        rawsuite_develop_ai::estimate_depth_srgb_rgb8(
+                                            &model_path,
+                                            &srgb_u8,
+                                            src_w,
+                                            src_h,
+                                            src_w,
+                                            src_h,
+                                            use_gpu_for_ai,
+                                        )?
+                                    };
                                     let lb_pipe = rawsuite_develop_gpu::LensBlurPipeline::new(&gpu_ctx);
                                     let depth_tex = gpu_ctx.device.create_texture(
                                         &wgpu::TextureDescriptor {
@@ -984,6 +1046,13 @@ impl RawSuiteDevelopApp {
                 )
             });
 
+            let cached_depth = if is_loaded {
+                self.loaded
+                    .as_ref()
+                    .and_then(|l| l.depth_map.as_ref().map(|(_, d)| d.clone()))
+            } else {
+                None
+            };
             let job = QueuedExportJob {
                 format,
                 gpu_ctx: gpu_ctx.clone(),
@@ -1003,6 +1072,7 @@ impl RawSuiteDevelopApp {
                 working_space: self.settings.working_space,
                 tile_size: self.settings.export_tile_size,
                 uniforms,
+                cached_depth,
             };
             if self.active_exports_count < Self::max_parallel_exports() {
                 self.start_export_job(job);
@@ -1016,6 +1086,72 @@ impl RawSuiteDevelopApp {
         }
         count
     }
+}
+
+/// Returns pixel `[x0, y0, x1, y1)` bounds when `crop` is an unrotated, unsheared,
+/// unit-scale sub-rectangle strictly smaller than the full image.
+pub(super) fn axis_aligned_crop_bounds(
+    crop: &rawsuite_develop_core::CropParams,
+    width: u32,
+    height: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let region = crop.region.as_ref()?;
+    if crop.rotation_degrees.abs() > 1e-4
+        || crop.shear_x.abs() > 1e-4
+        || crop.shear_y.abs() > 1e-4
+        || (crop.scale_x - 1.0).abs() > 1e-4
+        || (crop.scale_y - 1.0).abs() > 1e-4
+    {
+        return None;
+    }
+    let pad = 8_u32;
+    let x0 = ((region.x * width as f32).floor() as i64 - pad as i64)
+        .clamp(0, width as i64) as u32;
+    let y0 = ((region.y * height as f32).floor() as i64 - pad as i64)
+        .clamp(0, height as i64) as u32;
+    let x1 = (((region.x + region.width) * width as f32).ceil() as i64 + pad as i64)
+        .clamp(0, width as i64) as u32;
+    let y1 = (((region.y + region.height) * height as f32).ceil() as i64 + pad as i64)
+        .clamp(0, height as i64) as u32;
+    if x0 >= x1 || y0 >= y1 || (x0 == 0 && y0 == 0 && x1 == width && y1 == height) {
+        return None;
+    }
+    Some((x0, y0, x1, y1))
+}
+
+pub(super) fn intersect_mask_with_bounds(
+    mask: &[u8],
+    width: u32,
+    height: u32,
+    (x0, y0, x1, y1): (u32, u32, u32, u32),
+) -> Vec<u8> {
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0_u8; w * h];
+    for y in (y0 as usize)..(y1 as usize).min(h) {
+        let row = y * w;
+        let start = row + (x0 as usize).min(w);
+        let end = row + (x1 as usize).min(w);
+        out[start..end].copy_from_slice(&mask[start..end]);
+    }
+    out
+}
+
+pub(super) fn build_bounds_roi_mask(
+    width: u32,
+    height: u32,
+    (x0, y0, x1, y1): (u32, u32, u32, u32),
+) -> Vec<u8> {
+    let w = width as usize;
+    let h = height as usize;
+    let mut out = vec![0_u8; w * h];
+    for y in (y0 as usize)..(y1 as usize).min(h) {
+        let row = y * w;
+        let start = row + (x0 as usize).min(w);
+        let end = row + (x1 as usize).min(w);
+        out[start..end].fill(255);
+    }
+    out
 }
 
 pub(super) fn unique_export_path(path: &Path) -> PathBuf {
@@ -1046,7 +1182,36 @@ pub(super) fn unique_export_path(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::unique_export_path;
+    use super::{
+        axis_aligned_crop_bounds, build_bounds_roi_mask, intersect_mask_with_bounds,
+        unique_export_path,
+    };
+
+    #[test]
+    fn axis_aligned_crop_roi_helpers_clip_expected_region() {
+        let mut crop = rawsuite_develop_core::CropParams::default();
+        assert_eq!(axis_aligned_crop_bounds(&crop, 100, 80), None);
+        crop.region = Some(rawsuite_develop_core::CropRegion {
+            x: 0.0,
+            y: 0.0,
+            width: 0.5,
+            height: 0.5,
+        });
+        let bounds = axis_aligned_crop_bounds(&crop, 100, 80).expect("bounds");
+        assert_eq!(bounds, (0, 0, 58, 48));
+
+        let mask = vec![200u8; 100 * 80];
+        let clipped = intersect_mask_with_bounds(&mask, 100, 80, bounds);
+        assert_eq!(clipped[10 * 100 + 10], 200);
+        assert_eq!(clipped[70 * 100 + 90], 0);
+
+        let rect_mask = build_bounds_roi_mask(100, 80, bounds);
+        assert_eq!(rect_mask[10 * 100 + 10], 255);
+        assert_eq!(rect_mask[70 * 100 + 90], 0);
+
+        crop.rotation_degrees = 1.5;
+        assert_eq!(axis_aligned_crop_bounds(&crop, 100, 80), None);
+    }
 
     #[test]
     fn unique_export_path_adds_suffix_only_when_exists() {

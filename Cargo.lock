@@ -4137,6 +4137,7 @@ dependencies = [
  "log",
  "pollster 0.4.0",
  "rawsuite-develop-core",
+ "rayon",
  "thiserror 2.0.21",
  "wgpu",
 ]

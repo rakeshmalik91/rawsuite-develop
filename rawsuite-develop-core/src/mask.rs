@@ -386,26 +386,25 @@ pub fn rasterize_mask_layer_for_output_with_center(
         return Err(MaskError::InvalidDimensions);
     }
     let mut output = vec![0; output_len];
-    for y in 0..output_height {
-        for x in 0..output_width {
-            let source_uv = output_uv_to_source_uv_with_center(
-                [
-                    (x as f32 + 0.5) / output_width as f32,
-                    (y as f32 + 0.5) / output_height as f32,
-                ],
-                source_width,
-                source_height,
-                crop,
-                rotation_center,
-            );
-            output[y as usize * output_width as usize + x as usize] = sample_mask(
-                &source,
-                source_width as usize,
-                source_height as usize,
-                source_uv,
-            );
-        }
-    }
+    let ow = output_width as usize;
+    let sw = source_width as usize;
+    let sh = source_height as usize;
+    output
+        .par_chunks_mut(ow)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let v = (y as f32 + 0.5) / output_height as f32;
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let source_uv = output_uv_to_source_uv_with_center(
+                    [(x as f32 + 0.5) / output_width as f32, v],
+                    source_width,
+                    source_height,
+                    crop,
+                    rotation_center,
+                );
+                *pixel = sample_mask(&source, sw, sh, source_uv);
+            }
+        });
     Ok(output)
 }
 
@@ -437,25 +436,30 @@ fn resize_mask(
     output_height: usize,
 ) -> Vec<f32> {
     let mut output = vec![0.0; output_width * output_height];
-    for y in 0..output_height {
-        let source_y = ((y as f32 + 0.5) * input_height as f32 / output_height as f32 - 0.5)
-            .clamp(0.0, (input_height - 1) as f32);
-        let y0 = source_y.floor() as usize;
-        let y1 = (y0 + 1).min(input_height - 1);
-        let fy = source_y - y0 as f32;
-        for x in 0..output_width {
-            let source_x = ((x as f32 + 0.5) * input_width as f32 / output_width as f32 - 0.5)
-                .clamp(0.0, (input_width - 1) as f32);
-            let x0 = source_x.floor() as usize;
-            let x1 = (x0 + 1).min(input_width - 1);
-            let fx = source_x - x0 as f32;
-            let top = input[y0 * input_width + x0] as f32 * (1.0 - fx)
-                + input[y0 * input_width + x1] as f32 * fx;
-            let bottom = input[y1 * input_width + x0] as f32 * (1.0 - fx)
-                + input[y1 * input_width + x1] as f32 * fx;
-            output[y * output_width + x] = (top * (1.0 - fy) + bottom * fy) / 255.0;
-        }
-    }
+    output
+        .par_chunks_mut(output_width)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let source_y = ((y as f32 + 0.5) * input_height as f32 / output_height as f32 - 0.5)
+                .clamp(0.0, (input_height - 1) as f32);
+            let y0 = source_y.floor() as usize;
+            let y1 = (y0 + 1).min(input_height - 1);
+            let fy = source_y - y0 as f32;
+            let row0 = y0 * input_width;
+            let row1 = y1 * input_width;
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let source_x = ((x as f32 + 0.5) * input_width as f32 / output_width as f32 - 0.5)
+                    .clamp(0.0, (input_width - 1) as f32);
+                let x0 = source_x.floor() as usize;
+                let x1 = (x0 + 1).min(input_width - 1);
+                let fx = source_x - x0 as f32;
+                let top = input[row0 + x0] as f32 * (1.0 - fx)
+                    + input[row0 + x1] as f32 * fx;
+                let bottom = input[row1 + x0] as f32 * (1.0 - fx)
+                    + input[row1 + x1] as f32 * fx;
+                *pixel = (top * (1.0 - fy) + bottom * fy) / 255.0;
+            }
+        });
     output
 }
 

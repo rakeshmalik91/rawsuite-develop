@@ -46,9 +46,13 @@ fn linear_to_srgb_u8(v: f32) -> u8 {
 }
 
 fn linear_proxy_to_srgb_u8(rgb: &[f32]) -> Vec<u8> {
+    use rayon::prelude::*;
     let white = rawsuite_develop_ai::compute_exposure_white_point(rgb);
     let inv = 1.0 / white.max(1e-6);
-    rgb.iter().copied().map(|v| linear_to_srgb_u8(v * inv)).collect()
+    rgb.par_iter()
+        .copied()
+        .map(|v| linear_to_srgb_u8(v * inv))
+        .collect()
 }
 
 pub(super) fn spawn_worker(

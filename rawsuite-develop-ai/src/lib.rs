@@ -135,7 +135,8 @@ pub use sharpen::{
     RESTORMER_MOTION_MODEL_FILE, RESTORMER_MOTION_MODEL_SHA256, SCUNET_GAN_MODEL_FILE,
     SCUNET_GAN_MODEL_SHA256, SCUNET_PSNR_MODEL_FILE, SCUNET_PSNR_MODEL_SHA256, SHARPEN_MODEL_FILE,
     SHARPEN_MODEL_ID, SHARPEN_MODEL_SHA256, deconvolve_linear_rgb_with_progress,
-    restore_linear_rgb_with_progress, sharpen_linear_rgb, sharpen_linear_rgb_with_progress,
+    restore_linear_rgb_with_progress, restore_linear_rgb_with_roi_progress, sharpen_linear_rgb,
+    sharpen_linear_rgb_with_progress,
 };
 pub use upscale::{
     MAX_UPSCALE_INPUT_EDGE, MAX_UPSCALE_INPUT_PIXELS, UPSCALE_FACTOR, UPSCALE_MODEL_FILE,
@@ -189,12 +190,14 @@ impl Denoiser {
         Ok(Self { session })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn denoise_linear_rgb(
         &mut self,
         rgb: &[f32],
         width: u32,
         height: u32,
         strength: f32,
+        roi_mask: Option<&[u8]>,
         cancel: &AtomicBool,
         on_progress: &mut impl FnMut(usize, usize),
     ) -> Result<Vec<f32>, String> {
@@ -223,6 +226,15 @@ impl Denoiser {
             return Ok(rgb.to_vec());
         }
 
+        if let Some(mask) = roi_mask {
+            if mask.len() != pixel_count {
+                return Err("AI denoise ROI mask dimensions do not match image".to_string());
+            }
+            if !mask.par_iter().any(|&v| v > 0) {
+                return Ok(rgb.to_vec());
+            }
+        }
+
         let sigma_scale = strength.max(1.0);
         let blend_strength = if strength > 1.0 {
             (1.0 + (strength - 1.0) * 0.25).min(1.5)
@@ -239,17 +251,66 @@ impl Denoiser {
         let mut weight_sum = vec![0.0_f32; pixel_count];
         let xs = tile_positions(width);
         let ys = tile_positions(height);
-        let total_tiles = xs.len().saturating_mul(ys.len()).max(1);
+        let mut active_tiles = Vec::with_capacity(xs.len().saturating_mul(ys.len()));
+        let mut total_tiles = 0usize;
+        for &y in &ys {
+            let tile_h = TILE_SIZE.min(height - y);
+            for &x in &xs {
+                let tile_w = TILE_SIZE.min(width - x);
+                let active = roi_mask.is_none_or(|mask| {
+                    tile_has_active_mask(mask, width, x, y, tile_w, tile_h)
+                });
+                if active {
+                    total_tiles += 1;
+                }
+                active_tiles.push(active);
+            }
+        }
+        let total_tiles = total_tiles.max(1);
         let mut completed_tiles = 0usize;
         let full_hann = hann_window(TILE_SIZE);
+        let mut tile_idx = 0usize;
 
         for &y in &ys {
             for &x in &xs {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("AI denoise cancelled".to_string());
                 }
+                let is_active = active_tiles[tile_idx];
+                tile_idx += 1;
                 let tile_w = TILE_SIZE.min(width - x);
                 let tile_h = TILE_SIZE.min(height - y);
+                let custom_wx;
+                let window_x = if tile_w == TILE_SIZE {
+                    &full_hann
+                } else {
+                    custom_wx = hann_window(tile_w);
+                    &custom_wx
+                };
+                let custom_wy;
+                let window_y = if tile_h == TILE_SIZE {
+                    &full_hann
+                } else {
+                    custom_wy = hann_window(tile_h);
+                    &custom_wy
+                };
+                if !is_active {
+                    // Skip ONNX inference for tiles fully outside the ROI mask.
+                    for (ty, &wy) in window_y.iter().enumerate().take(tile_h) {
+                        for (tx, &wx) in window_x.iter().enumerate().take(tile_w) {
+                            let target_pixel = (y + ty) * width + x + tx;
+                            let weight = wx * wy;
+                            weight_sum[target_pixel] += weight;
+                            let src = target_pixel * 3;
+                            for channel in 0..3 {
+                                accumulated[src + channel] +=
+                                    linear_to_srgb((rgb[src + channel] / exposure_scale).clamp(0.0, 1.0))
+                                        * weight;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let padded_w = align_up(tile_w, MODEL_DIVISOR);
                 let padded_h = align_up(tile_h, MODEL_DIVISOR);
                 let mut image_tensor = vec![0.0_f32; 3 * padded_w * padded_h];
@@ -305,20 +366,6 @@ impl Denoiser {
                     ));
                 }
 
-                let custom_wx;
-                let window_x = if tile_w == TILE_SIZE {
-                    &full_hann
-                } else {
-                    custom_wx = hann_window(tile_w);
-                    &custom_wx
-                };
-                let custom_wy;
-                let window_y = if tile_h == TILE_SIZE {
-                    &full_hann
-                } else {
-                    custom_wy = hann_window(tile_h);
-                    &custom_wy
-                };
                 for (ty, &wy) in window_y.iter().enumerate().take(tile_h) {
                     for (tx, &wx) in window_x.iter().enumerate().take(tile_w) {
                         let source = ty * padded_w + tx;
@@ -547,6 +594,40 @@ pub fn denoise_linear_rgb_with_ep_progress(
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(usize, usize),
 ) -> Result<Vec<f32>, String> {
+    denoise_linear_rgb_with_ep_roi_progress(
+        model_path,
+        allow_directml,
+        rgb,
+        width,
+        height,
+        strength,
+        None,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn denoise_linear_rgb_with_ep_roi_progress(
+    model_path: &Path,
+    allow_directml: bool,
+    rgb: &[f32],
+    width: u32,
+    height: u32,
+    strength: f32,
+    roi_mask: Option<&[u8]>,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(usize, usize),
+) -> Result<Vec<f32>, String> {
+    let pixel_count = (width as usize).saturating_mul(height as usize);
+    if let Some(mask) = roi_mask {
+        if mask.len() != pixel_count {
+            return Err("AI denoise ROI mask dimensions do not match image".to_string());
+        }
+        if !mask.par_iter().any(|&v| v > 0) {
+            return Ok(rgb.to_vec());
+        }
+    }
     let denoiser = DENOISER.get_or_init(|| Mutex::new(None));
     let mut denoiser = denoiser
         .lock()
@@ -561,7 +642,25 @@ pub fn denoise_linear_rgb_with_ep_progress(
         .as_mut()
         .expect("denoiser initialized")
         .1
-        .denoise_linear_rgb(rgb, width, height, strength, cancel, on_progress)
+        .denoise_linear_rgb(rgb, width, height, strength, roi_mask, cancel, on_progress)
+}
+
+/// Returns `true` if any pixel in the `[y..y+tile_h, x..x+tile_w]` rectangle of `mask` is non-zero.
+pub(crate) fn tile_has_active_mask(
+    mask: &[u8],
+    width: usize,
+    x: usize,
+    y: usize,
+    tile_w: usize,
+    tile_h: usize,
+) -> bool {
+    for ty in 0..tile_h {
+        let row_start = (y + ty) * width + x;
+        if mask[row_start..row_start + tile_w].iter().any(|&v| v > 0) {
+            return true;
+        }
+    }
+    false
 }
 
 fn build_srgb_luma(
@@ -1008,6 +1107,20 @@ mod tests {
         rgb[123] = 1000.0;
         let scale = compute_robust_exposure_scale(&rgb);
         assert_eq!(scale, 1.0, "hot pixel must not blow up exposure scale");
+    }
+
+    #[test]
+    fn tile_has_active_mask_checks_exact_tile_bounds() {
+        let width = 8;
+        let height = 8;
+        let mut mask = vec![0u8; width * height];
+        mask[5 * width + 6] = 255;
+        assert!(!tile_has_active_mask(&mask, width, 0, 0, 4, 4));
+        assert!(!tile_has_active_mask(&mask, width, 4, 0, 4, 4));
+        assert!(!tile_has_active_mask(&mask, width, 0, 4, 4, 4));
+        assert!(tile_has_active_mask(&mask, width, 4, 4, 4, 4));
+        assert!(tile_has_active_mask(&mask, width, 6, 5, 1, 1));
+        assert!(!tile_has_active_mask(&mask, width, 5, 5, 1, 1));
     }
 
     #[test]
