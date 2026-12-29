@@ -599,13 +599,21 @@ impl RawSuiteDevelopApp {
             }
             hdr_layers.body(|ui| self.render_layers_editor(ui));
             ui.separator();
+            let selected_layer_label = self
+                .selected_layer_index()
+                .map(|i| self.doc.layers[i].label.clone());
             let selected_layer_masks_count = self.selected_layer_mask_ids().len();
-            let masks_badge = if selected_layer_masks_count > 0 {
-                Some(format!("• {selected_layer_masks_count} active"))
-            } else if !self.doc.masks.is_empty() {
-                Some(format!("• {} total", self.doc.masks.len()))
-            } else {
-                None
+            let masks_badge = match (&selected_layer_label, selected_layer_masks_count) {
+                (Some(lname), n) if n > 0 => Some(format!("• {lname} · {n} active")),
+                (Some(lname), 0) if !self.doc.masks.is_empty() => {
+                    Some(format!("• {lname} · {} total", self.doc.masks.len()))
+                }
+                (Some(lname), _) => Some(format!("• {lname}")),
+                (None, n) if n > 0 => Some(format!("• {n} active")),
+                (None, _) if !self.doc.masks.is_empty() => {
+                    Some(format!("• {} total", self.doc.masks.len()))
+                }
+                (None, _) => None,
             };
             let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -628,41 +636,33 @@ impl RawSuiteDevelopApp {
             hdr_masks.body(|ui| self.render_masks_editor(ui));
             ui.separator();
 
-            if self.has_checked_masks() {
-                ui.label(
-                    RichText::new(format!(
-                        "Editing layer with {} active mask(s)",
-                        self.checked_mask_count()
-                    ))
-                    .size(11.0)
-                    .color(Color32::from_rgb(134, 239, 172)),
-                );
+            let (mask_badge, mask_badge_tip) =
+                self.layer_mask_badge(self.active_develop_layer_index());
+            if let Some(dev_idx) = self.active_develop_layer_index() {
+                let dev_label = &self.doc.layers[dev_idx].label;
+                let checked_mask_names: Vec<String> = self.doc.layers[dev_idx]
+                    .mask_ids
+                    .iter()
+                    .filter_map(|id| {
+                        self.doc
+                            .masks
+                            .iter()
+                            .find(|m| m.id == *id)
+                            .map(|m| m.label.clone())
+                    })
+                    .collect();
+                let banner = if checked_mask_names.is_empty() {
+                    format!("Editing: {dev_label} · Whole Image")
+                } else {
+                    format!("Editing: {dev_label} · {}", checked_mask_names.join(", "))
+                };
+                let banner_color = if checked_mask_names.is_empty() {
+                    Color32::from_rgb(148, 163, 184)
+                } else {
+                    Color32::from_rgb(134, 239, 172)
+                };
+                ui.label(RichText::new(banner).size(11.0).color(banner_color));
             }
-
-            let checked_mask_names: Vec<String> = self
-                .selected_develop_layer_mask_ids()
-                .into_iter()
-                .filter_map(|id| self.doc.masks.iter().find(|m| m.id == id).map(|m| m.label.clone()))
-                .collect();
-            let (mask_badge, mask_badge_tip) = if checked_mask_names.is_empty() {
-                (None, None)
-            } else if checked_mask_names.len() == 1 {
-                let name = &checked_mask_names[0];
-                (
-                    Some(format!("• {name}")),
-                    Some(format!("Edits apply to mask: {name}")),
-                )
-            } else {
-                let all_names = checked_mask_names.join(", ");
-                (
-                    Some(format!(
-                        "• {} +{}",
-                        checked_mask_names[0],
-                        checked_mask_names.len() - 1
-                    )),
-                    Some(format!("Edits apply to masks: {all_names}")),
-                )
-            };
 
             let dev_snapshot = self.active_develop_params().clone();
             let wb_edited = dev_snapshot.white_balance != rawsuite_develop_core::WhiteBalance::default();
@@ -3538,6 +3538,7 @@ impl RawSuiteDevelopApp {
         let Some(idx) = layer_idx else {
             return (None, None);
         };
+        let layer_name = &self.doc.layers[idx].label;
         let names: Vec<String> = self.doc.layers[idx]
             .mask_ids
             .iter()
@@ -3550,27 +3551,26 @@ impl RawSuiteDevelopApp {
             })
             .collect();
         if names.is_empty() {
-            (None, None)
+            (
+                Some(format!("• {layer_name} · Whole Image")),
+                Some(format!("Layer: {layer_name} (Whole Image)")),
+            )
         } else if names.len() == 1 {
             (
-                Some(format!("• {}", names[0])),
-                Some(format!("Applied to mask: {}", names[0])),
+                Some(format!("• {layer_name} · {}", names[0])),
+                Some(format!("Layer: {layer_name} · Mask: {}", names[0])),
             )
         } else {
             let all = names.join(", ");
             (
-                Some(format!("• {} +{}", names[0], names.len() - 1)),
-                Some(format!("Applied to masks: {all}")),
+                Some(format!("• {layer_name} · {} +{}", names[0], names.len() - 1)),
+                Some(format!("Layer: {layer_name} · Masks: {all}")),
             )
         }
     }
 
     fn has_checked_masks(&self) -> bool {
         !self.selected_develop_layer_mask_ids().is_empty()
-    }
-
-    fn checked_mask_count(&self) -> usize {
-        self.selected_develop_layer_mask_ids().len()
     }
 
     fn shared_f32_value(&self, reader: impl Fn(&DevelopParams) -> f32) -> Result<f32, ()> {
