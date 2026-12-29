@@ -4396,7 +4396,6 @@ impl RawSuiteDevelopApp {
                                         ui.add(
                                             egui::ProgressBar::new(0.0)
                                                 .desired_width(220.0)
-                                                .animate(true)
                                                 .text(format!(
                                                     "Building AI preview… {elapsed:.1}s"
                                                 )),
@@ -4409,7 +4408,6 @@ impl RawSuiteDevelopApp {
                                     ui.add(
                                         egui::ProgressBar::new(0.0)
                                             .desired_width(200.0)
-                                            .animate(true)
                                             .text("Segmenting mask…"),
                                     );
                                     if ui.small_button("Cancel").clicked() {
@@ -4423,7 +4421,6 @@ impl RawSuiteDevelopApp {
                                     ui.add(
                                         egui::ProgressBar::new(0.0)
                                             .desired_width(220.0)
-                                            .animate(true)
                                             .text(format!("Estimating depth… {elapsed:.1}s")),
                                     );
                                     if ui.small_button("Cancel").clicked() {
