@@ -410,6 +410,215 @@ impl RawSuiteDevelopApp {
                                         apply_masked_rgba8(&rendered.rgba8, &local.rgba8, &coverage)
                                             .map_err(|error| error.to_string())?;
                                 }
+                                let lb_layers: Vec<(&EditLayer, &rawsuite_develop_core::AiLensBlurParams)> = layers
+                                    .iter()
+                                    .filter_map(|l| match &l.kind {
+                                        EditLayerKind::AiLensBlur(lb)
+                                            if l.enabled && lb.enabled && lb.amount > 0.0 =>
+                                        {
+                                            Some((l, lb))
+                                        }
+                                        _ => None,
+                                    })
+                                    .collect();
+                                if !lb_layers.is_empty() {
+                                    let _ai_guard = ai_mutex.lock().ok();
+                                    if let Ok(mut prog) = export_progress.lock() {
+                                        *prog = ExportProgress {
+                                            stage: "AI Lens Blur",
+                                            completed: 0,
+                                            total: lb_layers.len(),
+                                            stage_started_at: Instant::now(),
+                                        };
+                                    }
+                                    let (src_w, src_h, lin_rgb) = raw.build_linear_proxy_rgb(1024);
+                                    let white =
+                                        rawsuite_develop_ai::compute_exposure_white_point(&lin_rgb);
+                                    let inv_white = 1.0 / white.max(1e-6);
+                                    let srgb_u8: Vec<u8> = lin_rgb
+                                        .iter()
+                                        .map(|&v| {
+                                            let c = (v * inv_white).clamp(0.0, 1.0);
+                                            let s = if c <= 0.003_130_8 {
+                                                c * 12.92
+                                            } else {
+                                                1.055 * c.powf(1.0 / 2.4) - 0.055
+                                            };
+                                            (s * 255.0).round().clamp(0.0, 255.0) as u8
+                                        })
+                                        .collect();
+                                    let model_path = ai_worker::resolve_ai_model_path(
+                                        rawsuite_develop_ai::DEPTH_MODEL_FILE,
+                                        "AI Depth",
+                                    )?;
+                                    let depth = rawsuite_develop_ai::estimate_depth_srgb_rgb8(
+                                        &model_path,
+                                        &srgb_u8,
+                                        src_w,
+                                        src_h,
+                                        src_w,
+                                        src_h,
+                                        use_gpu_for_ai,
+                                    )?;
+                                    let lb_pipe = rawsuite_develop_gpu::LensBlurPipeline::new(&gpu_ctx);
+                                    let depth_tex = gpu_ctx.device.create_texture(
+                                        &wgpu::TextureDescriptor {
+                                            label: Some("rawsuite_export_depth_tex"),
+                                            size: wgpu::Extent3d {
+                                                width: depth.width,
+                                                height: depth.height,
+                                                depth_or_array_layers: 1,
+                                            },
+                                            mip_level_count: 1,
+                                            sample_count: 1,
+                                            dimension: wgpu::TextureDimension::D2,
+                                            format: wgpu::TextureFormat::R8Unorm,
+                                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                                | wgpu::TextureUsages::COPY_DST,
+                                            view_formats: &[],
+                                        },
+                                    );
+                                    gpu_ctx.queue.write_texture(
+                                        wgpu::TexelCopyTextureInfo {
+                                            texture: &depth_tex,
+                                            mip_level: 0,
+                                            origin: wgpu::Origin3d::ZERO,
+                                            aspect: wgpu::TextureAspect::All,
+                                        },
+                                        &depth.values,
+                                        wgpu::TexelCopyBufferLayout {
+                                            offset: 0,
+                                            bytes_per_row: Some(depth.width),
+                                            rows_per_image: Some(depth.height),
+                                        },
+                                        wgpu::Extent3d {
+                                            width: depth.width,
+                                            height: depth.height,
+                                            depth_or_array_layers: 1,
+                                        },
+                                    );
+                                    let out_tex = create_output_texture(
+                                        &gpu_ctx,
+                                        rendered.width,
+                                        rendered.height,
+                                    );
+                                    let scale = (rendered.width.max(rendered.height) as f32 / 1200.0)
+                                        .max(0.5);
+                                    for (idx, (layer, lb)) in lb_layers.into_iter().enumerate() {
+                                        if cancel.load(Ordering::Relaxed) {
+                                            return Err("Export cancelled.".to_string());
+                                        }
+                                        let in_tex = gpu_ctx.device.create_texture(
+                                            &wgpu::TextureDescriptor {
+                                                label: Some("rawsuite_export_lb_in"),
+                                                size: wgpu::Extent3d {
+                                                    width: rendered.width,
+                                                    height: rendered.height,
+                                                    depth_or_array_layers: 1,
+                                                },
+                                                mip_level_count: 1,
+                                                sample_count: 1,
+                                                dimension: wgpu::TextureDimension::D2,
+                                                format: wgpu::TextureFormat::Rgba8Unorm,
+                                                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                                    | wgpu::TextureUsages::COPY_DST,
+                                                view_formats: &[],
+                                            },
+                                        );
+                                        gpu_ctx.queue.write_texture(
+                                            wgpu::TexelCopyTextureInfo {
+                                                texture: &in_tex,
+                                                mip_level: 0,
+                                                origin: wgpu::Origin3d::ZERO,
+                                                aspect: wgpu::TextureAspect::All,
+                                            },
+                                            &rendered.rgba8,
+                                            wgpu::TexelCopyBufferLayout {
+                                                offset: 0,
+                                                bytes_per_row: Some(rendered.width * 4),
+                                                rows_per_image: Some(rendered.height),
+                                            },
+                                            wgpu::Extent3d {
+                                                width: rendered.width,
+                                                height: rendered.height,
+                                                depth_or_array_layers: 1,
+                                            },
+                                        );
+                                        let lb_uniforms = rawsuite_develop_gpu::LensBlurUniforms {
+                                            out_width: rendered.width,
+                                            out_height: rendered.height,
+                                            amount: (lb.amount / 100.0).clamp(0.0, 1.0),
+                                            focal_depth: lb.focal_depth.clamp(0.0, 1.0),
+                                            focal_range: lb.focal_range.clamp(0.0, 0.5),
+                                            bokeh_boost: (lb.bokeh_boost / 100.0).clamp(0.0, 1.0),
+                                            max_radius_px: 28.0 * scale,
+                                            sample_count: 64,
+                                            crop_rect: uniforms.crop_rect,
+                                            rotation_rad: uniforms.rotation_rad,
+                                            rot_center_x: uniforms.rot_center_x,
+                                            rot_center_y: uniforms.rot_center_y,
+                                            scale_x: uniforms.scale_x,
+                                            scale_y: uniforms.scale_y,
+                                            shear_x: uniforms.shear_x,
+                                            shear_y: uniforms.shear_y,
+                                            _pad0: 0.0,
+                                            visualize_mode: 0,
+                                            _pad1: 0,
+                                            _pad2: 0,
+                                            _pad3: 0,
+                                        };
+                                        lb_pipe.execute(
+                                            &gpu_ctx,
+                                            &in_tex,
+                                            &depth_tex,
+                                            &out_tex,
+                                            &lb_uniforms,
+                                        );
+                                        let lb_rgba8 = rawsuite_develop_gpu::readback_rgba8(
+                                            &gpu_ctx,
+                                            &out_tex,
+                                            rendered.width,
+                                            rendered.height,
+                                        )
+                                        .map_err(|e| e.to_string())?;
+                                        if layer.mask_ids.is_empty() {
+                                            rendered.rgba8 = lb_rgba8;
+                                        } else {
+                                            let mask_pairs: Vec<(&MaskLayer, f32)> = layer
+                                                .mask_ids
+                                                .iter()
+                                                .filter_map(|id| {
+                                                    masks
+                                                        .iter()
+                                                        .find(|m| m.id == *id)
+                                                        .map(|m| (m, layer.mask_opacity(*id)))
+                                                })
+                                                .collect();
+                                            if mask_pairs.is_empty() {
+                                                rendered.rgba8 = lb_rgba8;
+                                            } else {
+                                                let coverage = combine_output_masks_coverage(
+                                                    &mask_pairs,
+                                                    raw.width,
+                                                    raw.height,
+                                                    rendered.width,
+                                                    rendered.height,
+                                                    &crop,
+                                                    None,
+                                                )?;
+                                                rendered.rgba8 = apply_masked_rgba8(
+                                                    &rendered.rgba8,
+                                                    &lb_rgba8,
+                                                    &coverage,
+                                                )
+                                                .map_err(|e| e.to_string())?;
+                                            }
+                                        }
+                                        if let Ok(mut prog) = export_progress.lock() {
+                                            prog.completed = idx + 1;
+                                        }
+                                    }
+                                }
                                 Ok::<_, String>(rendered)
                             })();
                             if cancel.load(Ordering::Relaxed) {

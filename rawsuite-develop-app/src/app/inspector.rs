@@ -1482,6 +1482,263 @@ impl RawSuiteDevelopApp {
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Sharpen");
             });
             ui.separator();
+            let ai_lens_blur_layers: Vec<(usize, u64, String, bool)> = self
+                .doc
+                .layers
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, l)| match &l.kind {
+                    EditLayerKind::AiLensBlur(lb) => {
+                        Some((idx, l.id, l.label.clone(), l.enabled && lb.enabled))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let active_lb_count = ai_lens_blur_layers.iter().filter(|x| x.3).count();
+            let lb_status_badge = if active_lb_count > 1 {
+                Some(format!("• {active_lb_count} ON"))
+            } else if active_lb_count == 1 {
+                Some("• ON".to_string())
+            } else {
+                None
+            };
+            let target_lb_idx = ai_lens_blur_layers
+                .iter()
+                .find(|(_, id, _, _)| Some(*id) == self.selected_layer_id)
+                .or_else(|| ai_lens_blur_layers.first())
+                .map(|(idx, _, _, _)| *idx);
+            let (lb_mask_badge, lb_mask_tip) = self.layer_mask_badge(target_lb_idx);
+            let hdr_ai_lb = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                ui.make_persistent_id("sec_ai_lens_blur"),
+                self.ui_state.ai_lens_blur_open,
+            )
+            .show_header(ui, |ui| {
+                section_header_with_indicators(
+                    ui,
+                    "AI Lens Blur",
+                    lb_status_badge.as_deref(),
+                    lb_mask_badge.as_deref(),
+                    lb_mask_tip.as_deref(),
+                )
+            });
+            if hdr_ai_lb.is_open() != self.ui_state.ai_lens_blur_open {
+                self.ui_state.ai_lens_blur_open = hdr_ai_lb.is_open();
+                self.ui_state_dirty = true;
+            }
+            hdr_ai_lb.body(|ui| {
+                let has_image = self.loaded.is_some();
+                let mut lb_layer_idx = target_lb_idx;
+                let has_depth = self
+                    .loaded
+                    .as_ref()
+                    .and_then(|l| l.depth_map.as_ref())
+                    .is_some();
+                let mut lb_enabled = lb_layer_idx
+                    .and_then(|idx| match &self.doc.layers[idx].kind {
+                        EditLayerKind::AiLensBlur(lb) => {
+                            Some(self.doc.layers[idx].enabled && lb.enabled)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
+                let mut trigger_depth_model: Option<(String, bool)> = None;
+                let prev_lb_enabled = lb_enabled;
+                if ui
+                    .add_enabled(has_image, egui::Checkbox::new(&mut lb_enabled, "Enable AI Lens Blur"))
+                    .changed()
+                    && lb_enabled != prev_lb_enabled
+                {
+                    let idx = match lb_layer_idx {
+                        Some(i) => i,
+                        None => {
+                            let i = self.add_ai_lens_blur_layer(None, lb_enabled);
+                            lb_layer_idx = Some(i);
+                            i
+                        }
+                    };
+                    self.doc.layers[idx].enabled = lb_enabled;
+                    if let EditLayerKind::AiLensBlur(lb) = &mut self.doc.layers[idx].kind {
+                        lb.enabled = lb_enabled;
+                        if lb_enabled && !has_depth {
+                            trigger_depth_model = Some((lb.model_id.clone(), false));
+                        }
+                    }
+                    self.sync_legacy_from_layers();
+                    self.mark_dirty_and_push_history_labeled(
+                        None,
+                        Some(if lb_enabled {
+                            "Enable AI Lens Blur"
+                        } else {
+                            "Disable AI Lens Blur"
+                        }),
+                    );
+                }
+
+                if let Some(idx) = lb_layer_idx {
+                    let (mut amount, mut focal_depth, mut focal_range, mut bokeh_boost, mut model_id, focus_point) =
+                        match &self.doc.layers[idx].kind {
+                            EditLayerKind::AiLensBlur(lb) => (
+                                lb.amount,
+                                lb.focal_depth,
+                                lb.focal_range,
+                                lb.bokeh_boost,
+                                lb.model_id.clone(),
+                                lb.focus_point,
+                            ),
+                            _ => (0.0, 0.25, 0.12, 25.0, rawsuite_develop_core::AI_LENS_BLUR_AUTO_MODEL_ID.to_string(), None),
+                        };
+
+                    // Model selector
+                    let model_label = "Depth Anything V2 Small";
+                    ui.horizontal(|ui| {
+                        ui.label("Model:");
+                        egui::ComboBox::from_id_salt("ai_lens_blur_model_cb")
+                            .selected_text(model_label)
+                            .width(210.0)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_value(
+                                        &mut model_id,
+                                        rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID.to_string(),
+                                        "Depth Anything V2 Small",
+                                    )
+                                    .changed()
+                                {
+                                    if let EditLayerKind::AiLensBlur(lb) =
+                                        &mut self.doc.layers[idx].kind
+                                    {
+                                        lb.model_id = model_id.clone();
+                                    }
+                                    self.mark_dirty_and_push_history_labeled(
+                                        None,
+                                        Some("AI Lens Blur Model"),
+                                    );
+                                }
+                            });
+                    });
+
+                    let mut changed = false;
+                    let mut group = None;
+                    if ui
+                        .add(egui::Slider::new(&mut amount, 0.0..=100.0).text("Amount"))
+                        .changed()
+                    {
+                        changed = true;
+                        group = Some("lb_amount");
+                    }
+                    let mut fd_pct = focal_depth * 100.0;
+                    if ui
+                        .add(egui::Slider::new(&mut fd_pct, 0.0..=100.0).text("Focal Depth %"))
+                        .changed()
+                    {
+                        focal_depth = fd_pct / 100.0;
+                        changed = true;
+                        group = Some("lb_focal_depth");
+                    }
+                    let mut fr_pct = focal_range * 100.0;
+                    if ui
+                        .add(egui::Slider::new(&mut fr_pct, 0.0..=50.0).text("Focal Range %"))
+                        .changed()
+                    {
+                        focal_range = fr_pct / 100.0;
+                        changed = true;
+                        group = Some("lb_focal_range");
+                    }
+                    if ui
+                        .add(egui::Slider::new(&mut bokeh_boost, 0.0..=100.0).text("Bokeh Boost"))
+                        .changed()
+                    {
+                        changed = true;
+                        group = Some("lb_bokeh_boost");
+                    }
+                    if changed {
+                        if let EditLayerKind::AiLensBlur(lb) = &mut self.doc.layers[idx].kind {
+                            lb.amount = amount;
+                            lb.focal_depth = focal_depth;
+                            lb.focal_range = focal_range;
+                            lb.bokeh_boost = bokeh_boost;
+                        }
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                        self.mark_dirty_and_push_history(group);
+                    }
+
+                    ui.horizontal(|ui| {
+                        let pick_btn = ui
+                            .selectable_label(self.focus_point_pick_active, "Pick Focus Point")
+                            .on_hover_text("Click on the canvas to set the focus depth from the depth map");
+                        if pick_btn.clicked() {
+                            self.focus_point_pick_active = !self.focus_point_pick_active;
+                        }
+                        if let Some(pt) = focus_point {
+                            ui.label(RichText::new(format!("({:.2}, {:.2})", pt[0], pt[1])).weak().small());
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label("Visualize:");
+                        for (mode, name) in [(0u32, "Off"), (1u32, "Depth"), (2u32, "Focus Band")] {
+                            if ui
+                                .selectable_label(self.lens_blur_visualize_mode == mode, name)
+                                .clicked()
+                            {
+                                self.lens_blur_visualize_mode = mode;
+                                if let Some(loaded) = &mut self.loaded {
+                                    loaded.dirty_gpu = true;
+                                }
+                            }
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(has_image && !self.depth_processing, egui::Button::new("Recompute Depth"))
+                            .clicked()
+                        {
+                            trigger_depth_model = Some((model_id.clone(), true));
+                        }
+                        if self.depth_processing {
+                            ui.spinner();
+                            ui.label(RichText::new("Estimating depth…").small().weak());
+                        } else if let Some(ms) = self.last_depth_ms
+                            && has_depth
+                        {
+                            ui.label(RichText::new(format!("Depth ready ({ms:.0} ms)")).small().weak());
+                        }
+                    });
+                    if let Some(err) = &self.depth_error {
+                        ui.label(RichText::new(err).color(Color32::from_rgb(240, 110, 110)).small());
+                    }
+
+                    let masks_ref = &self.doc.masks;
+                    let layer = &mut self.doc.layers[idx];
+                    let mut legacy_id = None;
+                    let mask_changed = render_ai_mask_selector(
+                        ui,
+                        masks_ref,
+                        &mut layer.mask_ids,
+                        &mut legacy_id,
+                        &mut layer.mask_opacities,
+                    );
+                    if mask_changed {
+                        if let EditLayerKind::AiLensBlur(lb) = &mut layer.kind {
+                            lb.mask_ids = layer.mask_ids.clone();
+                            lb.mask_opacities = layer.mask_opacities.clone();
+                        }
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                        self.sync_legacy_from_layers();
+                        self.mark_dirty_and_push_history(None);
+                    }
+                }
+                if let Some((model_id, force)) = trigger_depth_model {
+                    self.request_depth_estimation(model_id, force);
+                }
+            });
+            ui.separator();
             let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_detail"),
@@ -1937,6 +2194,87 @@ impl RawSuiteDevelopApp {
         insert_idx
     }
 
+    fn add_ai_lens_blur_layer(&mut self, mask_ids: Option<Vec<u64>>, enabled: bool) -> usize {
+        self.doc.ensure_layers();
+        let id = self.next_layer_id();
+        let count = self
+            .doc
+            .layers
+            .iter()
+            .filter(|l| matches!(l.kind, EditLayerKind::AiLensBlur(_)))
+            .count()
+            + 1;
+        let masks = mask_ids.unwrap_or_default();
+        let lb = rawsuite_develop_core::AiLensBlurParams {
+            enabled,
+            model_id: rawsuite_develop_core::AI_LENS_BLUR_AUTO_MODEL_ID.to_string(),
+            mask_id: None,
+            mask_ids: masks.clone(),
+            ..Default::default()
+        };
+        let insert_idx = self
+            .doc
+            .layers
+            .iter()
+            .position(|l| matches!(l.kind, EditLayerKind::Develop(_)))
+            .unwrap_or(self.doc.layers.len());
+        self.doc.layers.insert(
+            insert_idx,
+            EditLayer {
+                id,
+                label: if count == 1 {
+                    "AI Lens Blur".to_string()
+                } else {
+                    format!("AI Lens Blur {count}")
+                },
+                enabled,
+                mask_ids: masks,
+                mask_opacities: std::collections::HashMap::new(),
+                kind: EditLayerKind::AiLensBlur(lb),
+            },
+        );
+        self.selected_layer_id = Some(id);
+        insert_idx
+    }
+
+    fn select_layer(&mut self, id: u64) {
+        self.selected_layer_id = Some(id);
+        let checked_ids: Vec<u64> = self
+            .doc
+            .layers
+            .iter()
+            .find(|l| l.id == id)
+            .map(|l| l.mask_ids.clone())
+            .unwrap_or_default();
+        let already_checked = self
+            .mask_editor_selected
+            .is_some_and(|sel| checked_ids.contains(&sel) && self.doc.masks.iter().any(|m| m.id == sel));
+        if !already_checked {
+            let next_mask = checked_ids
+                .iter()
+                .copied()
+                .find(|mid| self.doc.masks.iter().any(|m| m.id == *mid && m.enabled))
+                .or_else(|| {
+                    checked_ids
+                        .iter()
+                        .copied()
+                        .find(|mid| self.doc.masks.iter().any(|m| m.id == *mid))
+                });
+            if self.mask_editor_selected != next_mask {
+                self.mask_editor_selected = next_mask;
+                self.mask_overlay_key = None;
+                if next_mask.is_none() {
+                    self.mask_paint_mode = false;
+                    self.mask_stroke_active = false;
+                    if self.mask_segment_target_id.is_some() {
+                        self.mask_segment_mode = false;
+                        self.mask_segment_target_id = None;
+                    }
+                }
+            }
+        }
+    }
+
     fn render_layers_editor(&mut self, ui: &mut egui::Ui) {
         self.doc.ensure_layers();
         self.ensure_selected_layer();
@@ -1968,6 +2306,20 @@ impl RawSuiteDevelopApp {
                 self.add_ai_sharpen_layer(None, true);
                 self.sync_legacy_from_layers();
                 self.mark_dirty_and_push_history_labeled(None, Some("Add AI Sharpen Layer"));
+            }
+            if ui
+                .button("+ AI Lens Blur")
+                .on_hover_text("Add a new AI depth-aware Lens Blur layer")
+                .clicked()
+            {
+                let idx = self.add_ai_lens_blur_layer(None, true);
+                let model_id = match &self.doc.layers[idx].kind {
+                    EditLayerKind::AiLensBlur(lb) => lb.model_id.clone(),
+                    _ => rawsuite_develop_core::AI_LENS_BLUR_AUTO_MODEL_ID.to_string(),
+                };
+                self.request_depth_estimation(model_id, false);
+                self.sync_legacy_from_layers();
+                self.mark_dirty_and_push_history_labeled(None, Some("Add AI Lens Blur Layer"));
             }
         });
 
@@ -2010,11 +2362,21 @@ impl RawSuiteDevelopApp {
                     .on_hover_text("Apply this layer to image (does not change which layer is being edited)")
                     .changed()
                 {
+                    let mut trigger_depth: Option<String> = None;
                     self.doc.layers[idx].enabled = enabled;
                     if let EditLayerKind::AiDenoise(ai) = &mut self.doc.layers[idx].kind {
                         ai.enabled = enabled;
                     } else if let EditLayerKind::AiSharpen(ai) = &mut self.doc.layers[idx].kind {
                         ai.enabled = enabled;
+                    } else if let EditLayerKind::AiLensBlur(ai) = &mut self.doc.layers[idx].kind {
+                        ai.enabled = enabled;
+                        if enabled {
+                            trigger_depth = Some(ai.model_id.clone());
+                        }
+                    }
+                    if let Some(model_id) = trigger_depth {
+                        self.depth_error = None;
+                        self.request_depth_estimation(model_id, false);
                     }
                     toggle_changed = true;
                 }
@@ -2060,7 +2422,7 @@ impl RawSuiteDevelopApp {
                         .on_hover_text("Click to select this layer for editing")
                         .clicked()
                     {
-                        self.selected_layer_id = Some(id);
+                        self.select_layer(id);
                     }
                     if selected {
                         ui.label(
@@ -2118,7 +2480,7 @@ impl RawSuiteDevelopApp {
                         .on_hover_text(pencil_tip)
                         .clicked()
                     {
-                        self.selected_layer_id = Some(id);
+                        self.select_layer(id);
                         if is_renaming {
                             self.end_drag_if_any();
                             self.renaming_layer_id = None;
@@ -2245,6 +2607,9 @@ impl RawSuiteDevelopApp {
                 } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
                     ai.mask_ids = layer.mask_ids.clone();
                     ai.mask_id = None;
+                } else if let EditLayerKind::AiLensBlur(ai) = &mut layer.kind {
+                    ai.mask_ids = layer.mask_ids.clone();
+                    ai.mask_id = None;
                 }
                 self.sync_legacy_from_layers();
                 self.mark_dirty_and_push_history_labeled(None, Some("Assign Mask to Layer"));
@@ -2259,6 +2624,9 @@ impl RawSuiteDevelopApp {
                 ai.mask_ids = layer.mask_ids.clone();
                 ai.mask_id = None;
             } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                ai.mask_ids = layer.mask_ids.clone();
+                ai.mask_id = None;
+            } else if let EditLayerKind::AiLensBlur(ai) = &mut layer.kind {
                 ai.mask_ids = layer.mask_ids.clone();
                 ai.mask_id = None;
             }
@@ -2371,7 +2739,7 @@ impl RawSuiteDevelopApp {
                         radial_gradient: None,
                         segmentation: None,
                         segmentation_model_id: None,
-                        segmentation_feather: 4.0 / 1024.0,
+                        segmentation_feather: 0.0,
                         invert: false,
                         opacity: 1.0,
                     });
@@ -2383,7 +2751,9 @@ impl RawSuiteDevelopApp {
                     self.show_toast("No available mask IDs.", true);
                 }
             }
-            let ai_select_btn = if self.mask_segment_mode {
+            let ai_select_new_active =
+                self.mask_segment_mode && self.mask_segment_target_id.is_none();
+            let ai_select_btn = if ai_select_new_active {
                 egui::Button::new(RichText::new("Stop AI Select").color(Color32::WHITE))
                     .fill(Color32::from_rgb(37, 99, 235))
             } else {
@@ -2394,7 +2764,12 @@ impl RawSuiteDevelopApp {
                 .on_hover_text("Click an object or region in the image to generate a mask")
                 .clicked()
             {
-                self.mask_segment_mode = !self.mask_segment_mode;
+                if ai_select_new_active {
+                    self.mask_segment_mode = false;
+                } else {
+                    self.mask_segment_mode = true;
+                    self.mask_segment_target_id = None;
+                }
                 self.mask_paint_mode = false;
                 self.mask_stroke_active = false;
                 self.mask_detection_error = None;
@@ -2483,14 +2858,35 @@ impl RawSuiteDevelopApp {
                     );
                     if ui
                         .add_enabled(
-                            (self.mask_brush_feather - 0.5).abs() > 1e-4,
+                            self.mask_brush_feather > 1e-4,
                             egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
                                 .small(),
                         )
                         .on_hover_text("Reset Brush feather")
                         .clicked()
                     {
-                        self.mask_brush_feather = 0.5;
+                        self.mask_brush_feather = 0.0;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Slider::new(&mut self.mask_ai_sensitivity, 0.0..=1.0)
+                            .text("AI detail")
+                            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+                    )
+                    .on_hover_text(
+                        "<=15%: fast single pass. >15%: zoomed boundary-tile MobileSAM refinement + 3x3 color guided filter. >=35%: adds local alpha matting and higher sensitivity for faint wingtips & tail wisps.",
+                    );
+                    if ui
+                        .add_enabled(
+                            (self.mask_ai_sensitivity - 0.5).abs() > 1e-3,
+                            egui::Button::new(self.icons.image("refresh_cw", 12.0, Color32::WHITE))
+                                .small(),
+                        )
+                        .on_hover_text("Reset AI detail to 50%")
+                        .clicked()
+                    {
+                        self.mask_ai_sensitivity = 0.5;
                     }
                 });
                 ui.horizontal(|ui| {
@@ -2508,7 +2904,69 @@ impl RawSuiteDevelopApp {
                     {
                         self.mask_paint_mode = !self.mask_paint_mode;
                         self.mask_segment_mode = false;
+                        self.mask_segment_target_id = None;
                         self.mask_stroke_active = false;
+                    }
+                    let updating_this_mask = self.mask_segment_mode
+                        && self.mask_segment_target_id.is_some()
+                        && self.mask_segment_target_id == self.mask_editor_selected;
+                    let ai_update_btn = if updating_this_mask {
+                        let label = if self.mask_brush_subtract {
+                            "Stop AI Erase"
+                        } else {
+                            "Stop AI Select"
+                        };
+                        let color = if self.mask_brush_subtract {
+                            Color32::from_rgb(185, 28, 28)
+                        } else {
+                            Color32::from_rgb(37, 99, 235)
+                        };
+                        egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(color)
+                    } else if self.mask_brush_subtract {
+                        egui::Button::new("AI Erase")
+                    } else {
+                        egui::Button::new("AI Select")
+                    };
+                    if ui
+                        .add_enabled(has_selected_mask && can_detect, ai_update_btn)
+                        .on_hover_text(
+                            "Click or drag on the image to add/subtract an AI selection on this mask (Eraser or Alt subtracts)",
+                        )
+                        .on_disabled_hover_text("Select any mask to refine it with AI Select")
+                        .clicked()
+                    {
+                        if updating_this_mask {
+                            self.mask_segment_mode = false;
+                            self.mask_segment_target_id = None;
+                        } else {
+                            self.mask_segment_mode = true;
+                            self.mask_segment_target_id = self.mask_editor_selected;
+                            self.mask_paint_mode = false;
+                            self.mask_stroke_active = false;
+                            self.mask_detection_error = None;
+                        }
+                    }
+                    if ui
+                        .add_enabled(has_selected_mask, egui::Button::new("Clear"))
+                        .on_hover_text("Clear all content from this mask while keeping its name and layer assignments")
+                        .on_disabled_hover_text("Select any mask to clear its content")
+                        .clicked()
+                        && let Some(mask_id) = self.mask_editor_selected
+                        && let Some(mask) = self.doc.masks.iter_mut().find(|m| m.id == mask_id)
+                    {
+                        mask.segmentation = None;
+                        mask.segmentation_model_id = None;
+                        mask.brush_strokes.clear();
+                        mask.linear_gradient = None;
+                        mask.radial_gradient = None;
+                        mask.invert = false;
+                        mask.kind = MaskKind::Brush;
+                        self.mask_stroke_active = false;
+                        self.mask_overlay_key = None;
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                        self.mark_dirty_and_push_history_labeled(None, Some("Clear Mask Content"));
                     }
                 });
             });
@@ -2517,6 +2975,14 @@ impl RawSuiteDevelopApp {
                     RichText::new("Drag on the image to paint; hold Alt to erase temporarily.")
                         .weak()
                         .size(10.5),
+                );
+            } else if self.mask_segment_mode && self.mask_segment_target_id.is_some() {
+                ui.label(
+                    RichText::new(
+                        "Click or drag on the image to add AI Select to this mask; use Eraser or hold Alt to subtract.",
+                    )
+                    .weak()
+                    .size(10.5),
                 );
             }
         });
@@ -2540,6 +3006,11 @@ impl RawSuiteDevelopApp {
                         ai.mask_ids.clear();
                         ai.mask_id = None;
                     } else if let EditLayerKind::AiSharpen(ai) =
+                        &mut self.doc.layers[layer_idx].kind
+                    {
+                        ai.mask_ids.clear();
+                        ai.mask_id = None;
+                    } else if let EditLayerKind::AiLensBlur(ai) =
                         &mut self.doc.layers[layer_idx].kind
                     {
                         ai.mask_ids.clear();
@@ -2651,6 +3122,9 @@ impl RawSuiteDevelopApp {
                             } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
                                 ai.mask_ids = layer.mask_ids.clone();
                                 ai.mask_id = None;
+                            } else if let EditLayerKind::AiLensBlur(ai) = &mut layer.kind {
+                                ai.mask_ids = layer.mask_ids.clone();
+                                ai.mask_id = None;
                             }
                             self.sync_legacy_from_layers();
                         }
@@ -2752,12 +3226,24 @@ impl RawSuiteDevelopApp {
 
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.mask_overlay_visible, "Show Overlays");
-            ui.add_enabled(
-                self.mask_overlay_visible,
-                egui::Checkbox::new(&mut self.mask_overlay_outline_only, "Outline only"),
-            )
-            .on_hover_text("Show only the boundary outline of mask overlays");
+            if ui
+                .checkbox(&mut self.mask_overlay_visible, "Show Overlays")
+                .changed()
+            {
+                self.ui_state.mask_overlay_visible = self.mask_overlay_visible;
+                self.ui_state_dirty = true;
+            }
+            if ui
+                .add_enabled(
+                    self.mask_overlay_visible,
+                    egui::Checkbox::new(&mut self.mask_overlay_outline_only, "Outline only"),
+                )
+                .on_hover_text("Show only the boundary outline of mask overlays")
+                .changed()
+            {
+                self.ui_state.mask_overlay_outline_only = self.mask_overlay_outline_only;
+                self.ui_state_dirty = true;
+            }
         });
     }
 
@@ -2780,10 +3266,49 @@ impl RawSuiteDevelopApp {
             self.end_drag_if_any();
         }
 
-        let mut inverted = self.doc.masks[mask_index].invert;
-        if ui.checkbox(&mut inverted, "Invert mask").changed() {
-            self.doc.masks[mask_index].invert = inverted;
-            self.mark_dirty_and_push_history(None);
+        if ui
+            .button("Invert Mask")
+            .on_hover_text(
+                "Bake mask inversion into the mask raster so brush and AI Select edits apply directly",
+            )
+            .clicked()
+        {
+            let (width, height) = self.doc.masks[mask_index]
+                .segmentation
+                .as_ref()
+                .map(|r| (r.width, r.height))
+                .or_else(|| self.loaded.as_ref().map(|l| (l.proxy_w, l.proxy_h)))
+                .unwrap_or((1024, 1024));
+            let mut baked_source = self.doc.masks[mask_index].clone();
+            baked_source.opacity = 1.0;
+            if let Ok(mut coverage) =
+                rawsuite_develop_core::rasterize_mask_layer(&baked_source, width, height)
+            {
+                for px in &mut coverage {
+                    *px = 255u8.saturating_sub(*px);
+                }
+                if let Ok(raster) =
+                    rawsuite_develop_core::compress_mask_raster(width, height, &coverage)
+                {
+                    let mask = &mut self.doc.masks[mask_index];
+                    mask.segmentation = Some(raster);
+                    mask.brush_strokes.clear();
+                    mask.linear_gradient = None;
+                    mask.radial_gradient = None;
+                    mask.invert = false;
+                    if matches!(
+                        mask.kind,
+                        MaskKind::LinearGradient | MaskKind::RadialGradient | MaskKind::Brush
+                    ) {
+                        mask.kind = MaskKind::AiSelection;
+                    }
+                    self.mask_overlay_key = None;
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.dirty_gpu = true;
+                    }
+                    self.mark_dirty_and_push_history_labeled(None, Some("Invert Mask"));
+                }
+            }
         }
 
         let mut opacity_pct = self.doc.masks[mask_index].opacity.clamp(0.0, 1.0) * 100.0;
@@ -2820,7 +3345,7 @@ impl RawSuiteDevelopApp {
                 })
             })
         {
-            let default_feather = if is_brush_mask { 0.0 } else { 4.0 / 1024.0 };
+            let default_feather = 0.0;
             let mut feather_px = self.doc.masks[mask_index].segmentation_feather * long_edge;
             let slider_label = if is_brush_mask {
                 "Brush edge feather (px)"
@@ -3007,6 +3532,8 @@ impl RawSuiteDevelopApp {
                     if let EditLayerKind::AiDenoise(ai) = &mut layer.kind {
                         ai.mask_ids = layer.mask_ids.clone();
                     } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                        ai.mask_ids = layer.mask_ids.clone();
+                    } else if let EditLayerKind::AiLensBlur(ai) = &mut layer.kind {
                         ai.mask_ids = layer.mask_ids.clone();
                     }
                 }

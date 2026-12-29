@@ -39,6 +39,7 @@ All bundled AI models live under `rawsuite-develop-app/resources/ai/` and are tr
 | `mobile-sam-encoder.onnx`, `mobile-sam-decoder.onnx` | AI Select Masking | Apache-2.0 | `MOBILE-SAM-LICENSE.txt` |
 | `upernet-ade20k-swin-small.onnx` | Semantic Masking (Sky/Subject/Bg) | MIT | `UPERNET-ADE20K-LICENSE.txt`, `UPERNET-ADE20K-NOTICE.txt` |
 | `swin2sr-lightweight-x2.onnx` | AI Upscale 2x (Swin2SR) | Apache-2.0 | `MODEL-LICENSE-APACHE-2.0.txt`, `SWIN2SR-NOTICE.txt` |
+| `depth-anything-v2-small.onnx` | AI Depth-Aware Lens Blur (Depth Anything V2 Small, FP16) | Apache-2.0 | `MODEL-LICENSE-APACHE-2.0.txt`, `DEPTH-ANYTHING-V2-NOTICE.txt` |
 | `onnxruntime.dll`, `onnxruntime_providers_shared.dll` | ONNX Runtime (CPU + DirectML) | MIT | `ONNXRUNTIME-LICENSE.txt`, `ONNXRUNTIME-THIRD-PARTY-NOTICES.txt` |
 
 ## Testing & Benchmarks

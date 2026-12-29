@@ -27,9 +27,9 @@ use rawsuite_develop_core::{
     output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output_with_center,
 };
 use rawsuite_develop_gpu::{
-    DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, MaskCompositePipeline,
-    ProxyPipeline, TiledPipeline, create_output_texture, upload_xyz_rgba16f,
-    upload_xyz_rgba16f_bytes,
+    DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, LensBlurPipeline,
+    LensBlurUniforms, MaskCompositePipeline, ProxyPipeline, TiledPipeline, create_output_texture,
+    upload_xyz_rgba16f, upload_xyz_rgba16f_bytes,
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
@@ -41,6 +41,7 @@ use rawsuite_develop_io::{
 
 mod ai_auto;
 mod ai_worker;
+mod depth_worker;
 mod export_ops;
 mod file_ops;
 mod filmstrip;
@@ -334,6 +335,7 @@ fn build_ai_pipeline_steps_for_doc(
             && match &layer.kind {
                 EditLayerKind::AiDenoise(ai) => ai.enabled,
                 EditLayerKind::AiSharpen(ai) => ai.enabled,
+                EditLayerKind::AiLensBlur(_) => false,
                 EditLayerKind::Develop(_) => false,
             }
     });
@@ -549,6 +551,12 @@ struct LoadedImageState {
     scratch_local_tex: Option<wgpu::Texture>,
     scratch_comp_a: Option<wgpu::Texture>,
     scratch_comp_b: Option<wgpu::Texture>,
+    /// Cached normalized depth map (`(model_id, DepthMap)`) for click-to-focus sampling & GPU upload.
+    depth_map: Option<(String, rawsuite_develop_ai::DepthMap)>,
+    /// Cached `R8Unorm` depth texture (`(model_id, texture)`) for real-time Lens Blur slider drags.
+    depth_tex: Option<(String, wgpu::Texture)>,
+    /// Reusable `Rgba8Unorm` scratch texture for Lens Blur compute pass input/output.
+    scratch_lens_blur_tex: Option<wgpu::Texture>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -769,6 +777,7 @@ pub struct RawSuiteDevelopApp {
     has_hardware_gpu: bool,
     proxy_pipeline: Option<ProxyPipeline>,
     mask_composite: Option<MaskCompositePipeline>,
+    lens_blur_pipeline: Option<LensBlurPipeline>,
     hist_compute: Option<HistogramCompute>,
     wgpu_renderer: Option<Arc<eframe::egui::mutex::RwLock<egui_wgpu::Renderer>>>,
 
@@ -801,6 +810,7 @@ pub struct RawSuiteDevelopApp {
 
     // Viewport interaction state (non-persisted transient pan)
     pan: Vec2,
+    initial_pan_restore_pending: bool,
     minimap_collapsed: bool,
     dragging_split: bool,
     compare_left_layer_ids: HashSet<u64>,
@@ -834,10 +844,12 @@ pub struct RawSuiteDevelopApp {
     mask_editor_selected: Option<u64>,
     mask_paint_mode: bool,
     mask_segment_mode: bool,
+    mask_segment_target_id: Option<u64>,
     mask_segment_path: Vec<[f32; 2]>,
     mask_stroke_active: bool,
     mask_brush_radius: f32,
     mask_brush_feather: f32,
+    mask_ai_sensitivity: f32,
     mask_brush_subtract: bool,
     mask_overlay_visible: bool,
     mask_overlay_outline_only: bool,
@@ -877,6 +889,16 @@ pub struct RawSuiteDevelopApp {
     mask_detection_processing: bool,
     mask_detection_error: Option<String>,
     last_mask_detection_ms: Option<f32>,
+    depth_tx: Sender<depth_worker::Request>,
+    depth_rx: Receiver<depth_worker::Response>,
+    depth_generation: Arc<AtomicU64>,
+    active_depth_cancel: Option<Arc<AtomicBool>>,
+    depth_processing: bool,
+    depth_started_at: Option<Instant>,
+    depth_error: Option<String>,
+    last_depth_ms: Option<f32>,
+    lens_blur_visualize_mode: u32,
+    focus_point_pick_active: bool,
     decode_started_at: Instant,
     last_decode_ms: Option<f32>,
     last_gpu_ms: Option<f32>,
@@ -1019,6 +1041,7 @@ impl RawSuiteDevelopApp {
         let (export_tx, export_rx) = unbounded::<ExportResult>();
         let (ai_tx, ai_rx) = ai_worker::spawn_worker(cc.egui_ctx.clone());
         let (mask_tx, mask_rx) = mask_worker::spawn_worker(cc.egui_ctx.clone());
+        let (depth_tx, depth_rx) = depth_worker::spawn_worker(cc.egui_ctx.clone());
         let egui_ctx = cc.egui_ctx.clone();
 
         std::thread::Builder::new()
@@ -1112,6 +1135,9 @@ impl RawSuiteDevelopApp {
 
         let export_dialog = ui_state.export_params.clone();
         let start_fullscreen = ui_state.fullscreen;
+        let initial_pan = Vec2::new(ui_state.pan[0], ui_state.pan[1]);
+        let mask_overlay_visible = ui_state.mask_overlay_visible;
+        let mask_overlay_outline_only = ui_state.mask_overlay_outline_only;
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
 
         let (dir_tree_tx, dir_tree_rx) = std::sync::mpsc::channel();
@@ -1122,6 +1148,7 @@ impl RawSuiteDevelopApp {
             has_hardware_gpu,
             proxy_pipeline: None,
             mask_composite: None,
+            lens_blur_pipeline: None,
             hist_compute: None,
             wgpu_renderer,
             app_paths,
@@ -1151,7 +1178,8 @@ impl RawSuiteDevelopApp {
             file_clipboard: None,
             active_drag_group: None,
             snapshot_name_buf: String::new(),
-            pan: Vec2::ZERO,
+            pan: initial_pan,
+            initial_pan_restore_pending: initial_pan.length_sq() > 1e-4,
             minimap_collapsed: false,
             dragging_split: false,
             compare_left_layer_ids: HashSet::new(),
@@ -1185,13 +1213,15 @@ impl RawSuiteDevelopApp {
             mask_editor_selected: None,
             mask_paint_mode: false,
             mask_segment_mode: false,
+            mask_segment_target_id: None,
             mask_segment_path: Vec::new(),
             mask_stroke_active: false,
             mask_brush_radius: 0.015,
-            mask_brush_feather: 0.25,
+            mask_brush_feather: 0.0,
+            mask_ai_sensitivity: 0.5,
             mask_brush_subtract: false,
-            mask_overlay_visible: true,
-            mask_overlay_outline_only: false,
+            mask_overlay_visible,
+            mask_overlay_outline_only,
             hidden_mask_overlays: std::collections::HashSet::new(),
             mask_overlay_texture: None,
             mask_overlay_key: None,
@@ -1226,6 +1256,16 @@ impl RawSuiteDevelopApp {
             mask_detection_processing: false,
             mask_detection_error: None,
             last_mask_detection_ms: None,
+            depth_tx,
+            depth_rx,
+            depth_generation: Arc::new(AtomicU64::new(1)),
+            active_depth_cancel: None,
+            depth_processing: false,
+            depth_started_at: None,
+            depth_error: None,
+            last_depth_ms: None,
+            lens_blur_visualize_mode: 0,
+            focus_point_pick_active: false,
             decode_started_at: Instant::now(),
             last_decode_ms: None,
             last_gpu_ms: None,
@@ -1558,6 +1598,11 @@ impl RawSuiteDevelopApp {
                     ai.enabled = layer.enabled;
                 }
                 EditLayerKind::AiSharpen(ai) => {
+                    ai.mask_id = None;
+                    ai.mask_ids.clear();
+                    ai.enabled = layer.enabled;
+                }
+                EditLayerKind::AiLensBlur(ai) => {
                     ai.mask_id = None;
                     ai.mask_ids.clear();
                     ai.enabled = layer.enabled;
@@ -2124,7 +2169,11 @@ impl RawSuiteDevelopApp {
 
     fn load_image_document(&mut self, path: &Path) {
         let mut doc = match load_edit_document(path) {
-            Ok(Some(existing)) => existing,
+            Ok(Some(mut existing)) => {
+                // Keep sidecars portable when an image + sidecar are copied or moved to another folder.
+                existing.source_path = path.to_path_buf();
+                existing
+            }
             _ => {
                 let source_id = compute_source_id(path).unwrap_or(SourceId {
                     filename: path
@@ -2192,11 +2241,17 @@ impl RawSuiteDevelopApp {
             HistoryStack::new(doc)
         };
         self.active_drag_group = None;
-        self.pan = Vec2::ZERO;
+        if self.initial_pan_restore_pending {
+            self.initial_pan_restore_pending = false;
+        } else {
+            self.pan = Vec2::ZERO;
+        }
     }
 
     fn request_decode(&mut self, path: PathBuf, synthetic: bool) {
         self.cancel_mask_detection();
+        self.cancel_depth_estimation();
+        self.depth_error = None;
         if let Some(prev_cancel) = self.active_cancel.take() {
             prev_cancel.store(true, Ordering::Relaxed);
         }
@@ -2372,7 +2427,17 @@ impl RawSuiteDevelopApp {
             scratch_local_tex: None,
             scratch_comp_a: None,
             scratch_comp_b: None,
+            depth_map: None,
+            depth_tex: None,
+            scratch_lens_blur_tex: None,
         });
+        let auto_lb_model = self.doc.layers.iter().find_map(|l| match &l.kind {
+            EditLayerKind::AiLensBlur(lb) if l.enabled && lb.enabled => Some(lb.model_id.clone()),
+            _ => None,
+        });
+        if let Some(model_id) = auto_lb_model {
+            self.request_depth_estimation(model_id, false);
+        }
     }
 
     fn invalidate_ai_preview(&mut self) -> u64 {
@@ -2397,7 +2462,7 @@ impl RawSuiteDevelopApp {
         }
     }
 
-    fn start_mask_detection(&mut self, points_uv: Vec<[f32; 2]>) {
+    fn start_mask_detection(&mut self, points_uv: Vec<[f32; 2]>, subtract: bool) {
         if points_uv.is_empty() {
             return;
         }
@@ -2408,6 +2473,9 @@ impl RawSuiteDevelopApp {
         else {
             return;
         };
+        let target_mask_id = self
+            .mask_segment_target_id
+            .filter(|id| self.doc.masks.iter().any(|m| m.id == *id));
         self.cancel_mask_detection();
         let generation = self.mask_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -2419,8 +2487,11 @@ impl RawSuiteDevelopApp {
             generation,
             path,
             raw,
-            proxy_max_edge: 1024,
+            proxy_max_edge: 2048,
             points_uv,
+            target_mask_id,
+            subtract,
+            sensitivity: self.mask_ai_sensitivity,
             allow_directml: self.has_hardware_gpu,
             cancel,
         };
@@ -2482,6 +2553,8 @@ impl RawSuiteDevelopApp {
                     elapsed_ms,
                     label,
                     model_id,
+                    target_mask_id,
+                    subtract,
                 } => {
                     if generation != current_generation
                         || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
@@ -2494,6 +2567,67 @@ impl RawSuiteDevelopApp {
                         self.mask_detection_processing = false;
                         self.mask_detection_error = Some(msg.clone());
                         self.show_toast(msg, true);
+                        continue;
+                    }
+                    if let Some(target_id) = target_mask_id
+                        && let Some(mask) = self.doc.masks.iter_mut().find(|m| m.id == target_id)
+                    {
+                        // Bake existing segmentation/gradient AND brush/eraser strokes into base_cov
+                        // so subsequent AI Select add/subtract applies chronologically on top.
+                        let base_cov = if mask.segmentation.is_some()
+                            || !mask.brush_strokes.is_empty()
+                            || matches!(
+                                mask.kind,
+                                MaskKind::LinearGradient | MaskKind::RadialGradient
+                            )
+                        {
+                            let mut temp = mask.clone();
+                            temp.invert = false;
+                            temp.opacity = 1.0;
+                            rasterize_mask_layer(&temp, width, height)
+                                .unwrap_or_else(|_| vec![0u8; (width * height) as usize])
+                        } else {
+                            vec![0u8; (width * height) as usize]
+                        };
+                        let merged = combine_ai_mask_coverage(&base_cov, &coverage, subtract);
+                        let raster = match compress_mask_raster(width, height, &merged) {
+                            Ok(raster) => raster,
+                            Err(error) => {
+                                self.active_mask_cancel = None;
+                                self.mask_detection_processing = false;
+                                self.mask_detection_error =
+                                    Some(format!("Could not store updated mask: {error}"));
+                                continue;
+                            }
+                        };
+                        mask.segmentation = Some(raster);
+                        mask.segmentation_model_id = Some(model_id);
+                        mask.brush_strokes.clear();
+                        if matches!(
+                            mask.kind,
+                            MaskKind::LinearGradient | MaskKind::RadialGradient | MaskKind::Brush
+                        ) {
+                            mask.linear_gradient = None;
+                            mask.radial_gradient = None;
+                            mask.kind = MaskKind::AiSelection;
+                        }
+                        self.mask_paint_mode = false;
+                        self.mask_segment_mode = false;
+                        self.mask_segment_target_id = None;
+                        self.mask_stroke_active = false;
+                        self.mask_overlay_key = None;
+                        self.active_mask_cancel = None;
+                        self.mask_detection_processing = false;
+                        self.mask_detection_error = None;
+                        self.last_mask_detection_ms = Some(elapsed_ms);
+                        self.mark_dirty_and_push_history_labeled(
+                            None,
+                            Some(if subtract {
+                                "Subtract AI Select from Mask"
+                            } else {
+                                "Add AI Select to Mask"
+                            }),
+                        );
                         continue;
                     }
                     let raster = match compress_mask_raster(width, height, &coverage) {
@@ -2536,13 +2670,14 @@ impl RawSuiteDevelopApp {
                         radial_gradient: None,
                         segmentation: Some(raster),
                         segmentation_model_id: Some(model_id),
-                        segmentation_feather: 4.0 / 1024.0,
+                        segmentation_feather: 0.0,
                         invert: false,
                         opacity: 1.0,
                     });
                     self.check_and_select_mask(id);
                     self.mask_paint_mode = false;
                     self.mask_segment_mode = false;
+                    self.mask_segment_target_id = None;
                     self.mask_stroke_active = false;
                     self.mask_overlay_key = None;
                     self.active_mask_cancel = None;
@@ -2568,6 +2703,158 @@ impl RawSuiteDevelopApp {
                 }
             }
         }
+    }
+
+    pub(super) fn cancel_depth_estimation(&mut self) {
+        if let Some(cancel) = self.active_depth_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.depth_processing = false;
+        self.depth_started_at = None;
+        self.depth_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(super) fn cancel_depth_estimation_by_user(&mut self) {
+        self.cancel_depth_estimation();
+        self.depth_error = Some("Depth estimation cancelled.".to_string());
+    }
+
+    pub(super) fn request_depth_estimation(&mut self, model_id: String, force: bool) {
+        let Some((path, raw, already_cached)) = self.loaded.as_ref().map(|loaded| {
+            let cached = loaded
+                .depth_map
+                .as_ref()
+                .is_some_and(|(m, _)| m == &model_id);
+            (loaded.path.clone(), Arc::clone(&loaded.raw), cached)
+        }) else {
+            return;
+        };
+        if already_cached && !force {
+            return;
+        }
+        if self.depth_processing && !force {
+            return;
+        }
+        self.cancel_depth_estimation();
+        let generation = self.depth_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active_depth_cancel = Some(Arc::clone(&cancel));
+        self.depth_processing = true;
+        self.depth_started_at = Some(Instant::now());
+        self.depth_error = None;
+        let proxy_max_edge = self.settings.proxy_max_edge.clamp(518, 1024);
+        let allow_directml = self.has_hardware_gpu;
+        let req = depth_worker::Request::EstimateDepth {
+            generation,
+            path,
+            raw,
+            proxy_max_edge,
+            model_id,
+            allow_directml,
+            cancel,
+        };
+        if let Err(err) = self.depth_tx.send(req) {
+            self.active_depth_cancel = None;
+            self.depth_processing = false;
+            self.depth_started_at = None;
+            self.depth_error = Some(format!("Depth worker unavailable: {err}"));
+        }
+    }
+
+    fn poll_depth_responses(&mut self) {
+        while let Ok(response) = self.depth_rx.try_recv() {
+            let current_generation = self.depth_generation.load(Ordering::SeqCst);
+            match response {
+                depth_worker::Response::Complete {
+                    generation,
+                    path,
+                    model_id,
+                    depth,
+                    elapsed_ms,
+                } => {
+                    if generation != current_generation
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    self.active_depth_cancel = None;
+                    self.depth_processing = false;
+                    self.depth_started_at = None;
+                    self.depth_error = None;
+                    self.last_depth_ms = Some(elapsed_ms);
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.depth_map = Some((model_id.clone(), depth.clone()));
+                        loaded.depth_tex = self.gpu_ctx.as_ref().map(|ctx| {
+                            let tex = ctx.device.create_texture(&wgpu::TextureDescriptor {
+                                label: Some("rawsuite_develop_depth_tex"),
+                                size: wgpu::Extent3d {
+                                    width: depth.width,
+                                    height: depth.height,
+                                    depth_or_array_layers: 1,
+                                },
+                                mip_level_count: 1,
+                                sample_count: 1,
+                                dimension: wgpu::TextureDimension::D2,
+                                format: wgpu::TextureFormat::R8Unorm,
+                                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                    | wgpu::TextureUsages::COPY_DST,
+                                view_formats: &[],
+                            });
+                            ctx.queue.write_texture(
+                                wgpu::TexelCopyTextureInfo {
+                                    texture: &tex,
+                                    mip_level: 0,
+                                    origin: wgpu::Origin3d::ZERO,
+                                    aspect: wgpu::TextureAspect::All,
+                                },
+                                &depth.values,
+                                wgpu::TexelCopyBufferLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(depth.width),
+                                    rows_per_image: Some(depth.height),
+                                },
+                                wgpu::Extent3d {
+                                    width: depth.width,
+                                    height: depth.height,
+                                    depth_or_array_layers: 1,
+                                },
+                            );
+                            (model_id, tex)
+                        });
+                        loaded.dirty_gpu = true;
+                    }
+                    self.show_toast(format!("Depth map ready ({elapsed_ms:.0} ms)"), false);
+                }
+                depth_worker::Response::Failed {
+                    generation,
+                    path,
+                    error,
+                } => {
+                    if generation != current_generation
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    self.active_depth_cancel = None;
+                    self.depth_processing = false;
+                    self.depth_started_at = None;
+                    self.depth_error = Some(error.clone());
+                    self.show_toast(format!("Depth estimation failed: {error}"), true);
+                }
+            }
+        }
+    }
+
+    pub(super) fn sample_depth_at_uv(&self, uv: [f32; 2]) -> Option<f32> {
+        let (_, depth) = self.loaded.as_ref()?.depth_map.as_ref()?;
+        if depth.width == 0 || depth.height == 0 || depth.values.is_empty() {
+            return None;
+        }
+        let x = ((uv[0].clamp(0.0, 1.0)) * (depth.width - 1) as f32).round() as usize;
+        let y = ((uv[1].clamp(0.0, 1.0)) * (depth.height - 1) as f32).round() as usize;
+        let idx = y.min(depth.height as usize - 1) * depth.width as usize
+            + x.min(depth.width as usize - 1);
+        depth.values.get(idx).map(|&v| v as f32 / 255.0)
     }
 
     fn sync_ai_preview(&mut self) {
@@ -3285,9 +3572,6 @@ impl RawSuiteDevelopApp {
                         has_composed = true;
                     }
                 }
-                loaded
-                    .mask_tex_cache
-                    .retain(|id, _| active_cache_ids.contains(id));
                 if local_render_error.is_none() && has_composed {
                     let output = if composed_is_a {
                         loaded.scratch_comp_a.as_ref().unwrap()
@@ -3310,6 +3594,209 @@ impl RawSuiteDevelopApp {
                     );
                     ctx.queue.submit(Some(encoder.finish()));
                 }
+
+                // Execute enabled AI Lens Blur layers (depth-aware bokeh pass) on top of developed output.
+                if let Some(lens_blur) = &self.lens_blur_pipeline
+                    && let Some((_, depth_tex)) = loaded.depth_tex.as_ref()
+                {
+                    struct LensBlurPassLayer {
+                        id: u64,
+                        label: String,
+                        params: rawsuite_develop_core::AiLensBlurParams,
+                        mask_ids: Vec<u64>,
+                        mask_opacities: HashMap<u64, f32>,
+                    }
+                    let lb_layers: Vec<LensBlurPassLayer> = self
+                        .doc
+                        .layers
+                        .iter()
+                        .filter_map(|l| match &l.kind {
+                            EditLayerKind::AiLensBlur(lb) if l.enabled && lb.enabled => {
+                                Some(LensBlurPassLayer {
+                                    id: l.id,
+                                    label: l.label.clone(),
+                                    params: lb.clone(),
+                                    mask_ids: l.mask_ids.clone(),
+                                    mask_opacities: l.mask_opacities.clone(),
+                                })
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let scale = (loaded.proxy_w.max(loaded.proxy_h) as f32 / 1200.0).max(0.5);
+                    for LensBlurPassLayer {
+                        id: layer_id,
+                        label: layer_label,
+                        params: lb,
+                        mask_ids,
+                        mask_opacities,
+                    } in lb_layers
+                    {
+                        let viz = if pass == 0 {
+                            self.lens_blur_visualize_mode
+                        } else {
+                            0
+                        };
+                        let amount = (lb.amount / 100.0).clamp(0.0, 1.0);
+                        if amount <= 0.001 && viz == 0 {
+                            continue;
+                        }
+                        if loaded.scratch_lens_blur_tex.is_none() {
+                            loaded.scratch_lens_blur_tex =
+                                Some(create_output_texture(ctx, loaded.proxy_w, loaded.proxy_h));
+                        }
+                        let scratch_lb = loaded.scratch_lens_blur_tex.as_ref().unwrap();
+                        let lb_uniforms = LensBlurUniforms {
+                            out_width: loaded.proxy_w,
+                            out_height: loaded.proxy_h,
+                            amount,
+                            focal_depth: lb.focal_depth.clamp(0.0, 1.0),
+                            focal_range: lb.focal_range.clamp(0.0, 0.5),
+                            bokeh_boost: (lb.bokeh_boost / 100.0).clamp(0.0, 1.0),
+                            max_radius_px: 28.0 * scale,
+                            sample_count: 32,
+                            crop_rect: uniforms.crop_rect,
+                            rotation_rad: uniforms.rotation_rad,
+                            rot_center_x: uniforms.rot_center_x,
+                            rot_center_y: uniforms.rot_center_y,
+                            scale_x: uniforms.scale_x,
+                            scale_y: uniforms.scale_y,
+                            shear_x: uniforms.shear_x,
+                            shear_y: uniforms.shear_y,
+                            _pad0: 0.0,
+                            visualize_mode: viz,
+                            _pad1: 0,
+                            _pad2: 0,
+                            _pad3: 0,
+                        };
+                        lens_blur.execute(
+                            ctx,
+                            &loaded.output_tex,
+                            depth_tex,
+                            scratch_lb,
+                            &lb_uniforms,
+                        );
+                        if !mask_ids.is_empty()
+                            && let Some(compositor) = &self.mask_composite
+                        {
+                            let mask_pairs: Vec<(&MaskLayer, f32)> = mask_ids
+                                .iter()
+                                .filter_map(|id| {
+                                    self.doc
+                                        .masks
+                                        .iter()
+                                        .find(|m| m.id == *id && m.enabled)
+                                        .map(|m| {
+                                            let opacity = mask_opacities
+                                                .get(id)
+                                                .copied()
+                                                .unwrap_or(1.0)
+                                                .clamp(0.0, 1.0);
+                                            (m, opacity)
+                                        })
+                                })
+                                .collect();
+                            if mask_pairs.is_empty() {
+                                // Masks are assigned but none are enabled; skip applying this layer.
+                                continue;
+                            }
+                            active_cache_ids.insert(layer_id);
+                            let key = hash_mask_cache_key(
+                                &mask_pairs,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                                &crop_for_preview,
+                                mask_rotation_center,
+                            );
+                            if loaded.mask_tex_cache.get(&layer_id).map(|(k, _)| *k) != Some(key) {
+                                let coverage = match combine_output_masks_coverage(
+                                    &mask_pairs,
+                                    loaded.proxy_w,
+                                    loaded.proxy_h,
+                                    loaded.proxy_w,
+                                    loaded.proxy_h,
+                                    &crop_for_preview,
+                                    mask_rotation_center,
+                                ) {
+                                    Ok(coverage) => coverage,
+                                    Err(error) => {
+                                        local_render_error = Some(format!(
+                                            "Could not render layer '{layer_label}': {error}"
+                                        ));
+                                        break;
+                                    }
+                                };
+                                let mask_texture = match upload_mask_coverage(
+                                    ctx,
+                                    loaded.proxy_w,
+                                    loaded.proxy_h,
+                                    &coverage,
+                                ) {
+                                    Ok(texture) => texture,
+                                    Err(error) => {
+                                        local_render_error = Some(format!(
+                                            "Could not render layer '{layer_label}': {error}"
+                                        ));
+                                        break;
+                                    }
+                                };
+                                loaded.mask_tex_cache.insert(layer_id, (key, mask_texture));
+                            }
+                            let mask_tex = &loaded.mask_tex_cache[&layer_id].1;
+                            if loaded.scratch_comp_a.is_none() {
+                                loaded.scratch_comp_a = Some(create_output_texture(
+                                    ctx,
+                                    loaded.proxy_w,
+                                    loaded.proxy_h,
+                                ));
+                            }
+                            let dst_tex = loaded.scratch_comp_a.as_ref().unwrap();
+                            compositor.execute(
+                                ctx,
+                                &loaded.output_tex,
+                                scratch_lb,
+                                mask_tex,
+                                dst_tex,
+                                loaded.proxy_w,
+                                loaded.proxy_h,
+                            );
+                            let mut enc = ctx.device.create_command_encoder(
+                                &wgpu::CommandEncoderDescriptor {
+                                    label: Some("rawsuite_develop_lb_mask_copy"),
+                                },
+                            );
+                            enc.copy_texture_to_texture(
+                                dst_tex.as_image_copy(),
+                                loaded.output_tex.as_image_copy(),
+                                wgpu::Extent3d {
+                                    width: loaded.proxy_w,
+                                    height: loaded.proxy_h,
+                                    depth_or_array_layers: 1,
+                                },
+                            );
+                            ctx.queue.submit(Some(enc.finish()));
+                            continue;
+                        }
+                        let mut enc = ctx.device.create_command_encoder(
+                            &wgpu::CommandEncoderDescriptor {
+                                label: Some("rawsuite_develop_lb_copy"),
+                            },
+                        );
+                        enc.copy_texture_to_texture(
+                            scratch_lb.as_image_copy(),
+                            loaded.output_tex.as_image_copy(),
+                            wgpu::Extent3d {
+                                width: loaded.proxy_w,
+                                height: loaded.proxy_h,
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                        ctx.queue.submit(Some(enc.finish()));
+                    }
+                }
+                loaded
+                    .mask_tex_cache
+                    .retain(|id, _| active_cache_ids.contains(id));
 
                 // Always compute histogram from the clean (non-overlay) render pass.
                 if pass == 0
@@ -3439,6 +3926,9 @@ impl RawSuiteDevelopApp {
                 ai.mask_ids = layer.mask_ids.clone();
                 ai.mask_id = None;
             } else if let EditLayerKind::AiSharpen(ai) = &mut layer.kind {
+                ai.mask_ids = layer.mask_ids.clone();
+                ai.mask_id = None;
+            } else if let EditLayerKind::AiLensBlur(ai) = &mut layer.kind {
                 ai.mask_ids = layer.mask_ids.clone();
                 ai.mask_id = None;
             }
@@ -3634,7 +4124,10 @@ impl RawSuiteDevelopApp {
         }
 
         let active_progress =
-            self.is_exporting || self.ai_preview_processing || self.mask_detection_processing;
+            self.is_exporting
+                || self.ai_preview_processing
+                || self.mask_detection_processing
+                || self.depth_processing;
         let elapsed = remote.last_rendered_at.elapsed();
         let should_render = (has_events || self.lan_share_dirty)
             && elapsed >= Duration::from_millis(16)
@@ -3847,7 +4340,11 @@ impl RawSuiteDevelopApp {
                 });
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        if !self.is_exporting && (self.ai_preview_processing || self.mask_detection_processing) {
+        if !self.is_exporting
+            && (self.ai_preview_processing
+                || self.mask_detection_processing
+                || self.depth_processing)
+        {
             egui::Area::new(egui::Id::unique("preview_progress_overlay"))
                 .order(egui::Order::Foreground)
                 .pivot(egui::Align2::CENTER_BOTTOM)
@@ -3916,6 +4413,20 @@ impl RawSuiteDevelopApp {
                                     );
                                     if ui.small_button("Cancel").clicked() {
                                         self.cancel_mask_detection();
+                                    }
+                                } else if self.depth_processing {
+                                    let elapsed = self
+                                        .depth_started_at
+                                        .map(|t| t.elapsed().as_secs_f32())
+                                        .unwrap_or(0.0);
+                                    ui.add(
+                                        egui::ProgressBar::new(0.0)
+                                            .desired_width(220.0)
+                                            .animate(true)
+                                            .text(format!("Estimating depth… {elapsed:.1}s")),
+                                    );
+                                    if ui.small_button("Cancel").clicked() {
+                                        self.cancel_depth_estimation_by_user();
                                     }
                                 }
                             });
@@ -4131,6 +4642,28 @@ impl eframe::App for RawSuiteDevelopApp {
         self.poll_decode_responses();
         self.poll_ai_responses();
         self.poll_mask_responses();
+        self.poll_depth_responses();
+        // Auto-request depth if an enabled AI Lens Blur layer exists without a cached depth map
+        // (covers undo/redo, paste settings, mask toggles, and reopening images).
+        if !self.depth_processing && self.depth_error.is_none() {
+            let needed_model = self.doc.layers.iter().find_map(|l| match &l.kind {
+                EditLayerKind::AiLensBlur(lb) if l.enabled && lb.enabled => {
+                    Some(lb.model_id.clone())
+                }
+                _ => None,
+            });
+            if let Some(model_id) = needed_model {
+                let has_cached = self.loaded.as_ref().is_some_and(|loaded| {
+                    loaded
+                        .depth_map
+                        .as_ref()
+                        .is_some_and(|(m, _)| m == &model_id)
+                });
+                if self.loaded.is_some() && !has_cached {
+                    self.request_depth_estimation(model_id, false);
+                }
+            }
+        }
         self.poll_update_events(&ctx);
         self.poll_export_responses();
         self.poll_thumb_responses(&ctx);
@@ -4143,6 +4676,9 @@ impl eframe::App for RawSuiteDevelopApp {
                 }
                 if self.mask_composite.is_none() {
                     self.mask_composite = Some(MaskCompositePipeline::new(ctx));
+                }
+                if self.lens_blur_pipeline.is_none() {
+                    self.lens_blur_pipeline = Some(LensBlurPipeline::new(ctx));
                 }
             }
             if let Some(init) = self.pending_startup.take() {
@@ -6041,6 +6577,13 @@ impl RawSuiteDevelopApp {
             self.ui_state.export_params = self.export_dialog.clone();
             changed = true;
         }
+        let pan_arr = [self.pan.x, self.pan.y];
+        if (self.ui_state.pan[0] - pan_arr[0]).abs() > 0.5
+            || (self.ui_state.pan[1] - pan_arr[1]).abs() > 0.5
+        {
+            self.ui_state.pan = pan_arr;
+            changed = true;
+        }
 
         ctx.input(|i| {
             let vp = i.viewport();
@@ -6078,7 +6621,8 @@ impl RawSuiteDevelopApp {
             self.ui_state_dirty = true;
         }
         if force_save {
-            let _ = save_ui_state(&self.app_paths, &self.ui_state);
+            self.ui_state.pan = [self.pan.x, self.pan.y];
+        let _ = save_ui_state(&self.app_paths, &self.ui_state);
             self.ui_state_dirty = false;
             self.last_ui_save = Instant::now();
         } else if self.ui_state_dirty && self.last_ui_save.elapsed() > Duration::from_secs(1) {
@@ -6117,12 +6661,15 @@ impl RawSuiteDevelopApp {
 impl Drop for RawSuiteDevelopApp {
     fn drop(&mut self) {
         self.cancel_mask_detection();
+        self.cancel_depth_estimation();
         if let Some(cancel) = self.active_ai_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.ui_state.pan = [self.pan.x, self.pan.y];
         let _ = save_ui_state(&self.app_paths, &self.ui_state);
         let _ = self.ai_tx.send(ai_worker::Request::Shutdown);
         let _ = self.mask_tx.send(mask_worker::Request::Shutdown);
+        let _ = self.depth_tx.send(depth_worker::Request::Shutdown);
         let _ = self.decode_tx.send(DecodeRequest::Shutdown);
         self.free_loaded_egui_textures();
     }
@@ -6159,6 +6706,20 @@ fn shift_step_selection(
         (target_pos, anchor_pos)
     };
     Some((vis[anchor_pos], vis[target_pos], vis[lo..=hi].to_vec()))
+}
+
+fn combine_ai_mask_coverage(base: &[u8], incoming: &[u8], subtract: bool) -> Vec<u8> {
+    base.iter()
+        .zip(incoming.iter())
+        .map(|(&dst, &src)| {
+            if subtract {
+                let keep = 1.0 - src as f32 / 255.0;
+                ((dst as f32) * keep).round().clamp(0.0, 255.0) as u8
+            } else {
+                dst.max(src)
+            }
+        })
+        .collect()
 }
 
 fn has_detected_coverage(coverage: &[u8]) -> bool {

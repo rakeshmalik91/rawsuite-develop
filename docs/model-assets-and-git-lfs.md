@@ -5,14 +5,15 @@ RawSuite: Develop stores large model weights and large RAW test assets with Git 
 LFS storage. The current assets are tracked by the root `.gitattributes` file:
 
 ```text
-rawsuite-develop-app/resources/ai/upernet-ade20k-swin-small.onnx
+*.onnx
 *.dng
 ```
 
-For example, `resources/denoise-test/DSC09932-Enhanced-NR.dng` (~169 MB) and the UPerNet semantic
-segmentation model (~327 MB) are stored in LFS. The application expects the downloaded model at
-that path and verifies its SHA-256 before inference. A pointer-only checkout is not a usable model
-file or test DNG.
+For example, `resources/denoise-test/DSC09932-Enhanced-NR.dng` (~169 MB), the UPerNet semantic
+segmentation model (~327 MB), and the Depth Anything V2 Small model (~47 MB,
+`rawsuite-develop-app/resources/ai/depth-anything-v2-small.onnx`) are stored in LFS. The
+application expects downloaded models at their documented paths and verifies each SHA-256 before
+inference. A pointer-only checkout is not a usable model file or test DNG.
 
 ## Requirements
 

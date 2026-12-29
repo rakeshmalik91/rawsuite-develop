@@ -27,10 +27,11 @@ pub use mask::{
 pub use params::{
     AI_DENOISE_MODEL_ID, AI_DENOISE_NAFNET_SIDD_MODEL_ID, AI_DENOISE_SCUNET_GAN_MODEL_ID,
     AI_DENOISE_SCUNET_PSNR_MODEL_ID,
+    AI_LENS_BLUR_AUTO_MODEL_ID, AI_LENS_BLUR_MODEL_ID,
     AI_SHARPEN_FAST_MODEL_ID, AI_SHARPEN_MODEL_ID, AI_SHARPEN_REDS_MODEL_ID,
     AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID, AI_SHARPEN_RESTORMER_MOTION_MODEL_ID,
-    AI_SHARPEN_SCUNET_GAN_MODEL_ID, AiDenoiseParams, AiSharpenParams, AppSettings,
-    is_supported_ai_denoise_model_id, is_supported_ai_sharpen_model_id,
+    AI_SHARPEN_SCUNET_GAN_MODEL_ID, AiDenoiseParams, AiLensBlurParams, AiSharpenParams, AppSettings,
+    is_supported_ai_denoise_model_id, is_supported_ai_lens_blur_model_id, is_supported_ai_sharpen_model_id,
     BackdropMode, BrushStroke, ColorLabel,
     CropParams, CropRegion, DEFAULT_FULLSCREEN_PANEL_OPACITY, DemosaicQuality, DevelopParams,
     EditLayer, EditLayerKind,

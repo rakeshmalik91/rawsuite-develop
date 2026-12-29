@@ -7,6 +7,7 @@ use ort::value::Tensor;
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
+mod depth;
 mod segment;
 mod sharpen;
 mod upscale;
@@ -117,11 +118,15 @@ pub(crate) fn onnxruntime_lib_path(model_path: &Path) -> PathBuf {
     model_path.with_file_name(onnxruntime_lib_filename())
 }
 
+pub use depth::{
+    DEPTH_MODEL_FILE, DEPTH_MODEL_ID, DEPTH_MODEL_SHA256, DepthMap, estimate_depth_srgb_rgb8,
+};
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
-    SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, segment_point_linear_rgb,
-    segment_point_linear_rgb_with_ep, segment_points_linear_rgb,
-    segment_points_linear_rgb_with_ep, segment_semantic_linear_rgb,
+    SEMANTIC_MODEL_FILE, SEMANTIC_MODEL_ID, SemanticMaskTarget, compute_exposure_white_point,
+    segment_point_linear_rgb, segment_point_linear_rgb_with_ep, segment_points_linear_rgb,
+    segment_points_linear_rgb_with_detail, segment_points_linear_rgb_with_ep,
+    segment_semantic_linear_rgb,
     segment_semantic_linear_rgb_with_ep,
 };
 pub use sharpen::{

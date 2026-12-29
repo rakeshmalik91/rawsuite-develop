@@ -1,0 +1,12 @@
+Depth Anything V2 Small (ONNX FP16)
+===================================
+
+Upstream repository: https://github.com/DepthAnything/Depth-Anything-V2
+HuggingFace ONNX source: https://huggingface.co/onnx-community/depth-anything-v2-small
+Pinned revision: 4472b7362082ad9968fee890ca0f1e5aca36b93d
+Model file: onnx/model_fp16.onnx -> depth-anything-v2-small.onnx
+
+License: Apache License 2.0 (see MODEL-LICENSE-APACHE-2.0.txt in this directory).
+
+Copyright (c) 2024 Depth Anything Authors (Lihe Yang et al.).
+ONNX export by onnx-community / Hugging Face.

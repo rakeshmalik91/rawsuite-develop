@@ -684,7 +684,83 @@ fn default_mask_opacity() -> f32 {
 }
 
 fn default_segmentation_feather() -> f32 {
-    4.0 / 1024.0
+    0.0
+}
+
+pub const AI_LENS_BLUR_AUTO_MODEL_ID: &str = "auto";
+pub const AI_LENS_BLUR_MODEL_ID: &str =
+    "onnx-community/depth-anything-v2-small@4472b7362082ad9968fee890ca0f1e5aca36b93d";
+
+pub fn is_supported_ai_lens_blur_model_id(model_id: &str) -> bool {
+    matches!(
+        model_id,
+        AI_LENS_BLUR_AUTO_MODEL_ID | AI_LENS_BLUR_MODEL_ID
+    )
+}
+
+/// Parameters for AI depth-aware lens blur (bokeh) layer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiLensBlurParams {
+    pub enabled: bool,
+    /// Blur strength / virtual aperture amount (`0.0..=100.0`).
+    pub amount: f32,
+    /// Normalized focus plane depth (`0.0` = near, `1.0` = far).
+    pub focal_depth: f32,
+    /// Half-width of the in-focus band around `focal_depth` (`0.0..=0.5`).
+    pub focal_range: f32,
+    /// Specular highlight boost in out-of-focus regions (`0.0..=100.0`).
+    pub bokeh_boost: f32,
+    /// Optional click-to-focus normalized image point `[x, y]`.
+    pub focus_point: Option<[f32; 2]>,
+    /// Selected depth model revision (`"auto"` or a pinned model ID).
+    pub model_id: String,
+    /// Legacy single-mask field (kept for consistency with AI Denoise/Sharpen).
+    #[serde(default)]
+    pub mask_id: Option<u64>,
+    /// Multiple source-aligned masks restricting where AI Lens Blur is applied.
+    #[serde(default)]
+    pub mask_ids: Vec<u64>,
+    /// Per-mask opacity (`0.0..=1.0`, defaults to `1.0` when absent).
+    #[serde(default)]
+    pub mask_opacities: HashMap<u64, f32>,
+}
+
+impl Default for AiLensBlurParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            amount: 35.0,
+            focal_depth: 0.25,
+            focal_range: 0.12,
+            bokeh_boost: 25.0,
+            focus_point: None,
+            model_id: AI_LENS_BLUR_MODEL_ID.to_string(),
+            mask_id: None,
+            mask_ids: Vec::new(),
+            mask_opacities: HashMap::new(),
+        }
+    }
+}
+
+impl AiLensBlurParams {
+    pub fn effective_mask_ids(&self) -> Vec<u64> {
+        let mut ids = self.mask_ids.clone();
+        if let Some(id) = self.mask_id
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+        ids
+    }
+
+    pub fn remove_mask_id(&mut self, id: u64) {
+        self.mask_ids.retain(|&m| m != id);
+        self.mask_opacities.remove(&id);
+        if self.mask_id == Some(id) {
+            self.mask_id = None;
+        }
+    }
 }
 
 /// Kind of non-destructive edit layer in the document's ordered edit pipeline.
@@ -694,6 +770,7 @@ pub enum EditLayerKind {
     Develop(DevelopParams),
     AiDenoise(AiDenoiseParams),
     AiSharpen(AiSharpenParams),
+    AiLensBlur(AiLensBlurParams),
 }
 
 /// An ordered, toggleable, optionally masked layer in the edit pipeline.
@@ -726,6 +803,7 @@ impl EditLayer {
         match &mut self.kind {
             EditLayerKind::AiDenoise(ai) => ai.remove_mask_id(id),
             EditLayerKind::AiSharpen(ai) => ai.remove_mask_id(id),
+            EditLayerKind::AiLensBlur(ai) => ai.remove_mask_id(id),
             EditLayerKind::Develop(_) => {}
         }
     }
@@ -1208,6 +1286,8 @@ pub struct UiState {
     pub ai_denoise_open: bool,
     #[serde(default)]
     pub ai_sharpen_open: bool,
+    #[serde(default)]
+    pub ai_lens_blur_open: bool,
     #[serde(default = "default_true")]
     pub masks_open: bool,
     #[serde(default = "default_true")]
@@ -1235,11 +1315,17 @@ pub struct UiState {
     pub focus_peaking: bool,
     #[serde(default = "default_true")]
     pub show_focus_point: bool,
+    #[serde(default = "default_true")]
+    pub mask_overlay_visible: bool,
+    #[serde(default)]
+    pub mask_overlay_outline_only: bool,
     pub filmstrip_filter: UiFilmstripFilter,
     #[serde(default = "default_true")]
     pub fit_to_screen: bool,
     #[serde(default = "default_zoom")]
     pub zoom: f32,
+    #[serde(default)]
+    pub pan: [f32; 2],
 
     // Open files & session
     pub open_folder: Option<PathBuf>,
@@ -1284,6 +1370,7 @@ impl Default for UiState {
             detail_open: true,
             ai_denoise_open: false,
             ai_sharpen_open: false,
+            ai_lens_blur_open: false,
             masks_open: true,
             layers_open: true,
             curve_open: true,
@@ -1298,9 +1385,12 @@ impl Default for UiState {
             clipping_overlay: false,
             focus_peaking: false,
             show_focus_point: true,
+            mask_overlay_visible: true,
+            mask_overlay_outline_only: false,
             filmstrip_filter: UiFilmstripFilter::Rated0Plus,
             fit_to_screen: true,
             zoom: default_zoom(),
+            pan: [0.0, 0.0],
             open_folder: None,
             open_files: Vec::new(),
             active_file: None,

@@ -1,6 +1,8 @@
 # Masking & AI Segmentation Guide — RawSuite: Develop
 
-Masks in **RawSuite: Develop** let you restrict **Develop** adjustments, **AI Denoise**, and **AI Sharpen** layers to specific regions of an image using AI detection or manual brushing.
+Masks in **RawSuite: Develop** let you restrict **Develop** adjustments, **AI Denoise**, **AI Sharpen**, and **AI Lens Blur** layers to specific regions of an image using AI detection or manual brushing.
+
+For technical architecture, model checksums, caching, and GPU fallback details, see [AI Mask Implementation](ai-mask-implementation.md).
 
 Source: [rawsuite-develop-core/src/mask.rs](../rawsuite-develop-core/src/mask.rs), [rawsuite-develop-ai/src/segment.rs](../rawsuite-develop-ai/src/segment.rs), [rawsuite-develop-app/src/app/mask_worker.rs](../rawsuite-develop-app/src/app/mask_worker.rs), [rawsuite-develop-app/src/app/inspector.rs](../rawsuite-develop-app/src/app/inspector.rs).
 
@@ -41,21 +43,23 @@ Source: [rawsuite-develop-core/src/mask.rs](../rawsuite-develop-core/src/mask.rs
 
 ## 3. Managing, Merging & Deleting Masks
 
-- **Per-Layer Mask Selection & Highlighting:**
-  - Checkboxes in the **Masks** list bind to the **currently selected layer** in the **Layers** section (`EditLayer.mask_ids`), allowing different layers (e.g., `Develop`, `AI Denoise`, `AI Sharpen`) to target different masks independently.
+- **Per-Layer Mask Selection & Highlighting (1 → n):**
+  - Checkboxes in the **Masks** list bind to the **currently selected layer** in the **Layers** section (`EditLayer.mask_ids`), allowing different layers (e.g., `Develop`, `AI Denoise`, `AI Sharpen`, `AI Lens Blur`) to target multiple masks independently.
+  - Each layer row displays its assigned masks as indented `↳` chips (`+ Mask` / `×`), and downstream inspector sections show `• <Layer Name> · <Mask Name(s)>`.
   - Checked mask name buttons are highlighted in **green**; the currently selected mask for editing is highlighted in **red**.
   - **Unselect All Masks** clears all checked masks on the selected layer.
+  - **Duplicate Mask** clones the selected mask in one click.
 - **Merging & Intersecting Masks (`Merge Checked`, `Intersect Checked`):**
   - When 2 or more masks are checked on the selected layer, **Merge Checked** (union, `max` coverage, named `"Mask A + Mask B"`) and **Intersect Checked** (intersection, `min` coverage, named `"Mask A & Mask B"`) prompt for confirmation (`Enter` to confirm, `Esc` to cancel) before replacing the checked masks with a single combined rasterized mask and updating layer references.
 - **Per-Mask Controls (Expanded):**
   - Inline mask name field.
-  - **Invert mask** checkbox.
+  - **Invert Mask** toggle button (immediately applies mask inversion to the preview and records `"Invert Mask"` in history).
   - **Mask Opacity (%)** slider (`0–100%`).
   - **Clear brush strokes** (shown whenever the mask has brush/eraser strokes).
   - **Feather** slider (`0–128 px` edge feather for AI/merged/brush masks).
 - **Delete Confirmation (`🗑`):**
   - Clicking **Delete** (`🗑`) opens a **Delete Mask** confirmation modal (`Enter` to confirm, `Esc` to cancel) before removing the mask from `doc.masks` and all layers.
-- **Viewport Overlays (below the mask list):**
+- **Viewport Overlays (below the mask list, persisted across launches):**
   - **Show Overlays** toggles translucent mask overlays **for checked masks only** (selected checked mask in red; other checked masks in green).
   - **Outline only** renders only mask boundary contours.
 

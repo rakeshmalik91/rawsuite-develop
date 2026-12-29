@@ -126,7 +126,20 @@ impl RawSuiteDevelopApp {
                 self.show_help_modal = !self.show_help_modal;
             }
             if i.key_pressed(egui::Key::Escape) {
-                if self.is_fullscreen {
+                if self.mask_paint_mode
+                    || self.mask_segment_mode
+                    || self.mask_stroke_active
+                    || !self.mask_segment_path.is_empty()
+                    || self.focus_point_pick_active
+                {
+                    self.mask_paint_mode = false;
+                    self.mask_stroke_active = false;
+                    self.mask_segment_mode = false;
+                    self.mask_segment_target_id = None;
+                    self.mask_segment_path.clear();
+                    self.focus_point_pick_active = false;
+                    self.cancel_mask_detection();
+                } else if self.is_fullscreen {
                     exit_fullscreen = true;
                 } else if self.crop_mode || self.cage_transform_mode {
                     self.crop_mode = false;

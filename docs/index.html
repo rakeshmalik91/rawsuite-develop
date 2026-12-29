@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RawSuite: Develop — Scene-Referred RAW Photo Editor</title>
-<meta name="description" content="A fast, non-destructive, scene-referred RAW photo editor written in Rust using wgpu compute shaders, local AI denoise/sharpen/masking, and LAN fullscreen sharing.">
+<meta name="description" content="A fast, non-destructive, scene-referred RAW photo editor written in Rust using wgpu compute shaders, local AI denoise/sharpen/lens blur/masking, and LAN fullscreen sharing.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://rakeshmalik91.github.io/rawsuite-develop/">
 <meta property="og:title" content="RawSuite: Develop — Scene-Referred RAW Photo Editor">
-<meta property="og:description" content="A fast, non-destructive, scene-referred RAW photo editor written in Rust using wgpu compute shaders, local AI denoise/sharpen/masking, and LAN fullscreen sharing.">
+<meta property="og:description" content="A fast, non-destructive, scene-referred RAW photo editor written in Rust using wgpu compute shaders, local AI denoise/sharpen/lens blur/masking, and LAN fullscreen sharing.">
 <meta property="og:image" content="https://rakeshmalik91.github.io/rawsuite-develop/assets/social-preview.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="RawSuite: Develop — Scene-Referred RAW Photo Editor">
-<meta name="twitter:description" content="A fast, non-destructive, scene-referred RAW photo editor written in Rust using wgpu compute shaders, local AI denoise/sharpen/masking, and LAN fullscreen sharing.">
+<meta name="twitter:description" content="A fast, non-destructive, scene-referred RAW photo editor written in Rust using wgpu compute shaders, local AI denoise/sharpen/lens blur/masking, and LAN fullscreen sharing.">
 <meta name="twitter:image" content="https://rakeshmalik91.github.io/rawsuite-develop/assets/social-preview.png">
 <link rel="icon" type="image/png" href="assets/icon.png">
 <style>
@@ -83,7 +83,7 @@
     <div class="hero">
       <div class="badge">Alpha Release · Rust · wgpu · Local AI · Cross-Platform</div>
       <h1>Scene-Referred RAW Editing, Built for Speed.</h1>
-      <p class="lead">A non-destructive RAW photo editor powered by <code>wgpu</code> compute shaders, local ONNX AI denoise, sharpen, and masking, and non-destructive sidecar persistence.</p>
+      <p class="lead">A non-destructive RAW photo editor powered by <code>wgpu</code> compute shaders, local ONNX AI denoise, sharpen, depth-aware lens blur, and masking, and non-destructive sidecar persistence.</p>
       <div class="cta">
         <a class="btn primary" href="https://github.com/rakeshmalik91/rawsuite-develop/releases" target="_blank" rel="noopener noreferrer">Alpha Releases ↗</a>
         <a class="btn" href="https://github.com/rakeshmalik91/rawsuite-develop" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>
@@ -107,19 +107,19 @@
         </div>
         <div class="card">
           <h3>Layers &amp; AI Masking</h3>
-          <p>Reorderable Develop, AI Denoise, and AI Sharpen layers with brush masks (Ctrl+Scroll sizing), MobileSAM point-prompted AI Select, and UPerNet ADE20K Subject / Sky / Background detection.</p>
+          <p>Reorderable Develop, AI Denoise, AI Sharpen, and AI Lens Blur layers with 1→n layer-to-mask chip mapping, brush masks (Ctrl+Scroll sizing, Duplicate Mask), MobileSAM AI Select, and UPerNet ADE20K Subject / Sky / Background detection.</p>
         </div>
         <div class="card">
-          <h3>Local AI Denoise &amp; Sharpen</h3>
-          <p>Runs locally via ONNX Runtime (DirectML GPU with CPU fallback) featuring SCUNet GAN/PSNR, NAFNet SIDD/REDS, Ivme-Denoise-v1, Restormer, Fast Deconvolution, and Auto Mode.</p>
+          <h3>Local AI Denoise, Sharpen &amp; Lens Blur</h3>
+          <p>Runs locally via ONNX Runtime (DirectML GPU with CPU fallback) featuring SCUNet GAN/PSNR, NAFNet SIDD/REDS, Ivme-Denoise-v1, Restormer, Fast Deconvolution, Auto Mode, and Depth Anything V2 Small edge-aware bokeh lens blur.</p>
         </div>
         <div class="card">
           <h3>Compare, Crop &amp; Transform</h3>
           <p>Before/After split compare with configurable left-side layers dropdown, interactive crop &amp; rotate, Cage Transform, minimap, focus peaking (K), clipping overlay (J), and EXIF inspector.</p>
         </div>
         <div class="card">
-          <h3>Configurable Fullscreen</h3>
-          <p>Floating translucent panels, horizontal or circular Controls bar configurable in Settings, icon-only controls with hover shortcuts, and single-click panel expansion.</p>
+          <h3>Configurable Fullscreen &amp; Shortcuts</h3>
+          <p>Floating translucent panels with per-screen layout memory, radial dial or horizontal Controls bar, customizable multi-binding shortcuts (Fullscreen F/F11, Filmstrip Shift+F), and single-click panel expansion.</p>
         </div>
         <div class="card">
           <h3>Batch Export &amp; Interop</h3>

@@ -106,6 +106,9 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if d0.ai_sharpen.effective_mask_ids() != d1.ai_sharpen.effective_mask_ids() {
         changes.push("AI Sharpen Mask".to_string());
     }
+    if changes.is_empty() && prev.layers != next.layers {
+        changes.push("Layers".to_string());
+    }
     if (d0.texture - d1.texture).abs() > 1e-3 {
         changes.push(format!("Texture: {:+.0}", d1.texture));
     }

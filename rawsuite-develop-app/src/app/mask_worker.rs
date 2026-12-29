@@ -13,6 +13,9 @@ pub(super) enum Request {
         raw: Arc<RawImage>,
         proxy_max_edge: u32,
         points_uv: Vec<[f32; 2]>,
+        target_mask_id: Option<u64>,
+        subtract: bool,
+        sensitivity: f32,
         allow_directml: bool,
         cancel: Arc<AtomicBool>,
     },
@@ -38,6 +41,8 @@ pub(super) enum Response {
         elapsed_ms: f32,
         label: String,
         model_id: String,
+        target_mask_id: Option<u64>,
+        subtract: bool,
     },
     Failed {
         generation: u64,
@@ -55,13 +60,27 @@ pub(super) fn spawn_worker(
         .name("rawsuite-develop-mask-segmentation".into())
         .spawn(move || {
             while let Ok(request) = request_rx.recv() {
-                let (generation, path, raw, proxy_max_edge, target, allow_directml, cancel) = match request {
+                let (
+                    generation,
+                    path,
+                    raw,
+                    proxy_max_edge,
+                    target,
+                    target_mask_id,
+                    subtract,
+                    sensitivity,
+                    allow_directml,
+                    cancel,
+                ) = match request {
                     Request::SegmentPoints {
                         generation,
                         path,
                         raw,
                         proxy_max_edge,
                         points_uv,
+                        target_mask_id,
+                        subtract,
+                        sensitivity,
                         allow_directml,
                         cancel,
                     } => (
@@ -70,6 +89,9 @@ pub(super) fn spawn_worker(
                         raw,
                         proxy_max_edge,
                         SegmentationTarget::Points(points_uv),
+                        target_mask_id,
+                        subtract,
+                        sensitivity,
                         allow_directml,
                         cancel,
                     ),
@@ -87,6 +109,9 @@ pub(super) fn spawn_worker(
                         raw,
                         proxy_max_edge,
                         SegmentationTarget::Semantic(target),
+                        None,
+                        false,
+                        0.5,
                         allow_directml,
                         cancel,
                     ),
@@ -108,13 +133,14 @@ pub(super) fn spawn_worker(
                                 rawsuite_develop_ai::SEGMENTATION_DECODER_FILE,
                                 "Segmentation",
                             )?;
-                            let coverage = rawsuite_develop_ai::segment_points_linear_rgb_with_ep(
+                            let coverage = rawsuite_develop_ai::segment_points_linear_rgb_with_detail(
                                 &encoder,
                                 &decoder,
                                 &rgb,
                                 width,
                                 height,
                                 &points_uv,
+                                sensitivity,
                                 allow_directml,
                                 &cancel,
                             )?;
@@ -163,6 +189,8 @@ pub(super) fn spawn_worker(
                         elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
                         label,
                         model_id,
+                        target_mask_id,
+                        subtract,
                     },
                     Err(error) => Response::Failed {
                         generation,

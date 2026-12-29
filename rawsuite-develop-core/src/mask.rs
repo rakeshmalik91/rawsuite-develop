@@ -980,7 +980,7 @@ mod tests {
         let parsed: EditDocument = serde_json::from_value(value).unwrap();
         assert!(parsed.masks[0].brush_strokes.is_empty());
         assert!(!parsed.masks[0].local_adjustments_enabled);
-        assert!((parsed.masks[0].segmentation_feather - 4.0 / 1024.0).abs() < 1e-6);
+        assert!((parsed.masks[0].segmentation_feather - 0.0).abs() < 1e-6);
     }
 
     #[test]

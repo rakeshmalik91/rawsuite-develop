@@ -334,6 +334,54 @@ impl RawSuiteDevelopApp {
                 proxy_h,
             );
         }
+        if self.focus_point_pick_active && !is_middle_panning && !is_pinching {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            if response.clicked()
+                && let Some(pos) = response.interact_pointer_pos()
+                && img_rect.width() > 1.0
+                && img_rect.height() > 1.0
+                && img_rect.contains(pos)
+            {
+                let out_u = ((pos.x - img_rect.left()) / img_rect.width()).clamp(0.0, 1.0);
+                let out_v = ((pos.y - img_rect.top()) / img_rect.height()).clamp(0.0, 1.0);
+                let [src_u, src_v] = output_uv_to_source_uv(
+                    [out_u, out_v],
+                    proxy_w.max(1),
+                    proxy_h.max(1),
+                    &self.doc.crop,
+                );
+                if let Some(depth) = self.sample_depth_at_uv([src_u, src_v]) {
+                    if let Some(lidx) = self.doc.layers.iter().position(|l| {
+                        Some(l.id) == self.selected_layer_id
+                            && matches!(l.kind, EditLayerKind::AiLensBlur(_))
+                    }).or_else(|| {
+                        self.doc
+                            .layers
+                            .iter()
+                            .position(|l| matches!(l.kind, EditLayerKind::AiLensBlur(_)))
+                    }) {
+                        if let EditLayerKind::AiLensBlur(lb) = &mut self.doc.layers[lidx].kind {
+                            lb.focal_depth = depth;
+                            lb.focus_point = Some([src_u, src_v]);
+                        }
+                        if let Some(loaded) = &mut self.loaded {
+                            loaded.dirty_gpu = true;
+                        }
+                        self.mark_dirty_and_push_history_labeled(
+                            None,
+                            Some("Set AI Lens Blur Focus Point"),
+                        );
+                    }
+                    self.focus_point_pick_active = false;
+                    self.show_toast(
+                        format!("Focus depth set to {:.0}%", depth * 100.0),
+                        false,
+                    );
+                } else {
+                    self.show_toast("Depth map not ready yet — click Recompute Depth", true);
+                }
+            }
+        }
         if mask_segmenting && !is_middle_panning && !is_pinching {
             self.handle_mask_segment_input(
                 ui,
@@ -662,9 +710,16 @@ impl RawSuiteDevelopApp {
                 && img_rect.contains(position)
                 && let Some(point) = to_source_uv(position)
                 && let Some(stroke) = self.doc.masks[mask_index].brush_strokes.last_mut()
-                && stroke.points.last().is_none_or(|last| *last != point)
             {
-                stroke.points.push(point);
+                let min_edge = image_width.min(image_height).max(1) as f32;
+                let far_enough = stroke.points.last().is_none_or(|last| {
+                    let dx = (last[0] - point[0]) * image_width as f32 / min_edge;
+                    let dy = (last[1] - point[1]) * image_height as f32 / min_edge;
+                    dx.hypot(dy) > (self.mask_brush_radius * 0.2).max(0.0002)
+                });
+                if far_enough {
+                    stroke.points.push(point);
+                }
             }
             self.mask_stroke_active = false;
             self.mark_dirty_and_push_history_labeled(None, Some("Brush Mask Stroke"));
@@ -726,7 +781,9 @@ impl RawSuiteDevelopApp {
                 })
                 .collect();
             if !points_uv.is_empty() {
-                self.start_mask_detection(points_uv);
+                let subtract = self.mask_segment_target_id.is_some()
+                    && (self.mask_brush_subtract || ui.input(|i| i.modifiers.alt));
+                self.start_mask_detection(points_uv, subtract);
                 ui.ctx().request_repaint();
             }
             return;
@@ -750,7 +807,9 @@ impl RawSuiteDevelopApp {
             .iter()
             .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
         {
-            self.start_mask_detection(vec![point_uv]);
+            let subtract = self.mask_segment_target_id.is_some()
+                && (self.mask_brush_subtract || ui.input(|i| i.modifiers.alt));
+            self.start_mask_detection(vec![point_uv], subtract);
             ui.ctx().request_repaint();
         }
     }
@@ -854,8 +913,10 @@ impl RawSuiteDevelopApp {
                         self.mask_overlay_key = Some(overlay_key);
                         return;
                     };
-                    self.mask_raster_cache
-                        .insert(cache_key, source_coverage.clone());
+                    if !self.mask_stroke_active {
+                        self.mask_raster_cache
+                            .insert(cache_key, source_coverage.clone());
+                    }
                     source_coverage
                 };
                 rasters.push((Some(mask.id) == self.mask_editor_selected, coverage));

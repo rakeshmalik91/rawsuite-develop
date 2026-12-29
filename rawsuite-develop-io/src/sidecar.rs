@@ -173,24 +173,39 @@ pub fn edit_document_path_for(image_path: &Path) -> PathBuf {
 }
 
 /// Saves an `EditDocument` to `<image_path>.rawsuite-develop.json`.
+///
+/// Stores only the filename in `source_path` and `source_fingerprint.filename` so
+/// image+sidecar pairs remain portable when copied, moved, or renamed across folders/drives.
 pub fn save_edit_document(image_path: &Path, doc: &EditDocument) -> Result<(), SidecarError> {
     let path = edit_document_path_for(image_path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let json = serde_json::to_string_pretty(doc)?;
+    let mut portable = doc.clone();
+    if let Some(name) = image_path.file_name() {
+        portable.source_path = PathBuf::from(name);
+        portable.source_fingerprint.filename = name.to_string_lossy().into_owned();
+    }
+    let json = serde_json::to_string_pretty(&portable)?;
     fs::write(path, json)?;
     Ok(())
 }
 
 /// Loads an `EditDocument` from `<image_path>.rawsuite-develop.json` if it exists.
+///
+/// Always rebinds `source_path` (and `source_fingerprint.filename`) to `image_path` so
+/// copied, moved, or renamed image+sidecar pairs work identically in every consumer.
 pub fn load_edit_document(image_path: &Path) -> Result<Option<EditDocument>, SidecarError> {
     let path = edit_document_path_for(image_path);
     if !path.exists() {
         return Ok(None);
     }
     let text = fs::read_to_string(path)?;
-    let doc: EditDocument = serde_json::from_str(&text)?;
+    let mut doc: EditDocument = serde_json::from_str(&text)?;
+    doc.source_path = image_path.to_path_buf();
+    if let Some(name) = image_path.file_name() {
+        doc.source_fingerprint.filename = name.to_string_lossy().into_owned();
+    }
     Ok(Some(doc))
 }
 
@@ -282,6 +297,39 @@ mod tests {
         save_edit_document(&img_path, &doc).unwrap();
         let loaded = load_edit_document(&img_path).unwrap().expect("exists");
         assert_eq!(loaded, doc);
+    }
+
+    #[test]
+    fn sidecar_is_portable_across_copy_move_and_rename() {
+        let src_dir = tempdir().unwrap();
+        let dst_dir = tempdir().unwrap();
+        let src_img = src_dir.path().join("DSC_0042.ARW");
+        let dst_img = dst_dir.path().join("RENAMED_0042.ARW");
+
+        let doc = EditDocument::new(
+            src_img.clone(),
+            SourceId {
+                filename: "DSC_0042.ARW".into(),
+                file_size: 1234,
+                partial_hash: [0x22; 16],
+            },
+        );
+        save_edit_document(&src_img, &doc).unwrap();
+
+        // On-disk JSON must not bake in the source directory path.
+        let raw_json = fs::read_to_string(edit_document_path_for(&src_img)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
+        assert_eq!(parsed["source_path"], "DSC_0042.ARW");
+
+        // Copying the sidecar next to a moved/renamed image rebinds cleanly on load.
+        fs::copy(
+            edit_document_path_for(&src_img),
+            edit_document_path_for(&dst_img),
+        )
+        .unwrap();
+        let loaded = load_edit_document(&dst_img).unwrap().expect("exists");
+        assert_eq!(loaded.source_path, dst_img);
+        assert_eq!(loaded.source_fingerprint.filename, "RENAMED_0042.ARW");
     }
 
     fn xmp_doc(attrs: &str) -> String {
