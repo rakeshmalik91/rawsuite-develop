@@ -61,6 +61,8 @@ pub struct DevelopUniforms {
     pub color_grain: f32,
     pub sharpen_radius: f32,
     pub texture_radius: f32,
+    pub blur: f32,
+    pub _pad_lut: [f32; 3],
     pub tone_curve_lut: [[f32; 4]; 64],
 }
 
@@ -175,6 +177,8 @@ impl DevelopUniforms {
             color_grain: (develop.color_grain / 100.0).clamp(0.0, 1.0),
             sharpen_radius: develop.sharpen_radius.clamp(0.5, 3.0),
             texture_radius: develop.texture_radius.clamp(0.5, 6.0),
+            blur: (develop.blur / 100.0).clamp(0.0, 1.0),
+            _pad_lut: [0.0; 3],
             tone_curve_lut,
         }
     }

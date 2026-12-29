@@ -48,6 +48,10 @@ struct DevelopUniforms {
     color_grain: f32,
     sharpen_radius: f32,
     texture_radius: f32,
+    blur: f32,
+    _pad_lut0: f32,
+    _pad_lut1: f32,
+    _pad_lut2: f32,
     tone_curve_lut: array<vec4<f32>, 64>,
 }
 
@@ -287,8 +291,34 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         xyz = acc / wsum;
     }
 
-    // Luminance-only capture + user sharpening in scene-linear XYZ (preserves exact hue/chroma)
-    let total_sharpen = 0.35 + u.sharpen * 1.6;
+    // Multi-ring Gaussian blur in scene-linear XYZ when blur slider > 0.
+    if (u.blur > 0.001) {
+        let b = clamp(u.blur, 0.0, 1.0);
+        let radius = b * 18.0;
+        let dirs = array<vec2<f32>, 8>(
+            vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, -1.0), vec2<f32>(0.0, 1.0),
+            vec2<f32>(-0.7071, -0.7071), vec2<f32>(0.7071, -0.7071), vec2<f32>(-0.7071, 0.7071), vec2<f32>(0.7071, 0.7071)
+        );
+        let ring_r = array<f32, 3>(radius * 0.33, radius * 0.67, radius);
+        let ring_w = array<f32, 3>(0.42, 0.30, 0.16);
+        var sum = xyz * 0.12;
+        var wsum = 0.12;
+        for (var ri = 0; ri < 3; ri = ri + 1) {
+            let rad = ring_r[ri];
+            let rw = ring_w[ri] * 0.125;
+            for (var di = 0; di < 8; di = di + 1) {
+                let off = dirs[di] * rad;
+                sum += sample_xyz_offset(gid.x, gid.y, off.x, off.y) * rw;
+                wsum += rw;
+            }
+        }
+        xyz = sum / max(wsum, 1e-5);
+    }
+
+    // Luminance-only capture + user sharpening in scene-linear XYZ (preserves exact hue/chroma).
+    // Fade out baseline capture sharpen when blur is active so blurred areas look genuinely soft.
+    let blur_fade = 1.0 - clamp(u.blur * 4.0, 0.0, 1.0);
+    let total_sharpen = (0.35 + u.sharpen * 1.6) * blur_fade;
     if (total_sharpen > 0.001) {
         let sr = clamp(u.sharpen_radius, 0.5, 3.0);
         let n0 = sample_xyz_offset(gid.x, gid.y, -sr,  0.0);

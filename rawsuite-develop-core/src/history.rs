@@ -65,6 +65,9 @@ fn describe_edit_delta(prev: &EditDocument, next: &EditDocument) -> String {
     if (d0.denoise - d1.denoise).abs() > 1e-3 {
         changes.push(format!("Denoise: {:.0}", d1.denoise));
     }
+    if (d0.blur - d1.blur).abs() > 1e-3 {
+        changes.push(format!("Blur: {:.0}", d1.blur));
+    }
     if d0.ai_denoise.enabled != d1.ai_denoise.enabled {
         changes.push(if d1.ai_denoise.enabled {
             "AI Denoise On".to_string()

@@ -679,6 +679,7 @@ impl RawSuiteDevelopApp {
                 || dev_snapshot.dehaze.abs() > 1e-3
                 || dev_snapshot.sharpen.abs() > 1e-3
                 || dev_snapshot.denoise.abs() > 1e-3
+                || dev_snapshot.blur.abs() > 1e-3
                 || dev_snapshot.texture.abs() > 1e-3
                 || (dev_snapshot.sharpen_radius - 1.0).abs() > 1e-3
                 || (dev_snapshot.texture_radius - 2.0).abs() > 1e-3
@@ -1527,6 +1528,9 @@ impl RawSuiteDevelopApp {
                 );
                 self.slider_f32(ui, "Denoise", "denoise", 0.0..=200.0, 0.0, |d| {
                     &mut d.denoise
+                });
+                self.slider_f32(ui, "Blur", "blur", 0.0..=100.0, 0.0, |d| {
+                    &mut d.blur
                 });
                 self.slider_f32(ui, "Texture", "texture", -100.0..=100.0, 0.0, |d| {
                     &mut d.texture

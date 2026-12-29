@@ -273,6 +273,9 @@ pub struct DevelopParams {
     /// Edge-preserving noise reduction (0..=100).
     #[serde(default)]
     pub denoise: f32,
+    /// Gaussian-style blur amount (0..=100).
+    #[serde(default)]
+    pub blur: f32,
     /// Optional model-based RAW denoise, independent from the GPU denoise control.
     #[serde(default)]
     pub ai_denoise: AiDenoiseParams,
@@ -334,6 +337,7 @@ impl Default for DevelopParams {
             sharpen: 0.0,
             sharpen_radius: default_sharpen_radius(),
             denoise: 0.0,
+            blur: 0.0,
             ai_denoise: AiDenoiseParams::default(),
             ai_sharpen: AiSharpenParams::default(),
             texture: 0.0,
@@ -370,6 +374,7 @@ pub fn combine_develop_params(global: &DevelopParams, delta: &DevelopParams) -> 
     out.sharpen_radius =
         (global.sharpen_radius + (delta.sharpen_radius - default_sharpen_radius())).clamp(0.5, 3.0);
     out.denoise = (global.denoise + delta.denoise).clamp(0.0, 200.0);
+    out.blur = (global.blur + delta.blur).clamp(0.0, 100.0);
     out.texture = (global.texture + delta.texture).clamp(-100.0, 100.0);
     out.texture_radius =
         (global.texture_radius + (delta.texture_radius - default_texture_radius())).clamp(0.5, 6.0);
