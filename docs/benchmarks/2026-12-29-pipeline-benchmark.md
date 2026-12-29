@@ -100,24 +100,27 @@ Implemented:
 
 ### Before vs. After (`DSC06928.ARW`, `9504×6336` → `6958×4638`, `--release`)
 
-| Stage | Before (ms) | After (ms) | Speedup |
-|---|---:|---:|---:|
-| **AI Sharpen** (`Restormer Defocus`, 45 active tiles) | **228,558.3** | **40,625.6** | **5.6×** |
-| **AI Denoise** (`SCUNet GAN`, 45 active tiles) | **67,195.2** | **14,237.8** | **4.7×** |
-| AI mask prep + blend (×2, `Peacock` cache hit on 2nd) | 2,936.1 | 682.0 | **4.3×** |
-| `prepare_full_res_export` (`rayon`) | 1,261.7 | 174.5 | **7.2×** |
-| Export Develop `Background` mask (`rayon`) | 2,453.9 | 599.3 | **4.1×** |
-| Export Develop `Peacock` mask (`rayon`) | 2,330.2 | 600.4 | **3.9×** |
-| Preview `Background` mask (`rayon`) | 271.2 | 61.0 | **4.4×** |
-| Preview `Peacock` mask (`rayon`) | 253.1 | 66.4 | **3.8×** |
-| Depth prep (`1024` proxy + `rayon` sRGB) | 297.2 | 98.8 | **3.0×** |
-| GPU tiled base render (`1024` tiles) | 771.9 | 634.1 | 1.2× |
-| Export Lens Blur (64 samples, cached depth) | 304.5 | 280.0 | 1.1× |
-| JPEG encode (q92) | 1,171.6 | 1,034.4 | 1.1× |
-| **Export TOTAL (active image, cached depth)** | **309,480.5 ms** | **61,043.4 ms** | **5.1×** |
-| **Export TOTAL (cold, incl. decode + depth)** | **312,602.9 ms** | **63,710.3 ms** | **4.9×** |
-| **Preview non-AI subtotal (cold)** | **2,508.1 ms** | **1,819.3 ms** | **1.4×** |
+| Stage | Baseline (ms) | Round 1 (ms) | Round 2 (ms) | Total Speedup |
+|---|---:|---:|---:|---:|
+| **AI Sharpen** (`Restormer Defocus`) | **228,558.3** | 40,625.6 (45 tiles) | **33,687.4** (38 tiles) | **6.8×** |
+| **AI Denoise** (`SCUNet GAN`) | **67,195.2** | 14,237.8 (45 tiles) | **9,758.0** (38 tiles, 768 GPU) | **6.9×** |
+| AI mask prep + blend (×2, `Peacock` cache hit) | 2,936.1 | 682.0 | 786.3 | **3.7×** |
+| `prepare_full_res_export` (`rayon`) | 1,261.7 | 174.5 | **163.6** | **7.7×** |
+| Export Develop `Background` mask (`rayon`) | 2,453.9 | 599.3 | **594.2** | **4.1×** |
+| Export Develop `Peacock` mask (`rayon` + cache) | 2,330.2 | 600.4 | **228.0** (cache hit) | **10.2×** |
+| Preview `Background` mask (`rayon`) | 271.2 | **61.0** | — | **4.4×** |
+| Preview `Peacock` mask (`rayon`) | 253.1 | **66.4** | — | **3.8×** |
+| Depth prep (`1024` proxy + `rayon` sRGB) | 297.2 | **98.8** | — | **3.0×** |
+| Depth map reload (reopen / disk cache) | 1,579.7 | 1,489.0 | **5.08** (disk hit) | **311×** |
+| GPU tiled base render (`1024` tiles) | 771.9 | 634.1 | **580.6** | **1.3×** |
+| Export Lens Blur (64 samples, cached depth) | 304.5 | 280.0 | **243.9** | **1.2×** |
+| JPEG encode (q92) | 1,171.6 | **1,034.4** | 1,036.9 | 1.1× |
+| **Export TOTAL (active image, cached depth)** | **309,480.5 ms** | 61,043.4 ms | **49,964.5 ms** | **6.2×** |
+| **Export TOTAL (cold, incl. decode + depth)** | **312,602.9 ms** | **63,710.3 ms** | **~51,050 ms** (warm depth) | **6.1×** |
+| **Preview non-AI subtotal (cold)** | **2,508.1 ms** | 1,819.3 ms | **~335 ms** (disk depth hit) | **7.5×** |
 
-### Remaining Headroom
-- **45 active tiles vs. ~20–25 minimal bbox tiles:** `AI Sharpen` & `AI Denoise` currently share the 512/896 tile grids with overlap padding; tightening the AI pass to the **mask bounding box** (or running `AI Denoise` at `896` only inside the bbox) can shave another ~30–40%.
-- **Single-pass GPU Develop + Lens Blur:** still ~1.6 s remaining in `Background`/`Peacock` re-renders + Lens Blur upload/readback.
+### Round 2 Changes Implemented
+- **Tight mask bounding-box AI tiling (`rawsuite-develop-ai/src/sharpen.rs`):** crops the AI pass to the overlap-padded `mask_active_bbox` before tiling (38 tiles vs. 45), cutting `Restormer Defocus` by another 17% while preserving the global `exposure_scale`.
+- **Larger GPU tile size for `SCUNet` (`rawsuite-develop-ai/src/sharpen.rs`):** uses `768×768` GPU tiles for `SCUNet` models on DirectML (keeping `512×512` for heavier `Restormer`), cutting `AI Denoise` from `14.2 s` → **`9.8 s`**.
+- **Shared export mask projection (`rawsuite-develop-app/src/app/export_ops.rs`):** Develop layers reuse `ai_mask_cache` via `rayon`-parallelized `project_source_mask_to_output`, cutting `Peacock` mask time from `600.4 ms` → **`228.0 ms`**.
+- **Persistent depth disk cache (`rawsuite-develop-app/src/app/depth_worker.rs`):** saves/loads computed `DepthMap` files under `~/.rawsuite-develop/cache/depth/*.rsd` keyed by source file metadata, model ID, and proxy edge (`1,489 ms` → **`5.08 ms`** on reopen).

@@ -89,11 +89,16 @@ impl Sharpener {
             return Err("AI sharpen model has no output".to_string());
         }
 
+        let gpu_tile_size = if label.contains("SCUNet") {
+            SHARPEN_TILE_SIZE
+        } else {
+            SHARPEN_GPU_TILE_SIZE
+        };
         Ok(Self {
             session,
             input_name,
             tile_size: fixed_tile_size.unwrap_or(if allow_directml {
-                SHARPEN_GPU_TILE_SIZE
+                gpu_tile_size
             } else {
                 SHARPEN_TILE_SIZE
             }),
@@ -162,6 +167,77 @@ impl Sharpener {
         }
 
         let exposure_scale = crate::compute_robust_exposure_scale(rgb);
+        // When an ROI mask occupies a sub-region (<80% area), crop to its overlap-padded
+        // bounding box so the tile grid aligns tightly to the subject instead of (0, 0).
+        if let Some(mask) = roi_mask
+            && let Some((x0, y0, x1, y1)) = mask_active_bbox(mask, width, height)
+        {
+            let bx0 = x0.saturating_sub(SHARPEN_TILE_OVERLAP);
+            let by0 = y0.saturating_sub(SHARPEN_TILE_OVERLAP);
+            let bx1 = (x1 + SHARPEN_TILE_OVERLAP).min(width);
+            let by1 = (y1 + SHARPEN_TILE_OVERLAP).min(height);
+            let bw = bx1 - bx0;
+            let bh = by1 - by0;
+            if bw >= self.tile_size.min(width)
+                && bh >= self.tile_size.min(height)
+                && bw.saturating_mul(bh) * 10 < pixel_count.saturating_mul(8)
+            {
+                let mut crop_rgb = Vec::with_capacity(bw * bh * 3);
+                let mut crop_mask = Vec::with_capacity(bw * bh);
+                for row_y in by0..by1 {
+                    let row_start = row_y * width + bx0;
+                    crop_mask.extend_from_slice(&mask[row_start..row_start + bw]);
+                    crop_rgb.extend_from_slice(&rgb[row_start * 3..(row_start + bw) * 3]);
+                }
+                let crop_out = self.sharpen_linear_rgb_with_scale(
+                    &crop_rgb,
+                    bw,
+                    bh,
+                    strength,
+                    max_blend_strength,
+                    exposure_scale,
+                    Some(&crop_mask),
+                    cancel,
+                    on_progress,
+                )?;
+                let mut full_out = rgb.to_vec();
+                for ty in 0..bh {
+                    let dst_start = ((by0 + ty) * width + bx0) * 3;
+                    let src_start = ty * bw * 3;
+                    full_out[dst_start..dst_start + bw * 3]
+                        .copy_from_slice(&crop_out[src_start..src_start + bw * 3]);
+                }
+                return Ok(full_out);
+            }
+        }
+
+        self.sharpen_linear_rgb_with_scale(
+            rgb,
+            width,
+            height,
+            strength,
+            max_blend_strength,
+            exposure_scale,
+            roi_mask,
+            cancel,
+            on_progress,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sharpen_linear_rgb_with_scale(
+        &mut self,
+        rgb: &[f32],
+        width: usize,
+        height: usize,
+        strength: f32,
+        max_blend_strength: f32,
+        exposure_scale: f32,
+        roi_mask: Option<&[u8]>,
+        cancel: &AtomicBool,
+        on_progress: &mut impl FnMut(usize, usize),
+    ) -> Result<Vec<f32>, String> {
+        let pixel_count = width * height;
         let srgb_input: Vec<f32> = rgb
             .par_iter()
             .map(|&value| linear_to_srgb((value / exposure_scale).clamp(0.0, 1.0)))
@@ -760,6 +836,29 @@ fn gaussian_blur_7tap(
         });
 }
 
+/// Returns the tight `(x0, y0, x1, y1)` pixel bounds (exclusive `x1`, `y1`) of non-zero mask pixels.
+fn mask_active_bbox(mask: &[u8], width: usize, height: usize) -> Option<(usize, usize, usize, usize)> {
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0usize;
+    let mut max_y = 0usize;
+    let mut found = false;
+    for y in 0..height {
+        let row = &mask[y * width..(y + 1) * width];
+        if let Some(first_x) = row.iter().position(|&v| v > 0) {
+            let last_x = row.iter().rposition(|&v| v > 0).unwrap_or(first_x);
+            found = true;
+            min_x = min_x.min(first_x);
+            max_x = max_x.max(last_x + 1);
+            if y < min_y {
+                min_y = y;
+            }
+            max_y = y + 1;
+        }
+    }
+    found.then_some((min_x, min_y, max_x, max_y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1093,5 +1192,16 @@ mod tests {
             assert_eq!(out.len(), rgb.len());
             assert!(out.iter().all(|&v| v >= 0.0 && v.is_finite()));
         }
+    }
+
+    #[test]
+    fn mask_active_bbox_finds_tight_bounds_and_empty() {
+        let w = 10;
+        let h = 8;
+        let mut mask = vec![0u8; w * h];
+        assert_eq!(mask_active_bbox(&mask, w, h), None);
+        mask[2 * w + 3] = 1;
+        mask[5 * w + 7] = 255;
+        assert_eq!(mask_active_bbox(&mask, w, h), Some((3, 2, 8, 6)));
     }
 }

@@ -1,7 +1,9 @@
-use std::path::PathBuf;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Instant, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use rawsuite_develop_ai::{DEPTH_MODEL_FILE, DepthMap, estimate_depth_srgb_rgb8};
@@ -55,6 +57,64 @@ fn linear_proxy_to_srgb_u8(rgb: &[f32]) -> Vec<u8> {
         .collect()
 }
 
+const DEPTH_CACHE_MAGIC: &[u8; 4] = b"RSD1";
+
+fn depth_cache_path(path: &Path, model_id: &str, proxy_max_edge: u32) -> Option<PathBuf> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| (d.as_secs(), d.subsec_nanos()));
+    let mut hasher = DefaultHasher::new();
+    path.file_name().hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    modified.hash(&mut hasher);
+    model_id.hash(&mut hasher);
+    proxy_max_edge.hash(&mut hasher);
+    let key = format!("{:016x}.rsd", hasher.finish());
+    Some(
+        rawsuite_develop_io::AppPaths::resolve()
+            .cache_dir
+            .join("depth")
+            .join(key),
+    )
+}
+
+pub(super) fn load_cached_depth(path: &Path, model_id: &str, proxy_max_edge: u32) -> Option<DepthMap> {
+    let cache_path = depth_cache_path(path, model_id, proxy_max_edge)?;
+    let bytes = std::fs::read(cache_path).ok()?;
+    if bytes.len() < 12 || &bytes[0..4] != DEPTH_CACHE_MAGIC {
+        return None;
+    }
+    let width = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    let height = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let expected = (width as usize).checked_mul(height as usize)?;
+    if width == 0 || height == 0 || bytes.len() != 12 + expected {
+        return None;
+    }
+    Some(DepthMap {
+        width,
+        height,
+        values: bytes[12..].to_vec(),
+    })
+}
+
+pub(super) fn save_cached_depth(path: &Path, model_id: &str, proxy_max_edge: u32, depth: &DepthMap) {
+    let Some(cache_path) = depth_cache_path(path, model_id, proxy_max_edge) else {
+        return;
+    };
+    if let Some(parent) = cache_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut bytes = Vec::with_capacity(12 + depth.values.len());
+    bytes.extend_from_slice(DEPTH_CACHE_MAGIC);
+    bytes.extend_from_slice(&depth.width.to_le_bytes());
+    bytes.extend_from_slice(&depth.height.to_le_bytes());
+    bytes.extend_from_slice(&depth.values);
+    let _ = std::fs::write(cache_path, bytes);
+}
+
 pub(super) fn spawn_worker(
     egui_ctx: eframe::egui::Context,
 ) -> (Sender<Request>, Receiver<Response>) {
@@ -90,11 +150,14 @@ pub(super) fn spawn_worker(
                 }
                 let started = Instant::now();
                 let result = (|| {
+                    if let Some(cached) = load_cached_depth(&path, &model_id, proxy_max_edge) {
+                        return Ok(cached);
+                    }
                     let (src_w, src_h, lin_rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
                     let srgb_u8 = linear_proxy_to_srgb_u8(&lin_rgb);
                     let model_path =
                         super::ai_worker::resolve_ai_model_path(DEPTH_MODEL_FILE, "AI Depth")?;
-                    estimate_depth_srgb_rgb8(
+                    let depth = estimate_depth_srgb_rgb8(
                         &model_path,
                         &srgb_u8,
                         src_w,
@@ -102,7 +165,9 @@ pub(super) fn spawn_worker(
                         src_w,
                         src_h,
                         allow_directml,
-                    )
+                    )?;
+                    save_cached_depth(&path, &model_id, proxy_max_edge, &depth);
+                    Ok(depth)
                 })();
                 if cancel.load(Ordering::Relaxed) {
                     continue;
@@ -127,4 +192,36 @@ pub(super) fn spawn_worker(
         })
         .expect("spawn depth estimation worker");
     (request_tx, response_rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_disk_cache_roundtrips_and_validates_payload() {
+        let dir = std::env::temp_dir().join(format!("rawsuite_depth_cache_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake_raw = dir.join("sample.arw");
+        std::fs::write(&fake_raw, b"dummy").unwrap();
+        let model = "test/depth-model-v2";
+        assert!(load_cached_depth(&fake_raw, model, 1024).is_none());
+
+        let depth = DepthMap {
+            width: 4,
+            height: 3,
+            values: (0..12u8).collect(),
+        };
+        save_cached_depth(&fake_raw, model, 1024, &depth);
+        let loaded = load_cached_depth(&fake_raw, model, 1024).expect("cached depth");
+        assert_eq!(loaded.width, 4);
+        assert_eq!(loaded.height, 3);
+        assert_eq!(loaded.values, depth.values);
+
+        if let Some(p) = depth_cache_path(&fake_raw, model, 1024) {
+            let _ = std::fs::remove_file(p);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -425,15 +425,38 @@ impl RawSuiteDevelopApp {
                                     if mask_pairs.is_empty() {
                                         continue;
                                     }
-                                    let coverage = combine_output_masks_coverage(
-                                        &mask_pairs,
-                                        raw.width,
-                                        raw.height,
-                                        prepared.width,
-                                        prepared.height,
-                                        &crop,
-                                        None,
-                                    )?;
+                                    let mask_cache_key: Vec<(u64, u32)> = layer
+                                        .mask_ids
+                                        .iter()
+                                        .filter_map(|id| {
+                                            masks
+                                                .iter()
+                                                .find(|m| m.id == *id)
+                                                .map(|m| (m.id, layer.mask_opacity(*id).to_bits()))
+                                        })
+                                        .collect();
+                                    let coverage = if let Some(cached_src) =
+                                        ai_mask_cache.get(&mask_cache_key)
+                                    {
+                                        project_source_mask_to_output(
+                                            cached_src,
+                                            raw.width,
+                                            raw.height,
+                                            prepared.width,
+                                            prepared.height,
+                                            &crop,
+                                        )
+                                    } else {
+                                        combine_output_masks_coverage(
+                                            &mask_pairs,
+                                            raw.width,
+                                            raw.height,
+                                            prepared.width,
+                                            prepared.height,
+                                            &crop,
+                                            None,
+                                        )?
+                                    };
                                     let effective_develop =
                                         combine_develop_params(&global_develop, layer_params);
                                     let local_uniforms = DevelopUniforms::from_params(
@@ -1152,6 +1175,53 @@ pub(super) fn build_bounds_roi_mask(
         out[start..end].fill(255);
     }
     out
+}
+
+pub(super) fn project_source_mask_to_output(
+    source: &[u8],
+    source_width: u32,
+    source_height: u32,
+    output_width: u32,
+    output_height: u32,
+    crop: &rawsuite_develop_core::CropParams,
+) -> Vec<u8> {
+    use rayon::prelude::*;
+    let sw = source_width as usize;
+    let sh = source_height as usize;
+    let ow = output_width as usize;
+    let mut output = vec![0_u8; ow * output_height as usize];
+    output.par_chunks_mut(ow).enumerate().for_each(|(y, row)| {
+        let v = (y as f32 + 0.5) / output_height as f32;
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let uv = rawsuite_develop_core::output_uv_to_source_uv_with_center(
+                [(x as f32 + 0.5) / output_width as f32, v],
+                source_width,
+                source_height,
+                crop,
+                None,
+            );
+            if !(0.0..=1.0).contains(&uv[0]) || !(0.0..=1.0).contains(&uv[1]) {
+                *pixel = 0;
+                continue;
+            }
+            let sx = uv[0] * sw as f32 - 0.5;
+            let sy = uv[1] * sh as f32 - 0.5;
+            let xf = sx.floor();
+            let yf = sy.floor();
+            let x0 = (xf as isize).clamp(0, sw as isize - 1) as usize;
+            let y0 = (yf as isize).clamp(0, sh as isize - 1) as usize;
+            let x1 = (xf as isize + 1).clamp(0, sw as isize - 1) as usize;
+            let y1 = (yf as isize + 1).clamp(0, sh as isize - 1) as usize;
+            let fx = (sx - xf).clamp(0.0, 1.0);
+            let fy = (sy - yf).clamp(0.0, 1.0);
+            let top =
+                source[y0 * sw + x0] as f32 * (1.0 - fx) + source[y0 * sw + x1] as f32 * fx;
+            let bottom =
+                source[y1 * sw + x0] as f32 * (1.0 - fx) + source[y1 * sw + x1] as f32 * fx;
+            *pixel = (top * (1.0 - fy) + bottom * fy).round() as u8;
+        }
+    });
+    output
 }
 
 pub(super) fn unique_export_path(path: &Path) -> PathBuf {
