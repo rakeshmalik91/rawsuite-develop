@@ -2489,6 +2489,7 @@ impl RawSuiteDevelopApp {
             let local_enabled = self.doc.masks[mask_index].local_adjustments_enabled
                 && self.doc.masks[mask_index].develop_override != DevelopParams::default();
             let mut select_mask = false;
+            let mut duplicate_mask = false;
             let mut delete_mask = false;
             let response = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -2581,6 +2582,13 @@ impl RawSuiteDevelopApp {
                         self.mask_overlay_key = None;
                     }
                     if ui
+                        .small_button(self.icons.image("duplicate", 12.0, Color32::WHITE))
+                        .on_hover_text("Duplicate mask")
+                        .clicked()
+                    {
+                        duplicate_mask = true;
+                    }
+                    if ui
                         .small_button(self.icons.image("trash", 12.0, Color32::WHITE))
                         .on_hover_text("Delete mask")
                         .clicked()
@@ -2592,6 +2600,9 @@ impl RawSuiteDevelopApp {
                     }
                 });
             });
+            if duplicate_mask {
+                self.duplicate_mask(id);
+            }
             if delete_mask {
                 self.pending_delete_mask = Some((id, label));
             }
@@ -2770,6 +2781,39 @@ impl RawSuiteDevelopApp {
         self.mask_segment_mode = false;
         self.mask_stroke_active = false;
         self.mark_dirty_and_push_history_labeled(None, Some(&format!("Create {label_prefix}")));
+    }
+
+    pub(super) fn duplicate_mask(&mut self, id: u64) {
+        let Some(mask_index) = self.doc.masks.iter().position(|mask| mask.id == id) else {
+            return;
+        };
+        let new_id = self
+            .doc
+            .masks
+            .iter()
+            .map(|mask| mask.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        let mut copy = self.doc.masks[mask_index].clone();
+        copy.id = new_id;
+        let base_label = copy.label.trim();
+        let mut new_label = format!("{base_label} Copy");
+        let mut n = 2usize;
+        while self.doc.masks.iter().any(|m| m.label == new_label) {
+            new_label = format!("{base_label} Copy {n}");
+            n += 1;
+        }
+        copy.label = new_label.clone();
+        let insert_at = (mask_index + 1).min(self.doc.masks.len());
+        self.doc.masks.insert(insert_at, copy);
+        self.mask_editor_selected = Some(new_id);
+        self.mask_paint_mode = false;
+        self.mask_segment_mode = false;
+        self.mask_stroke_active = false;
+        self.mask_overlay_key = None;
+        self.show_toast(format!("Duplicated mask: {new_label}"), false);
+        self.mark_dirty_and_push_history_labeled(None, Some("Duplicate Mask"));
     }
 
     pub(super) fn combine_checked_masks(&mut self, selected_mask_ids: &[u64], union: bool) {
