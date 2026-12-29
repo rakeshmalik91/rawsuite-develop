@@ -2325,11 +2325,18 @@ impl RawSuiteDevelopApp {
 
         let len = self.doc.layers.len();
         let mut swap_req: Option<(usize, usize)> = None;
+        let mut move_req: Option<(usize, usize)> = None;
         let mut delete_idx: Option<usize> = None;
         let mut toggle_changed = false;
         let mut attach_mask_req: Option<(usize, u64)> = None;
         let mut detach_mask_req: Option<(usize, u64)> = None;
         let mut edit_mask_req: Option<(u64, u64)> = None;
+
+        let drag_id = egui::Id::unique("rawsuite_layer_drag_src");
+        let mut dragging_src: Option<usize> = ui
+            .data(|d| d.get_temp::<usize>(drag_id))
+            .filter(|&i| i < len);
+        let mut row_bounds: Vec<(usize, egui::Rect)> = Vec::with_capacity(len);
 
         for idx in 0..len {
             let id = self.doc.layers[idx].id;
@@ -2356,7 +2363,34 @@ impl RawSuiteDevelopApp {
                 .collect();
 
             let is_renaming = self.renaming_layer_id == Some(id);
-            ui.horizontal(|ui| {
+            let is_being_dragged = dragging_src == Some(idx);
+            let row_resp = ui.horizontal(|ui| {
+                let handle_color = if is_being_dragged {
+                    Color32::from_rgb(96, 165, 250)
+                } else {
+                    Color32::from_rgb(100, 116, 139)
+                };
+                let (handle_rect, handle_resp) =
+                    ui.allocate_exact_size(Vec2::new(10.0, 18.0), egui::Sense::drag());
+                let grip_painter = ui.painter();
+                for r in 0..3 {
+                    let cy = handle_rect.center().y + (r as f32 - 1.0) * 4.5;
+                    for c in 0..2 {
+                        let cx = handle_rect.center().x + (c as f32 - 0.5) * 3.5;
+                        grip_painter.circle_filled(egui::pos2(cx, cy), 1.05, handle_color);
+                    }
+                }
+                let handle_resp = handle_resp.on_hover_text("Drag to reorder layer");
+                if handle_resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if handle_resp.hovered() && len > 1 {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if len > 1 && handle_resp.drag_started() {
+                    dragging_src = Some(idx);
+                    ui.data_mut(|d| d.insert_temp(drag_id, idx));
+                }
+
                 if ui
                     .checkbox(&mut enabled, "")
                     .on_hover_text("Apply this layer to image (does not change which layer is being edited)")
@@ -2414,14 +2448,21 @@ impl RawSuiteDevelopApp {
                     let btn = if selected {
                         egui::Button::new(label_text)
                             .fill(Color32::from_rgb(37, 99, 235))
+                            .sense(egui::Sense::click_and_drag())
                     } else {
-                        egui::Button::new(label_text)
+                        egui::Button::new(label_text).sense(egui::Sense::click_and_drag())
                     };
-                    if ui
+                    let btn_resp = ui
                         .add(btn)
-                        .on_hover_text("Click to select this layer for editing")
-                        .clicked()
-                    {
+                        .on_hover_text("Click to edit · Drag to reorder");
+                    if len > 1 && btn_resp.drag_started() {
+                        dragging_src = Some(idx);
+                        ui.data_mut(|d| d.insert_temp(drag_id, idx));
+                    }
+                    if btn_resp.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                    }
+                    if btn_resp.clicked() && dragging_src.is_none() {
                         self.select_layer(id);
                     }
                     if selected {
@@ -2491,8 +2532,17 @@ impl RawSuiteDevelopApp {
                 });
             });
 
+            let row_rect = row_resp.response.rect;
+            if is_being_dragged {
+                ui.painter().rect_stroke(
+                    row_rect.expand(1.5),
+                    CornerRadius::same(4),
+                    Stroke::new(1.0, Color32::from_rgb(59, 130, 246)),
+                    egui::StrokeKind::Inside,
+                );
+            }
             // 1 -> n layer-to-mask mapping row underneath each layer
-            ui.indent(("layer_mask_map", id), |ui| {
+            let mask_row_resp = ui.indent(("layer_mask_map", id), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
                     ui.label(
@@ -2586,7 +2636,47 @@ impl RawSuiteDevelopApp {
                     }
                 });
             });
+            row_bounds.push((idx, row_rect.union(mask_row_resp.response.rect)));
             ui.add_space(2.0);
+        }
+
+        if let Some(src_idx) = dragging_src {
+            let pointer_y = ui.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()).map(|p| p.y));
+            let primary_down = ui.input(|i| i.pointer.primary_down());
+            if let Some(py) = pointer_y {
+                let mut insert_at = row_bounds.len();
+                for (pos, &(_, rect)) in row_bounds.iter().enumerate() {
+                    if py < rect.center().y {
+                        insert_at = pos;
+                        break;
+                    }
+                }
+                if !row_bounds.is_empty() {
+                    let line_y = if insert_at == 0 {
+                        row_bounds[0].1.top() - 1.0
+                    } else if insert_at >= row_bounds.len() {
+                        row_bounds[row_bounds.len() - 1].1.bottom() + 1.0
+                    } else {
+                        (row_bounds[insert_at - 1].1.bottom() + row_bounds[insert_at].1.top()) * 0.5
+                    };
+                    let min_x = row_bounds[0].1.left();
+                    let max_x = row_bounds[0].1.right();
+                    let accent = Color32::from_rgb(59, 130, 246);
+                    let painter = ui.painter();
+                    painter.line_segment(
+                        [egui::pos2(min_x, line_y), egui::pos2(max_x, line_y)],
+                        Stroke::new(2.0, accent),
+                    );
+                    painter.circle_filled(egui::pos2(min_x, line_y), 3.0, accent);
+                    painter.circle_filled(egui::pos2(max_x, line_y), 3.0, accent);
+                }
+                if !primary_down {
+                    move_req = Some((src_idx, insert_at));
+                    ui.data_mut(|d| d.remove::<usize>(drag_id));
+                }
+            } else if !primary_down {
+                ui.data_mut(|d| d.remove::<usize>(drag_id));
+            }
         }
 
         if let Some((lid, mid)) = edit_mask_req {
@@ -2659,6 +2749,12 @@ impl RawSuiteDevelopApp {
         }
         if let Some((a, b)) = swap_req {
             self.doc.layers.swap(a, b);
+            self.sync_legacy_from_layers();
+            self.mark_dirty_and_push_history_labeled(None, Some("Reorder Layers"));
+        }
+        if let Some((from, insert_at)) = move_req
+            && move_layer_to_slot(&mut self.doc.layers, from, insert_at)
+        {
             self.sync_legacy_from_layers();
             self.mark_dirty_and_push_history_labeled(None, Some("Reorder Layers"));
         }
@@ -4527,6 +4623,23 @@ fn render_piecewise_ai_strength_slider(
     slider_resp
 }
 
+/// Moves element at `from` so it sits at insertion slot `insert_at` (relative to the
+/// pre-removal list). Returns `true` if the order changed.
+fn move_layer_to_slot<T>(items: &mut Vec<T>, from: usize, insert_at: usize) -> bool {
+    let len = items.len();
+    if from >= len || insert_at > len || insert_at == from || insert_at == from + 1 {
+        return false;
+    }
+    let item = items.remove(from);
+    let target = if insert_at > from {
+        insert_at - 1
+    } else {
+        insert_at
+    };
+    items.insert(target, item);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4583,5 +4696,26 @@ mod tests {
         out.textures_delta.clear();
         assert!(!applied);
         assert!((stored_rot - (-28.774536_f32)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn move_layer_to_slot_reorders_without_losing_items() {
+        let mut items = vec!["a", "b", "c", "d"];
+        // No-op when dropping at own slot or immediately after own slot.
+        assert!(!super::move_layer_to_slot(&mut items, 1, 1));
+        assert!(!super::move_layer_to_slot(&mut items, 1, 2));
+        assert_eq!(items, vec!["a", "b", "c", "d"]);
+
+        // Move down: "a" (0) to before "d" (3) -> b, c, a, d.
+        assert!(super::move_layer_to_slot(&mut items, 0, 3));
+        assert_eq!(items, vec!["b", "c", "a", "d"]);
+
+        // Move up: "d" (3) to top (0) -> d, b, c, a.
+        assert!(super::move_layer_to_slot(&mut items, 3, 0));
+        assert_eq!(items, vec!["d", "b", "c", "a"]);
+
+        // Move to very end (insert_at == len).
+        assert!(super::move_layer_to_slot(&mut items, 0, 4));
+        assert_eq!(items, vec!["b", "c", "a", "d"]);
     }
 }
