@@ -3,11 +3,10 @@ use super::*;
 impl RawSuiteDevelopApp {
     pub(super) fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
         let jump_id = egui::Id::unique("rawsuite_inspector_jump_section");
-        let accordion_id = egui::Id::unique("rawsuite_inspector_accordion_mode");
+        let active_tab_id = egui::Id::unique("rawsuite_inspector_active_tab");
+        let section_pos_id = egui::Id::unique("rawsuite_inspector_section_positions");
         let collapse_all_id = egui::Id::unique("rawsuite_inspector_collapse_all");
-        let accordion_on = ui
-            .data_mut(|d| d.get_persisted::<bool>(accordion_id))
-            .unwrap_or(false);
+        let accordion_on = self.ui_state.inspector_accordion_mode;
         let collapse_all = ui
             .data(|d| d.get_temp::<bool>(collapse_all_id))
             .unwrap_or(false);
@@ -33,6 +32,8 @@ impl RawSuiteDevelopApp {
             avail_rect.max,
         );
         let full_h = avail_rect.height().max(40.0);
+        let viewport_mid_y = left_rect.center().y;
+        ui.data_mut(|d| d.insert_temp::<Vec<(&'static str, f32)>>(section_pos_id, Vec::new()));
         ui.spacing_mut().slider_width = (scroll_w - 260.0).clamp(30.0, 320.0);
 
         ui.scope_builder(
@@ -136,7 +137,7 @@ impl RawSuiteDevelopApp {
                 }
             }
 
-            inspector_section_gap_jump(ui, pending_jump == Some("exif"));
+            inspector_section_gap_jump(ui, "exif", pending_jump == Some("exif"));
             let mut hdr_exif = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_exif"),
@@ -307,7 +308,7 @@ impl RawSuiteDevelopApp {
                 }
             });
 
-            inspector_section_gap_jump(ui, pending_jump == Some("crop"));
+            inspector_section_gap_jump(ui, "crop", pending_jump == Some("crop"));
             let crop_edited = self.doc.crop != CropParams::default();
             let mut hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -670,7 +671,7 @@ impl RawSuiteDevelopApp {
             } else {
                 None
             };
-            inspector_section_gap_jump(ui, pending_jump == Some("layers"));
+            inspector_section_gap_jump(ui, "layers", pending_jump == Some("layers"));
             let mut hdr_layers = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_layers"),
@@ -712,7 +713,7 @@ impl RawSuiteDevelopApp {
                 }
                 (None, _) => None,
             };
-            inspector_section_gap_jump(ui, pending_jump == Some("masks"));
+            inspector_section_gap_jump(ui, "masks", pending_jump == Some("masks"));
             let mut hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_masks"),
@@ -792,7 +793,7 @@ impl RawSuiteDevelopApp {
                 || dev_snapshot.color_grain.abs() > 1e-3
                 || dev_snapshot.vignette.abs() > 1e-3;
 
-            inspector_section_gap_jump(ui, pending_jump == Some("develop"));
+            inspector_section_gap_jump(ui, "develop", pending_jump == Some("develop"));
             let mut hdr_develop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_develop"),
@@ -1012,7 +1013,7 @@ impl RawSuiteDevelopApp {
                 }
             }
             });
-            inspector_section_gap_jump(ui, pending_jump == Some("curve"));
+            inspector_section_gap_jump(ui, "curve", pending_jump == Some("curve"));
             let mut hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_curve"),
@@ -1068,7 +1069,7 @@ impl RawSuiteDevelopApp {
                 .map(|(idx, _, _, _)| *idx);
             let (denoise_mask_badge, denoise_mask_tip) =
                 self.layer_mask_badge(target_denoise_idx);
-            inspector_section_gap_jump(ui, pending_jump == Some("ai_denoise"));
+            inspector_section_gap_jump(ui, "ai_denoise", pending_jump == Some("ai_denoise"));
             let mut hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_denoise"),
@@ -1385,7 +1386,7 @@ impl RawSuiteDevelopApp {
                 .map(|(idx, _, _, _)| *idx);
             let (sharpen_mask_badge, sharpen_mask_tip) =
                 self.layer_mask_badge(target_sharpen_idx);
-            inspector_section_gap_jump(ui, pending_jump == Some("ai_sharpen"));
+            inspector_section_gap_jump(ui, "ai_sharpen", pending_jump == Some("ai_sharpen"));
             let mut hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_sharpen"),
@@ -1715,7 +1716,7 @@ impl RawSuiteDevelopApp {
                 .or_else(|| ai_lens_blur_layers.first())
                 .map(|(idx, _, _, _)| *idx);
             let (lb_mask_badge, lb_mask_tip) = self.layer_mask_badge(target_lb_idx);
-            inspector_section_gap_jump(ui, pending_jump == Some("ai_lens_blur"));
+            inspector_section_gap_jump(ui, "ai_lens_blur", pending_jump == Some("ai_lens_blur"));
             let mut hdr_ai_lb = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_lens_blur"),
@@ -2000,7 +2001,7 @@ impl RawSuiteDevelopApp {
                 }
             });
             }
-            inspector_section_gap_jump(ui, pending_jump == Some("detail"));
+            inspector_section_gap_jump(ui, "detail", pending_jump == Some("detail"));
             let mut hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_detail"),
@@ -2079,7 +2080,7 @@ impl RawSuiteDevelopApp {
                 });
             });
 
-            inspector_section_gap_jump(ui, pending_jump == Some("export"));
+            inspector_section_gap_jump(ui, "export", pending_jump == Some("export"));
             let mut hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_export"),
@@ -2335,33 +2336,62 @@ impl RawSuiteDevelopApp {
         });
             },
         );
+        if pending_jump.is_none() {
+            let detected = ui.data(|d| {
+                d.get_temp::<Vec<(&'static str, f32)>>(section_pos_id)
+                    .and_then(|positions| {
+                        positions
+                            .iter()
+                            .copied()
+                            .rfind(|&(_, top)| top <= viewport_mid_y)
+                            .or_else(|| positions.first().copied())
+                            .map(|(k, _)| k)
+                    })
+            });
+            if let Some(key) = detected {
+                ui.data_mut(|d| d.insert_temp(active_tab_id, key));
+            }
+        }
+        let mut accordion_toggled = false;
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(rail_rect)
                 .layout(egui::Layout::top_down(egui::Align::Center)),
             |ui| {
-                self.render_inspector_tab_strip(
+                accordion_toggled = self.render_inspector_tab_strip(
                     ui,
                     jump_id,
-                    accordion_id,
+                    active_tab_id,
+                    pending_jump,
                     collapse_all_id,
                     accordion_on,
                     full_h,
                 );
             },
         );
+        if accordion_toggled {
+            let next = !accordion_on;
+            self.ui_state.inspector_accordion_mode = next;
+            self.ui_state_dirty = true;
+            if next {
+                ui.data_mut(|d| d.insert_temp(collapse_all_id, true));
+            }
+        }
         ui.allocate_rect(avail_rect, egui::Sense::hover());
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_inspector_tab_strip(
         &self,
         ui: &mut egui::Ui,
         jump_id: egui::Id,
-        accordion_id: egui::Id,
-        collapse_all_id: egui::Id,
+        active_tab_id: egui::Id,
+        pending_jump: Option<&'static str>,
+        _collapse_all_id: egui::Id,
         accordion_on: bool,
         height: f32,
-    ) {
+    ) -> bool {
+        let mut accordion_toggled = false;
         let dev = self
             .selected_layer_index()
             .and_then(|i| match &self.doc.layers[i].kind {
@@ -2403,6 +2433,12 @@ impl RawSuiteDevelopApp {
             || dev.vignette.abs() > 1e-3;
 
         let develop_on = wb_on || light_on || color_on;
+        let active_tab: Option<&'static str> = if let Some(key) = pending_jump {
+            ui.data_mut(|d| d.insert_temp(active_tab_id, key));
+            Some(key)
+        } else {
+            ui.data(|d| d.get_temp::<&'static str>(active_tab_id))
+        };
         let mut tabs: Vec<(&'static str, &str, &str, bool, bool)> = vec![
             // (jump_key, icon_or_short_label, tooltip, is_icon, is_on)
             ("exif", "info", "EXIF / Metadata", true, false),
@@ -2463,11 +2499,7 @@ impl RawSuiteDevelopApp {
                     "Auto-collapse: OFF (click to collapse all & keep one section open)"
                 };
                 if acc_resp.on_hover_text(acc_tip).clicked() {
-                    let next = !accordion_on;
-                    ui.data_mut(|d| d.insert_persisted(accordion_id, next));
-                    if next {
-                        ui.data_mut(|d| d.insert_temp(collapse_all_id, true));
-                    }
+                    accordion_toggled = true;
                 }
                 ui.painter().line_segment(
                     [
@@ -2486,14 +2518,31 @@ impl RawSuiteDevelopApp {
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(26.0, 26.0), egui::Sense::click());
                     let hovered = resp.hovered();
-                    if hovered {
+                    let is_active = active_tab == Some(key);
+                    if is_active {
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(5),
+                            Color32::from_rgba_unmultiplied(37, 99, 235, 95),
+                        );
+                        ui.painter().rect_filled(
+                            egui::Rect::from_min_max(
+                                egui::pos2(rect.left() - 2.0, rect.top() + 4.0),
+                                egui::pos2(rect.left() + 0.5, rect.bottom() - 4.0),
+                            ),
+                            CornerRadius::same(1),
+                            Color32::from_rgb(59, 130, 246),
+                        );
+                    } else if hovered {
                         ui.painter().rect_filled(
                             rect,
                             CornerRadius::same(5),
                             Color32::from_rgba_unmultiplied(255, 255, 255, 24),
                         );
                     }
-                    let tint = if is_on {
+                    let tint = if is_active {
+                        Color32::WHITE
+                    } else if is_on {
                         Color32::from_rgb(241, 245, 249)
                     } else if hovered {
                         Color32::from_rgb(226, 232, 240)
@@ -2526,12 +2575,16 @@ impl RawSuiteDevelopApp {
                         tooltip.to_string()
                     };
                     if resp.on_hover_text(tip).clicked() {
-                        ui.data_mut(|d| d.insert_temp(jump_id, key));
+                        ui.data_mut(|d| {
+                            d.insert_temp(jump_id, key);
+                            d.insert_temp(active_tab_id, key);
+                        });
                     }
                 }
                     });
             },
         );
+        accordion_toggled
     }
 
     fn next_layer_id(&self) -> u64 {
@@ -4907,12 +4960,17 @@ fn render_ai_mask_selector(
     changed
 }
 
-fn inspector_section_gap_jump(ui: &mut egui::Ui, scroll_here: bool) {
+fn inspector_section_gap_jump(ui: &mut egui::Ui, key: &'static str, scroll_here: bool) {
     ui.add_space(10.0);
     let sep = ui.separator();
     ui.add_space(6.0);
+    let section_pos_id = egui::Id::unique("rawsuite_inspector_section_positions");
+    ui.data_mut(|d| {
+        let positions = d.get_temp_mut_or_default::<Vec<(&'static str, f32)>>(section_pos_id);
+        positions.push((key, sep.rect.top()));
+    });
     if scroll_here {
-        sep.scroll_to_me(Some(egui::Align::TOP));
+        sep.scroll_to_me(Some(egui::Align::Center));
     }
 }
 

@@ -1298,6 +1298,8 @@ pub struct UiState {
     pub ai_sharpen_open: bool,
     #[serde(default)]
     pub ai_lens_blur_open: bool,
+    #[serde(default)]
+    pub inspector_accordion_mode: bool,
     #[serde(default = "default_true")]
     pub masks_open: bool,
     #[serde(default = "default_true")]
@@ -1381,6 +1383,7 @@ impl Default for UiState {
             ai_denoise_open: false,
             ai_sharpen_open: false,
             ai_lens_blur_open: false,
+            inspector_accordion_mode: false,
             masks_open: true,
             layers_open: true,
             curve_open: true,
