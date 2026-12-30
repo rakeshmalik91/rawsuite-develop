@@ -876,8 +876,20 @@ impl RawSuiteDevelopApp {
                 }
             }
             self.thumb_textures.remove(&res.out_path);
-            if let Ok(canon) = res.out_path.canonicalize() {
-                self.thumb_textures.remove(&canon);
+            self.proxy_cache.pop(&res.out_path);
+            let out_canon = res.out_path.canonicalize().ok();
+            if let Some(canon) = &out_canon {
+                self.thumb_textures.remove(canon);
+                self.proxy_cache.pop(canon);
+            }
+            if let Some(active_path) = self.loaded.as_ref().map(|l| l.path.clone()) {
+                let same_file = active_path == res.out_path
+                    || out_canon
+                        .as_ref()
+                        .is_some_and(|c| active_path.canonicalize().ok().as_ref() == Some(c));
+                if same_file {
+                    self.request_decode(active_path, false);
+                }
             }
             self.thumb_generation.fetch_add(1, Ordering::SeqCst);
             self.last_folder_watch = Instant::now() - Duration::from_secs(10);

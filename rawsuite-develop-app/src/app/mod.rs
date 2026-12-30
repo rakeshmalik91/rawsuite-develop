@@ -1909,9 +1909,13 @@ impl RawSuiteDevelopApp {
 
     pub(super) fn refresh_current_folder(&mut self) {
         self.thumb_textures.clear();
+        self.proxy_cache.clear();
         self.thumb_generation.fetch_add(1, Ordering::SeqCst);
         self.folder_watch_in_flight = false;
         self.trigger_folder_watch_scan();
+        if let Some(active_path) = self.loaded.as_ref().map(|l| l.path.clone()) {
+            self.request_decode(active_path, false);
+        }
         self.show_toast("Refreshing folder & thumbnails...", false);
     }
 
@@ -6523,8 +6527,12 @@ impl eframe::App for RawSuiteDevelopApp {
 
         if let Some(toast) = &self.toast {
             if Instant::now() < toast.expires_at {
+                let max_w = (ctx.content_rect().width() - 64.0).clamp(240.0, 760.0);
                 egui::Area::new(egui::Id::unique("rawsuite_develop_toast"))
+                    .order(egui::Order::Tooltip)
+                    .interactable(false)
                     .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 48.0))
+                    .default_width(max_w)
                     .show(&ctx, |ui| {
                         let bg = if toast.is_error {
                             Color32::from_rgb(130, 30, 30)
@@ -6536,7 +6544,13 @@ impl eframe::App for RawSuiteDevelopApp {
                             .corner_radius(CornerRadius::same(6))
                             .inner_margin(egui::Margin::symmetric(14, 7))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(&toast.message).color(Color32::WHITE));
+                                ui.set_max_width(max_w);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&toast.message).color(Color32::WHITE),
+                                    )
+                                    .extend(),
+                                );
                             });
                     });
             } else {
