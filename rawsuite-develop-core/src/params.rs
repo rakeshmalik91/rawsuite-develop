@@ -690,11 +690,21 @@ fn default_segmentation_feather() -> f32 {
 pub const AI_LENS_BLUR_AUTO_MODEL_ID: &str = "auto";
 pub const AI_LENS_BLUR_MODEL_ID: &str =
     "onnx-community/depth-anything-v2-small@4472b7362082ad9968fee890ca0f1e5aca36b93d";
+pub const AI_LENS_BLUR_V2_BASE_MODEL_ID: &str =
+    "onnx-community/depth-anything-v2-base@dd4557d492cd7b563738ac8d9ccff9094620983c";
+pub const AI_LENS_BLUR_V3_BASE_MODEL_ID: &str =
+    "SpatialHub/depth-anything-3-onnx@da3_base";
+pub const AI_LENS_BLUR_DEPTH_PRO_MODEL_ID: &str =
+    "onnx-community/DepthPro-ONNX@feefb662b967b477367485dc4f133aeecd638ba4";
 
 pub fn is_supported_ai_lens_blur_model_id(model_id: &str) -> bool {
     matches!(
         model_id,
-        AI_LENS_BLUR_AUTO_MODEL_ID | AI_LENS_BLUR_MODEL_ID
+        AI_LENS_BLUR_AUTO_MODEL_ID
+            | AI_LENS_BLUR_MODEL_ID
+            | AI_LENS_BLUR_V2_BASE_MODEL_ID
+            | AI_LENS_BLUR_V3_BASE_MODEL_ID
+            | AI_LENS_BLUR_DEPTH_PRO_MODEL_ID
     )
 }
 
@@ -735,7 +745,7 @@ impl Default for AiLensBlurParams {
             focal_range: 0.12,
             bokeh_boost: 25.0,
             focus_point: None,
-            model_id: AI_LENS_BLUR_MODEL_ID.to_string(),
+            model_id: AI_LENS_BLUR_V2_BASE_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: Vec::new(),
             mask_opacities: HashMap::new(),

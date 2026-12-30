@@ -1,0 +1,12 @@
+Depth Anything V2 Base (ONNX FP16) — Third-Party Notice
+======================================================
+
+File: depth-anything-v2-base.onnx
+Source: https://huggingface.co/onnx-community/depth-anything-v2-base
+Pinned revision: dd4557d492cd7b563738ac8d9ccff9094620983c
+SHA-256: 822e6c12f36cd46753dcf229ce87199310533de2d533a527756b8ef30a76d158
+License: Creative Commons Attribution-NonCommercial 4.0 International (CC-BY-NC-4.0; see DEPTH-ANYTHING-V2-BASE-LICENSE.txt)
+Upstream: https://github.com/DepthAnything/Depth-Anything-V2
+
+NOTE: Depth Anything V2 Base weights are licensed for non-commercial use under
+CC-BY-NC-4.0 (unlike V2 Small and V3 Base, which are Apache-2.0).

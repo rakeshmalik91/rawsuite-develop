@@ -2522,7 +2522,7 @@ impl RawSuiteDevelopApp {
             generation,
             path,
             raw,
-            proxy_max_edge: 1024,
+            proxy_max_edge: 1536,
             target,
             allow_directml: self.has_hardware_gpu,
             cancel,

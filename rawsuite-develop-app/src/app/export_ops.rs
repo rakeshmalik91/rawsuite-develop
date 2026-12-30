@@ -513,7 +513,7 @@ impl RawSuiteDevelopApp {
                                     } else {
                                         use rayon::prelude::*;
                                         let (src_w, src_h, lin_rgb) =
-                                            raw.build_linear_proxy_rgb(1024);
+                                            raw.build_linear_proxy_rgb(1536);
                                         let white =
                                             rawsuite_develop_ai::compute_exposure_white_point(
                                                 &lin_rgb,
@@ -531,12 +531,17 @@ impl RawSuiteDevelopApp {
                                                 (s * 255.0).round().clamp(0.0, 255.0) as u8
                                             })
                                             .collect();
+                                        let kind =
+                                            rawsuite_develop_ai::DepthModelKind::from_model_id(
+                                                &lb_layers[0].1.model_id,
+                                            );
                                         let model_path = ai_worker::resolve_ai_model_path(
-                                            rawsuite_develop_ai::DEPTH_MODEL_FILE,
+                                            kind.filename(),
                                             "AI Depth",
                                         )?;
-                                        rawsuite_develop_ai::estimate_depth_srgb_rgb8(
+                                        rawsuite_develop_ai::estimate_depth_for_kind_srgb_rgb8(
                                             &model_path,
+                                            kind,
                                             &srgb_u8,
                                             src_w,
                                             src_h,

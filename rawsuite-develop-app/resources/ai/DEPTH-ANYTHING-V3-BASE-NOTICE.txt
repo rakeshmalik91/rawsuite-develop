@@ -1,0 +1,10 @@
+Depth Anything V3 Base (ONNX) — Third-Party Notice
+==================================================
+
+Files: da3_base.onnx, da3_base.onnx.data
+Source: https://huggingface.co/SpatialHub/depth-anything-3-onnx
+Pinned revision: 73d6b657c529cc2ef6ee516a41fac296632732f9
+SHA-256 (da3_base.onnx): fcc31ec5cfff47f3c679afc4e07928fcaf7967f4a9f8b281dba28f1eac816d44
+SHA-256 (da3_base.onnx.data): 8bbad9abd77467e2e4102c34786d238205635a29c2b26e5b72eeaf3582413a0c
+License: Apache-2.0 (see MODEL-LICENSE-APACHE-2.0.txt)
+Upstream: https://github.com/ByteDance-Seed/depth-anything-3

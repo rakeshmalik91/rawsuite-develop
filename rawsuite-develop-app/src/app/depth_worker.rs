@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Instant, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use rawsuite_develop_ai::{DEPTH_MODEL_FILE, DepthMap, estimate_depth_srgb_rgb8};
+use rawsuite_develop_ai::{DepthMap, DepthModelKind, estimate_depth_for_kind_srgb_rgb8};
 use rawsuite_develop_io::RawImage;
 
 pub(super) enum Request {
@@ -57,7 +57,7 @@ fn linear_proxy_to_srgb_u8(rgb: &[f32]) -> Vec<u8> {
         .collect()
 }
 
-const DEPTH_CACHE_MAGIC: &[u8; 4] = b"RSD1";
+const DEPTH_CACHE_MAGIC: &[u8; 4] = b"RSD2";
 
 fn depth_cache_path(path: &Path, model_id: &str, proxy_max_edge: u32) -> Option<PathBuf> {
     let meta = std::fs::metadata(path).ok()?;
@@ -155,10 +155,12 @@ pub(super) fn spawn_worker(
                     }
                     let (src_w, src_h, lin_rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
                     let srgb_u8 = linear_proxy_to_srgb_u8(&lin_rgb);
+                    let kind = DepthModelKind::from_model_id(&model_id);
                     let model_path =
-                        super::ai_worker::resolve_ai_model_path(DEPTH_MODEL_FILE, "AI Depth")?;
-                    let depth = estimate_depth_srgb_rgb8(
+                        super::ai_worker::resolve_ai_model_path(kind.filename(), "AI Depth")?;
+                    let depth = estimate_depth_for_kind_srgb_rgb8(
                         &model_path,
+                        kind,
                         &srgb_u8,
                         src_w,
                         src_h,

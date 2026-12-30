@@ -1586,37 +1586,67 @@ impl RawSuiteDevelopApp {
                                 lb.model_id.clone(),
                                 lb.focus_point,
                             ),
-                            _ => (0.0, 0.25, 0.12, 25.0, rawsuite_develop_core::AI_LENS_BLUR_AUTO_MODEL_ID.to_string(), None),
+                            _ => (0.0, 0.25, 0.12, 25.0, rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID.to_string(), None),
                         };
 
-                    // Model selector
-                    let model_label = "Depth Anything V2 Small";
+                    // Model selector (no Auto mode — pick exact depth model)
+                    let model_label = match model_id.as_str() {
+                        rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID => {
+                            "Depth Anything V2 Small"
+                        }
+                        rawsuite_develop_core::AI_LENS_BLUR_V3_BASE_MODEL_ID => {
+                            "Depth Anything V3 Base"
+                        }
+                        rawsuite_develop_core::AI_LENS_BLUR_DEPTH_PRO_MODEL_ID => {
+                            "Apple Depth Pro (Q4F16)"
+                        }
+                        _ => "Depth Anything V2 Base",
+                    };
+                    let mut switched_depth_model: Option<String> = None;
                     ui.horizontal(|ui| {
                         ui.label("Model:");
                         egui::ComboBox::from_id_salt("ai_lens_blur_model_cb")
                             .selected_text(model_label)
                             .width(210.0)
                             .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_value(
-                                        &mut model_id,
-                                        rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID.to_string(),
+                                for (id, name) in [
+                                    (
+                                        rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID,
                                         "Depth Anything V2 Small",
-                                    )
-                                    .changed()
-                                {
-                                    if let EditLayerKind::AiLensBlur(lb) =
-                                        &mut self.doc.layers[idx].kind
+                                    ),
+                                    (
+                                        rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID,
+                                        "Depth Anything V2 Base",
+                                    ),
+                                    (
+                                        rawsuite_develop_core::AI_LENS_BLUR_V3_BASE_MODEL_ID,
+                                        "Depth Anything V3 Base",
+                                    ),
+                                    (
+                                        rawsuite_develop_core::AI_LENS_BLUR_DEPTH_PRO_MODEL_ID,
+                                        "Apple Depth Pro (Q4F16)",
+                                    ),
+                                ] {
+                                    if ui
+                                        .selectable_value(&mut model_id, id.to_string(), name)
+                                        .changed()
                                     {
-                                        lb.model_id = model_id.clone();
+                                        switched_depth_model = Some(model_id.clone());
                                     }
-                                    self.mark_dirty_and_push_history_labeled(
-                                        None,
-                                        Some("AI Lens Blur Model"),
-                                    );
                                 }
                             });
                     });
+                    if let Some(new_model_id) = switched_depth_model {
+                        if let EditLayerKind::AiLensBlur(lb) = &mut self.doc.layers[idx].kind {
+                            lb.model_id = new_model_id.clone();
+                        }
+                        self.depth_error = None;
+                        self.request_depth_estimation(new_model_id, false);
+                        self.mark_dirty_and_push_history_labeled(
+                            None,
+                            Some("AI Lens Blur Model"),
+                        );
+                    }
 
                     let mut changed = false;
                     let mut group = None;
@@ -2207,7 +2237,7 @@ impl RawSuiteDevelopApp {
         let masks = mask_ids.unwrap_or_default();
         let lb = rawsuite_develop_core::AiLensBlurParams {
             enabled,
-            model_id: rawsuite_develop_core::AI_LENS_BLUR_AUTO_MODEL_ID.to_string(),
+            model_id: rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID.to_string(),
             mask_id: None,
             mask_ids: masks.clone(),
             ..Default::default()
@@ -2315,7 +2345,7 @@ impl RawSuiteDevelopApp {
                 let idx = self.add_ai_lens_blur_layer(None, true);
                 let model_id = match &self.doc.layers[idx].kind {
                     EditLayerKind::AiLensBlur(lb) => lb.model_id.clone(),
-                    _ => rawsuite_develop_core::AI_LENS_BLUR_AUTO_MODEL_ID.to_string(),
+                    _ => rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID.to_string(),
                 };
                 self.request_depth_estimation(model_id, false);
                 self.sync_legacy_from_layers();

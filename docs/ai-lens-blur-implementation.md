@@ -20,26 +20,34 @@ This document describes the technical implementation of **AI Lens Blur** (depth-
 
 ---
 
-## 2. Bundled Model, Checksum & License
+## 2. Bundled Models, Checksums & Licenses
 
-| Model | Model ID (Pinned) | File | SHA-256 | License |
-|---|---|---|---|---|
-| **Depth Anything V2 Small (FP16)** | `onnx-community/depth-anything-v2-small@4472b7362082ad9968fee890ca0f1e5aca36b93d` | `depth-anything-v2-small.onnx` | `2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04` | Apache-2.0 (`MODEL-LICENSE-APACHE-2.0.txt`, `DEPTH-ANYTHING-V2-NOTICE.txt`) |
+All depth models live under `rawsuite-develop-app/resources/ai/`, are tracked by **Git LFS** (`*.onnx` and `*.onnx.data` in `.gitattributes`), and are verified by SHA-256 before session creation (including external `.data` weights for `DA3 Base`). Switching models evicts the previous depth session on the same execution provider to avoid piling up DirectML VRAM arenas. No runtime downloads occur.
 
-The model lives under `rawsuite-develop-app/resources/ai/`, is tracked by **Git LFS**, and is verified by SHA-256 before session creation. No runtime downloads occur.
+| Model | File(s) | Size | SHA-256 | Input Schema / Norm | Output | License |
+|---|---|---:|---|---|---|---|
+| **Depth Anything V2 Small (FP16)** | `depth-anything-v2-small.onnx` | 47.3 MB | `2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04` | `[1, 3, H, W]` dynamic ×14 (`728` long edge), ImageNet | Disparity (inverted) | Apache-2.0 (`MODEL-LICENSE-APACHE-2.0.txt`, `DEPTH-ANYTHING-V2-NOTICE.txt`) |
+| **Depth Anything V2 Base (FP16)** *(default)* | `depth-anything-v2-base.onnx` | 185.6 MB | `822e6c12f36cd46753dcf229ce87199310533de2d533a527756b8ef30a76d158` | `[1, 3, H, W]` dynamic ×14 (`728` long edge), ImageNet | Disparity (inverted) | CC-BY-NC-4.0 (`DEPTH-ANYTHING-V2-BASE-LICENSE.txt`, `DEPTH-ANYTHING-V2-BASE-NOTICE.txt`) |
+| **Depth Anything V3 Base** | `da3_base.onnx` + `da3_base.onnx.data` | 509.8 MB | `.onnx`: `fcc31ec5cfff47f3c679afc4e07928fcaf7967f4a9f8b281dba28f1eac816d44`<br>`.data`: `8bbad9abd77467e2e4102c34786d238205635a29c2b26e5b72eeaf3582413a0c` | `[1, 1, 3, H, W]` + identity `extrinsics_in` + pinhole `intrinsics_in`, ImageNet | Depth (lower = near) | Apache-2.0 (`MODEL-LICENSE-APACHE-2.0.txt`, `DEPTH-ANYTHING-V3-BASE-NOTICE.txt`) |
+| **Apple Depth Pro (Q4F16)** | `depth-pro-q4f16.onnx` | 572.5 MB | `714842d1e17986a6ae6bac18a7c66bd6e041aa88acf714e7b494a206cce5c2dc` | `[1, 3, 1536, 1536]`, `[-1, 1]` | Metric depth (lower = near) | Apple AMLR (`DEPTH-PRO-LICENSE.txt`, `DEPTH-PRO-NOTICE.txt`) |
+
+> [!WARNING]
+> **Package Size & License Note:** Bundling all 4 depth models brings `resources/ai/` to **`3,025.4 MB` (`2.95 GB`)** and the uncompressed release package to **`~3,055 MB` (`2.98 GB`)**, which exceeds GitHub Releases' **2 GiB single-asset limit**. Consider trimming to the best model(s) or splitting optional models into a separate downloadable pack before publishing a release. Note also that `Depth Anything V2 Base` (**CC-BY-NC-4.0**) and `Apple Depth Pro` (**Apple AMLR**) carry non-commercial restrictions.
 
 ---
 
 ## 3. Depth Estimation Pipeline
 
 1. **Disk Cache Check:** `depth_worker.rs` checks `~/.rawsuite-develop/cache/depth/<hash>.rsd` (header magic `RSD1` + `width: u32` + `height: u32` + raw `u8` depth payload), keyed by source filename, file size, modified timestamp, `model_id`, and `proxy_max_edge`. Cache hits load in **`~5 ms`**.
-2. **Proxy & Exposure Normalization:** On a cache miss, a `1024 px` linear proxy is built (`raw.build_linear_proxy_rgb(1024)`) and normalized using the `99.5th` percentile white-point (`compute_exposure_white_point`) before `rayon`-parallelized linear-to-sRGB `u8` conversion. This prevents specular highlights from crushing dark feather/foliage edges.
-3. **ONNX Inference:** Input is resized to `518 × 518` (`37 × 14`) with ImageNet mean/std normalization and run through `depth-anything-v2-small.onnx` (DirectML GPU preferred, CPU fallback).
-4. **Disparity Normalization & Edge Refinement:**
+2. **Proxy & Exposure Normalization:** On a cache miss, a `1536 px` linear proxy is built (`raw.build_linear_proxy_rgb(1536)`) and normalized using the `99.5th` percentile white-point (`compute_exposure_white_point`) before `rayon`-parallelized linear-to-sRGB `u8` conversion. This prevents specular highlights from crushing dark feather/foliage edges.
+3. **ONNX Inference:** Input is scaled to a dynamic **`728 px` long edge** preserving aspect ratio with both dimensions rounded to multiples of `14` (e.g., `728 × 490` for 3:2 RAWs), normalized with ImageNet mean/std, and run through `depth-anything-v2-small.onnx` (DirectML GPU preferred, CPU fallback).
+4. **Disparity Normalization & Two-Pass Edge Refinement:**
    - Raw disparity output is normalized and inverted to `[0.0, 1.0]` `f32` depth (`0` = closest, `1` = farthest).
    - Depth is kept in `f32` through bilinear upsampling back to the proxy resolution `(out_w, out_h)`.
-   - The shared He et al. **3×3 RGB color-covariance Guided Filter** (`guided_refine_mask_color`, `r = clamp(max(out_w, out_h) / 256, 3, 6)`, `eps = 5e-4`) snaps soft model depth boundaries to sharp image edges (e.g., feathers, hair, foliage).
-   - Final values are quantized to `u8` (`0` = near, `255` = far) and saved to the disk cache.
+   - A **two-pass** He et al. **3×3 RGB color-covariance Guided Filter** (`guided_refine_mask_color`, `O(N)` separable sliding window) refines the depth map:
+     - **Coarse pass:** `r = clamp(max(out_w, out_h) / 36, 16, 36)`, `eps = 1e-3` — collapses wide ~28 px ViT patch halos onto the subject silhouette.
+     - **Fine pass:** `r = clamp(max(out_w, out_h) / 256, 4, 6)`, `eps = 1e-4` — snaps onto crisp feathers, fur, and foliage micro-edges.
+   - Final values are quantized to `u8` (`0` = near, `255` = far) and saved to the disk cache (key hashes `proxy_max_edge`, so `1536 px` entries do not collide with legacy `1024 px` entries).
 
 ---
 

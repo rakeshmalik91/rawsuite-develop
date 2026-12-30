@@ -1,0 +1,12 @@
+Apple Depth Pro (ONNX Q4F16) — Third-Party Notice
+=================================================
+
+File: depth-pro-q4f16.onnx
+Source: https://huggingface.co/onnx-community/DepthPro-ONNX
+Pinned revision: feefb662b967b477367485dc4f133aeecd638ba4
+SHA-256: 714842d1e17986a6ae6bac18a7c66bd6e041aa88acf714e7b494a206cce5c2dc
+License: Apple Machine Learning Research License Agreement (AMLR; see DEPTH-PRO-LICENSE.txt)
+Upstream: https://github.com/apple/ml-depth-pro
+
+NOTE: Apple Depth Pro weights are provided under the Apple Machine Learning
+Research License Agreement (non-commercial / research terms).

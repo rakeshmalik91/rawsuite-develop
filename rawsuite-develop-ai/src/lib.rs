@@ -119,7 +119,11 @@ pub(crate) fn onnxruntime_lib_path(model_path: &Path) -> PathBuf {
 }
 
 pub use depth::{
-    DEPTH_MODEL_FILE, DEPTH_MODEL_ID, DEPTH_MODEL_SHA256, DepthMap, estimate_depth_srgb_rgb8,
+    DEPTH_MODEL_FILE, DEPTH_MODEL_ID, DEPTH_MODEL_SHA256, DEPTH_PRO_MODEL_FILE,
+    DEPTH_PRO_MODEL_SHA256, DEPTH_V2_BASE_MODEL_FILE, DEPTH_V2_BASE_MODEL_SHA256,
+    DEPTH_V3_BASE_DATA_FILE, DEPTH_V3_BASE_DATA_SHA256, DEPTH_V3_BASE_MODEL_FILE,
+    DEPTH_V3_BASE_MODEL_SHA256, DepthMap, DepthModelKind, estimate_depth_for_kind_srgb_rgb8,
+    estimate_depth_srgb_rgb8,
 };
 pub use segment::{
     SEGMENTATION_DECODER_FILE, SEGMENTATION_ENCODER_FILE, SEGMENTATION_MODEL_ID,
