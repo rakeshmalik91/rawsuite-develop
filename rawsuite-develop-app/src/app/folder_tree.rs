@@ -331,7 +331,7 @@ impl RawSuiteDevelopApp {
         norm
     }
 
-    fn enqueue_dir_info(&mut self, dir: &Path, ctx: &egui::Context) {
+    pub(super) fn enqueue_dir_info(&mut self, dir: &Path, ctx: &egui::Context) {
         if self.dir_tree_pending.contains(dir) {
             return;
         }
@@ -541,8 +541,15 @@ impl RawSuiteDevelopApp {
             None => (Vec::new(), 0, false),
         };
         let has_children = !is_loaded || !children.is_empty();
-        let display_label = if photo_count > 0 {
-            format!("{label} ({photo_count})")
+        let effective_count = if photo_count > 0 {
+            photo_count
+        } else if is_current {
+            self.filmstrip.len()
+        } else {
+            0
+        };
+        let display_label = if effective_count > 0 {
+            format!("{label} ({effective_count})")
         } else {
             label
         };
