@@ -684,6 +684,7 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn render_left_drawer(&mut self, ui: &mut egui::Ui) {
+        let drawer_bottom_y = ui.available_rect_before_wrap().bottom();
         let scroll_area =
             egui::ScrollArea::vertical().wheel_scroll_multiplier(Vec2::new(1.0, 10.0));
         scroll_area.show(ui, |ui| {
@@ -832,10 +833,11 @@ impl RawSuiteDevelopApp {
                 ui.add_space(4.0);
                 let cur_idx = self.history.current_index();
                 let labels = self.history.labels().to_vec();
+                let history_max_h = (drawer_bottom_y - ui.cursor().top() - 8.0).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("br_history_list")
                     .wheel_scroll_multiplier(Vec2::new(1.0, 10.0))
-                    .max_height(150.0)
+                    .max_height(history_max_h)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for (idx, lbl) in labels.iter().enumerate().rev() {

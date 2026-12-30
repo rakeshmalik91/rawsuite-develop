@@ -17,7 +17,9 @@ A fast, non-destructive, scene-referred RAW photo editor written in Rust using `
 
 ## Screenshots
 
-<img src="resources/screenshots/ss-denoise.jpg" alt="RawSuite: Develop AI Denoise & Workspace" width="800" />
+<img src="docs/assets/screenshot.jpg" alt="RawSuite: Develop AI Denoise & Workspace (ISO 64000 before/after)" width="800" />
+
+<img src="docs/assets/screenshot-lensblur.jpg" alt="RawSuite: Develop AI Depth-Aware Lens Blur & Masking (before/after)" width="800" />
 
 ## Dependencies
 

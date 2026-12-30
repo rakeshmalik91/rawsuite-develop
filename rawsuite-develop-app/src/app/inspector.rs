@@ -2227,40 +2227,61 @@ impl RawSuiteDevelopApp {
                     self.show_export_modal = true;
                 }
                 ui.add_space(4.0);
+                let sel_count = self.selected_indices.len();
+                let jpeg_label = if sel_count > 1 {
+                    format!("Quick Export JPEG (92%) ({sel_count})")
+                } else {
+                    "Quick Export JPEG (92%)".to_string()
+                };
                 if ui
                     .add_enabled(
                         has_image,
-                        egui::Button::new("Quick Export JPEG (92%)")
+                        egui::Button::new(jpeg_label)
                             .min_size(Vec2::new(ui.available_width(), 26.0)),
                     )
                     .clicked()
                 {
                     self.export_current_full_res(ExportFormat::Jpeg { quality: 92 });
                 }
+                let png_label = if sel_count > 1 {
+                    format!("Export PNG ({sel_count})")
+                } else {
+                    "Export PNG".to_string()
+                };
                 if ui
                     .add_enabled(
                         has_image,
-                        egui::Button::new("Export PNG")
+                        egui::Button::new(png_label)
                             .min_size(Vec2::new(ui.available_width(), 28.0)),
                     )
                     .clicked()
                 {
                     self.export_current_full_res(ExportFormat::Png);
                 }
+                let tiff_label = if sel_count > 1 {
+                    format!("Export TIFF16 ({sel_count})")
+                } else {
+                    "Export TIFF16".to_string()
+                };
                     if ui
                         .add_enabled(
                             has_image,
-                            egui::Button::new("Export TIFF16")
+                            egui::Button::new(tiff_label)
                                 .min_size(Vec2::new(ui.available_width(), 28.0)),
                         )
                         .clicked()
                     {
                         self.export_current_full_res(ExportFormat::Tiff16);
                     }
+                let dng_label = if sel_count > 1 {
+                    format!("Export DNG ({sel_count})")
+                } else {
+                    "Export DNG".to_string()
+                };
                     if ui
                         .add_enabled(
                             has_image,
-                            egui::Button::new("Export DNG")
+                            egui::Button::new(dng_label)
                                 .min_size(Vec2::new(ui.available_width(), 28.0)),
                         )
                         .clicked()

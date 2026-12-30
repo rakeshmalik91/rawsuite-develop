@@ -953,7 +953,7 @@ pub struct RawSuiteDevelopApp {
     exit_after_export: bool,
     allow_close_with_active_export: bool,
     pending_export_overwrite: Option<(ExportFormat, PathBuf)>,
-    pending_trash_path: Option<PathBuf>,
+    pending_trash_paths: Option<Vec<PathBuf>>,
     pending_delete_mask: Option<(u64, String)>,
     pending_clear_sidecar_path: Option<PathBuf>,
     export_dialog: ExportWindowParams,
@@ -1307,7 +1307,7 @@ impl RawSuiteDevelopApp {
             exit_after_export: false,
             allow_close_with_active_export: false,
             pending_export_overwrite: None,
-            pending_trash_path: None,
+            pending_trash_paths: None,
             pending_delete_mask: None,
             pending_clear_sidecar_path: None,
             export_dialog,
@@ -1903,7 +1903,23 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn request_trash_file(&mut self, path: PathBuf) {
-        self.pending_trash_path = Some(path);
+        let targets = if self.selected_indices.len() > 1 {
+            let selected_paths: Vec<PathBuf> = self
+                .selected_indices
+                .iter()
+                .filter_map(|&idx| self.filmstrip.get(idx).map(|it| it.path.clone()))
+                .collect();
+            if selected_paths.contains(&path) {
+                selected_paths
+            } else {
+                vec![path]
+            }
+        } else {
+            vec![path]
+        };
+        if !targets.is_empty() {
+            self.pending_trash_paths = Some(targets);
+        }
     }
 
     fn confirm_delete_mask(&mut self) {
@@ -2000,46 +2016,89 @@ impl RawSuiteDevelopApp {
     }
 
     fn confirm_trash_file(&mut self) {
-        let Some(path) = self.pending_trash_path.take() else {
+        let Some(paths) = self.pending_trash_paths.take() else {
             return;
         };
-        if let Err(err) = file_ops::trash_file_with_sidecars(&path) {
-            self.show_toast(err, true);
+        if paths.is_empty() {
             return;
         }
-        let filename = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("file")
-            .to_string();
-        self.thumb_textures.remove(&path);
-        if let Ok(canon) = path.canonicalize() {
-            self.thumb_textures.remove(&canon);
-        }
-        let removed_idx = self.filmstrip.iter().position(|it| it.path == path);
-        if let Some(idx) = removed_idx {
-            self.filmstrip.remove(idx);
-            self.ui_state.open_files = self.filmstrip.iter().map(|it| it.path.clone()).collect();
-            self.ui_state_dirty = true;
-            if self.filmstrip.is_empty() {
-                self.selected_idx = None;
-                self.loaded = None;
-                self.free_loaded_egui_textures();
-                self.ui_state.active_file = None;
-                self.invalidate_ai_preview();
-            } else {
-                let next_idx = idx.min(self.filmstrip.len() - 1);
-                if self.selected_idx == Some(idx) {
-                    self.selected_idx = None;
-                    self.select_index(next_idx);
-                } else if let Some(sel) = self.selected_idx
-                    && sel > idx
-                {
-                    self.selected_idx = Some(sel - 1);
+        let total = paths.len();
+        let mut moved_paths: HashSet<PathBuf> = HashSet::new();
+        let mut first_moved_idx: Option<usize> = None;
+        let mut last_err: Option<String> = None;
+        let mut moved_count = 0usize;
+        let mut failed_count = 0usize;
+
+        for path in &paths {
+            match file_ops::trash_file_with_sidecars(path) {
+                Ok(()) => {
+                    moved_count += 1;
+                    self.thumb_textures.remove(path);
+                    if let Ok(canon) = path.canonicalize() {
+                        self.thumb_textures.remove(&canon);
+                    }
+                    if let Some(idx) = self.filmstrip.iter().position(|it| &it.path == path) {
+                        first_moved_idx = Some(first_moved_idx.map_or(idx, |m| m.min(idx)));
+                    }
+                    moved_paths.insert(path.clone());
+                }
+                Err(err) => {
+                    failed_count += 1;
+                    last_err = Some(err);
                 }
             }
         }
-        self.show_toast(format!("Moved {filename} to Trash"), false);
+
+        if moved_count == 0 {
+            if let Some(err) = last_err {
+                self.show_toast(err, true);
+            }
+            return;
+        }
+
+        let active_was_removed = self
+            .selected_idx
+            .and_then(|idx| self.filmstrip.get(idx))
+            .is_some_and(|it| moved_paths.contains(&it.path));
+        self.filmstrip.retain(|it| !moved_paths.contains(&it.path));
+        self.ui_state.open_files = self.filmstrip.iter().map(|it| it.path.clone()).collect();
+        self.ui_state_dirty = true;
+        self.selected_indices.clear();
+
+        if self.filmstrip.is_empty() {
+            self.selected_idx = None;
+            self.loaded = None;
+            self.free_loaded_egui_textures();
+            self.ui_state.active_file = None;
+            self.invalidate_ai_preview();
+        } else if active_was_removed {
+            let next_idx = first_moved_idx
+                .unwrap_or(0)
+                .min(self.filmstrip.len() - 1);
+            self.selected_idx = None;
+            self.selected_indices.insert(next_idx);
+            self.select_index(next_idx);
+        } else if let Some(active_path) = self.loaded.as_ref().map(|l| l.path.clone())
+            && let Some(new_idx) = self.filmstrip.iter().position(|it| it.path == active_path)
+        {
+            self.selected_idx = Some(new_idx);
+            self.selected_indices.insert(new_idx);
+        }
+
+        if total == 1 && failed_count == 0 {
+            let filename = paths[0]
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file");
+            self.show_toast(format!("Moved {filename} to Trash"), false);
+        } else if failed_count > 0 {
+            self.show_toast(
+                format!("Moved {moved_count} of {total} image(s) to Trash ({failed_count} failed)"),
+                true,
+            );
+        } else {
+            self.show_toast(format!("Moved {moved_count} image(s) to Trash"), false);
+        }
     }
 
     fn trigger_folder_watch_scan(&mut self) {
@@ -6243,23 +6302,36 @@ impl eframe::App for RawSuiteDevelopApp {
             }
         }
 
-        if let Some(trash_path) = self.pending_trash_path.clone() {
+        if let Some(trash_paths) = self.pending_trash_paths.clone() {
             let mut open = true;
             let mut confirm = false;
             let mut cancel = false;
-            let name = trash_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("this file");
-            egui::Window::new("Move to Trash")
+            let count = trash_paths.len();
+            let title = if count > 1 {
+                format!("Move {count} Images to Trash")
+            } else {
+                "Move to Trash".to_string()
+            };
+            let prompt = if count > 1 {
+                format!(
+                    "Move {count} selected images (and their sidecars, if any) to the Trash / Recycle Bin?"
+                )
+            } else {
+                let name = trash_paths
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("this file");
+                format!("Move '{name}' (and its sidecars, if any) to the Trash / Recycle Bin?")
+            };
+            egui::Window::new(title)
+                .id(egui::Id::unique("rawsuite_develop_trash_modal"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(&ctx, |ui| {
-                    ui.label(format!(
-                        "Move '{name}' (and its sidecars, if any) to the Trash / Recycle Bin?"
-                    ));
+                    ui.label(prompt);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {
@@ -6287,7 +6359,7 @@ impl eframe::App for RawSuiteDevelopApp {
             if confirm {
                 self.confirm_trash_file();
             } else if cancel || !open {
-                self.pending_trash_path = None;
+                self.pending_trash_paths = None;
             }
         }
 

@@ -8,7 +8,7 @@ impl RawSuiteDevelopApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        if self.pending_trash_path.is_some() {
+        if self.pending_trash_paths.is_some() {
             let mut confirm = false;
             let mut cancel = false;
             ctx.input(|i| {
@@ -21,7 +21,7 @@ impl RawSuiteDevelopApp {
             if confirm {
                 self.confirm_trash_file();
             } else if cancel {
-                self.pending_trash_path = None;
+                self.pending_trash_paths = None;
             }
             return;
         }
@@ -154,7 +154,7 @@ impl RawSuiteDevelopApp {
                     self.show_help_modal = false;
                     self.show_settings_modal = false;
                     self.show_about_modal = false;
-                    self.pending_trash_path = None;
+                    self.pending_trash_paths = None;
                     self.pending_mask_combine = None;
                 }
             }

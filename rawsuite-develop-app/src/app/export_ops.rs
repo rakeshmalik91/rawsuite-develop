@@ -900,6 +900,34 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn export_current_full_res(&mut self, format: ExportFormat) {
+        if self.selected_indices.len() > 1 {
+            let paths: Vec<PathBuf> = self
+                .selected_indices
+                .iter()
+                .filter_map(|&idx| self.filmstrip.get(idx).map(|item| item.path.clone()))
+                .collect();
+            if paths.is_empty() {
+                self.show_toast("No images selected to export", true);
+                return;
+            }
+            let Some(out_dir) = rfd::FileDialog::new()
+                .set_title(format!("Export {} images to folder", paths.len()))
+                .pick_folder()
+            else {
+                return;
+            };
+            let prev_mode = self.export_dialog.target_mode;
+            let prev_dir = self.export_dialog.specific_dir.clone();
+            self.export_dialog.target_mode = ExportTargetDirMode::SpecificFolder;
+            self.export_dialog.specific_dir = out_dir.to_string_lossy().to_string();
+            let queued = self.enqueue_batch_export(format, paths, false);
+            self.export_dialog.target_mode = prev_mode;
+            self.export_dialog.specific_dir = prev_dir;
+            if queued > 0 {
+                self.show_toast(format!("Queued {queued} image(s) for sequential export"), false);
+            }
+            return;
+        }
         let Some(loaded) = &self.loaded else {
             self.show_toast("No image loaded to export", true);
             return;
