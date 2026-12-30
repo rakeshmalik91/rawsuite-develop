@@ -13,9 +13,16 @@ impl RawSuiteDevelopApp {
         if collapse_all {
             ui.data_mut(|d| d.remove::<bool>(collapse_all_id));
         }
-        let pending_jump: Option<&'static str> = ui.data(|d| d.get_temp::<&'static str>(jump_id));
+        let mut pending_jump: Option<&'static str> =
+            ui.data(|d| d.get_temp::<&'static str>(jump_id));
         if pending_jump.is_some() {
             ui.data_mut(|d| d.remove::<&'static str>(jump_id));
+        }
+        if !self.did_initial_inspector_focus && self.loaded.is_some() {
+            self.did_initial_inspector_focus = true;
+            if pending_jump.is_none() {
+                pending_jump = Some(self.initial_inspector_focus_section());
+            }
         }
         let strip_w = 32.0;
         let gap_w = 4.0;
@@ -2399,6 +2406,62 @@ impl RawSuiteDevelopApp {
             }
         }
         ui.allocate_rect(avail_rect, egui::Sense::hover());
+    }
+
+    fn initial_inspector_focus_section(&self) -> &'static str {
+        let dev = self
+            .selected_layer_index()
+            .and_then(|i| match &self.doc.layers[i].kind {
+                EditLayerKind::Develop(d) => Some(d),
+                _ => None,
+            })
+            .unwrap_or(&self.doc.develop);
+        let crop_on = self.doc.crop != CropParams::default();
+        let masks_on = self.doc.masks.iter().any(|m| m.enabled);
+        let wb_on = (dev.white_balance.temperature - 5500.0).abs() > 1.0
+            || dev.white_balance.tint.abs() > 1e-2;
+        let light_on = dev.exposure.abs() > 1e-3
+            || dev.contrast.abs() > 1e-3
+            || dev.highlights.abs() > 1e-3
+            || dev.shadows.abs() > 1e-3
+            || dev.whites.abs() > 1e-3
+            || dev.blacks.abs() > 1e-3;
+        let color_on = dev.saturation.abs() > 1e-3 || dev.vibrance.abs() > 1e-3;
+        let develop_on = wb_on || light_on || color_on;
+        let curve_on = dev.tone_curve != default_tone_curve();
+        let denoise_on = cfg!(feature = "ai-denoise")
+            && self.doc.layers.iter().any(|l| {
+                l.enabled && matches!(&l.kind, EditLayerKind::AiDenoise(ai) if ai.enabled)
+            });
+        let sharpen_on = cfg!(feature = "ai-sharpen")
+            && self.doc.layers.iter().any(|l| {
+                l.enabled && matches!(&l.kind, EditLayerKind::AiSharpen(ai) if ai.enabled)
+            });
+        let lb_on = cfg!(feature = "ai-lens-blur")
+            && self.doc.layers.iter().any(|l| {
+                l.enabled && matches!(&l.kind, EditLayerKind::AiLensBlur(ai) if ai.enabled)
+            });
+        let detail_on = dev.clarity.abs() > 1e-3
+            || dev.dehaze.abs() > 1e-3
+            || dev.texture.abs() > 1e-3
+            || dev.structure.abs() > 1e-3
+            || dev.sharpen.abs() > 1e-3
+            || dev.denoise.abs() > 1e-3
+            || dev.blur.abs() > 1e-3
+            || dev.grain.abs() > 1e-3
+            || dev.color_grain.abs() > 1e-3
+            || dev.vignette.abs() > 1e-3;
+
+        first_active_inspector_section(
+            crop_on,
+            masks_on,
+            develop_on,
+            curve_on,
+            denoise_on,
+            sharpen_on,
+            lb_on,
+            detail_on,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4995,6 +5058,38 @@ fn inspector_section_gap_jump(ui: &mut egui::Ui, key: &'static str, scroll_here:
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn first_active_inspector_section(
+    crop_on: bool,
+    masks_on: bool,
+    develop_on: bool,
+    curve_on: bool,
+    denoise_on: bool,
+    sharpen_on: bool,
+    lb_on: bool,
+    detail_on: bool,
+) -> &'static str {
+    if crop_on {
+        "crop"
+    } else if masks_on {
+        "masks"
+    } else if develop_on {
+        "develop"
+    } else if curve_on {
+        "curve"
+    } else if denoise_on {
+        "ai_denoise"
+    } else if sharpen_on {
+        "ai_sharpen"
+    } else if lb_on {
+        "ai_lens_blur"
+    } else if detail_on {
+        "detail"
+    } else {
+        "develop"
+    }
+}
+
 fn section_header_label(ui: &mut egui::Ui, title: &str) -> egui::Response {
     ui.label(RichText::new(title).strong().size(14.5))
 }
@@ -5305,5 +5400,25 @@ mod tests {
         // Move to very end (insert_at == len).
         assert!(super::move_layer_to_slot(&mut items, 0, 4));
         assert_eq!(items, vec!["b", "c", "a", "d"]);
+    }
+
+    #[test]
+    fn first_active_inspector_section_defaults_to_develop_and_picks_first_on() {
+        assert_eq!(
+            super::first_active_inspector_section(false, false, false, false, false, false, false, false),
+            "develop"
+        );
+        assert_eq!(
+            super::first_active_inspector_section(false, false, false, false, true, true, false, false),
+            "ai_denoise"
+        );
+        assert_eq!(
+            super::first_active_inspector_section(false, false, false, false, false, false, true, true),
+            "ai_lens_blur"
+        );
+        assert_eq!(
+            super::first_active_inspector_section(true, true, true, true, true, true, true, true),
+            "crop"
+        );
     }
 }

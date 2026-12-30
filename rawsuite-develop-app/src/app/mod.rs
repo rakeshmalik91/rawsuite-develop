@@ -787,6 +787,7 @@ pub struct RawSuiteDevelopApp {
     settings: AppSettings,
     ui_state: UiState,
     ui_state_dirty: bool,
+    did_initial_inspector_focus: bool,
     last_ui_save: Instant,
 
     // Folder & filmstrip (active tab + multi-tab list)
@@ -1162,6 +1163,7 @@ impl RawSuiteDevelopApp {
             update_available: None,
             ui_state,
             ui_state_dirty: false,
+            did_initial_inspector_focus: false,
             last_ui_save: Instant::now(),
             tabs: vec![FolderTab::new(1, None)],
             active_tab_idx: 0,
