@@ -1140,9 +1140,175 @@ pub(super) fn resolve_ai_model_path(model_file: &str, label: &str) -> Result<Pat
         })
 }
 
+/// Cached snapshot of which bundled AI models are present on disk.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AiModelAvailability {
+    pub ivme_denoise: bool,
+    pub scunet_gan: bool,
+    pub scunet_psnr: bool,
+    pub nafnet_sidd: bool,
+    pub nafnet_gopro_sharpen: bool,
+    pub nafnet_reds_sharpen: bool,
+    pub restormer_defocus: bool,
+    pub restormer_motion: bool,
+    pub depth_v2_small: bool,
+    pub depth_v2_base: bool,
+    pub depth_v3_base: bool,
+    pub depth_pro: bool,
+    pub mobile_sam: bool,
+    pub semantic_ade20k: bool,
+    pub upscale_swin2sr: bool,
+}
+
+impl AiModelAvailability {
+    fn detect() -> Self {
+        let has = |file: &str| resolve_ai_model_path(file, "").is_ok();
+        let has_da3 = resolve_ai_model_path(rawsuite_develop_ai::DEPTH_V3_BASE_MODEL_FILE, "")
+            .ok()
+            .is_some_and(|p| {
+                p.parent()
+                    .map(|dir| dir.join(rawsuite_develop_ai::DEPTH_V3_BASE_DATA_FILE).is_file())
+                    .unwrap_or(false)
+            });
+        let has_sam = has(rawsuite_develop_ai::SEGMENTATION_ENCODER_FILE)
+            && has(rawsuite_develop_ai::SEGMENTATION_DECODER_FILE);
+        Self {
+            ivme_denoise: has(rawsuite_develop_ai::MODEL_FILE),
+            scunet_gan: has(rawsuite_develop_ai::SCUNET_GAN_MODEL_FILE),
+            scunet_psnr: has(rawsuite_develop_ai::SCUNET_PSNR_MODEL_FILE),
+            nafnet_sidd: has(rawsuite_develop_ai::NAFNET_SIDD_MODEL_FILE),
+            nafnet_gopro_sharpen: has(rawsuite_develop_ai::SHARPEN_MODEL_FILE),
+            nafnet_reds_sharpen: has(rawsuite_develop_ai::NAFNET_REDS_MODEL_FILE),
+            restormer_defocus: has(rawsuite_develop_ai::RESTORMER_DEFOCUS_MODEL_FILE),
+            restormer_motion: has(rawsuite_develop_ai::RESTORMER_MOTION_MODEL_FILE),
+            depth_v2_small: has(rawsuite_develop_ai::DEPTH_MODEL_FILE),
+            depth_v2_base: has(rawsuite_develop_ai::DEPTH_V2_BASE_MODEL_FILE),
+            depth_v3_base: has_da3,
+            depth_pro: has(rawsuite_develop_ai::DEPTH_PRO_MODEL_FILE),
+            mobile_sam: has_sam,
+            semantic_ade20k: has(rawsuite_develop_ai::SEMANTIC_MODEL_FILE),
+            upscale_swin2sr: has(rawsuite_develop_ai::UPSCALE_MODEL_FILE),
+        }
+    }
+
+    pub(super) fn denoise_model_available(&self, model_id: &str) -> bool {
+        match model_id {
+            rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID => self.scunet_gan,
+            rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID => self.scunet_psnr,
+            rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => self.nafnet_sidd,
+            _ => self.ivme_denoise,
+        }
+    }
+
+    pub(super) fn any_denoise_model(&self) -> bool {
+        self.ivme_denoise || self.scunet_gan || self.scunet_psnr || self.nafnet_sidd
+    }
+
+    pub(super) fn first_available_denoise_model_id(&self) -> Option<&'static str> {
+        if self.scunet_gan {
+            Some(rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID)
+        } else if self.ivme_denoise {
+            Some(rawsuite_develop_core::AI_DENOISE_MODEL_ID)
+        } else if self.nafnet_sidd {
+            Some(rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID)
+        } else if self.scunet_psnr {
+            Some(rawsuite_develop_core::AI_DENOISE_SCUNET_PSNR_MODEL_ID)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn sharpen_model_available(&self, model_id: &str) -> bool {
+        match model_id {
+            rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => true,
+            rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => self.nafnet_reds_sharpen,
+            rawsuite_develop_core::AI_SHARPEN_RESTORMER_DEFOCUS_MODEL_ID => self.restormer_defocus,
+            rawsuite_develop_core::AI_SHARPEN_RESTORMER_MOTION_MODEL_ID => self.restormer_motion,
+            rawsuite_develop_core::AI_SHARPEN_SCUNET_GAN_MODEL_ID => self.scunet_gan,
+            _ => self.nafnet_gopro_sharpen,
+        }
+    }
+
+    pub(super) fn depth_model_available(&self, model_id: &str) -> bool {
+        match model_id {
+            rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID => self.depth_v2_small,
+            rawsuite_develop_core::AI_LENS_BLUR_V3_BASE_MODEL_ID => self.depth_v3_base,
+            rawsuite_develop_core::AI_LENS_BLUR_DEPTH_PRO_MODEL_ID => self.depth_pro,
+            _ => self.depth_v2_base,
+        }
+    }
+
+    pub(super) fn any_depth_model(&self) -> bool {
+        self.depth_v2_small || self.depth_v2_base || self.depth_v3_base || self.depth_pro
+    }
+
+    pub(super) fn first_available_depth_model_id(&self) -> Option<&'static str> {
+        if self.depth_v2_base {
+            Some(rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID)
+        } else if self.depth_v2_small {
+            Some(rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID)
+        } else if self.depth_v3_base {
+            Some(rawsuite_develop_core::AI_LENS_BLUR_V3_BASE_MODEL_ID)
+        } else if self.depth_pro {
+            Some(rawsuite_develop_core::AI_LENS_BLUR_DEPTH_PRO_MODEL_ID)
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) fn model_availability() -> &'static AiModelAvailability {
+    static AVAILABILITY: std::sync::OnceLock<AiModelAvailability> = std::sync::OnceLock::new();
+    AVAILABILITY.get_or_init(AiModelAvailability::detect)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_availability_fallbacks_handle_missing_models() {
+        let none = AiModelAvailability {
+            ivme_denoise: false,
+            scunet_gan: false,
+            scunet_psnr: false,
+            nafnet_sidd: false,
+            nafnet_gopro_sharpen: false,
+            nafnet_reds_sharpen: false,
+            restormer_defocus: false,
+            restormer_motion: false,
+            depth_v2_small: false,
+            depth_v2_base: false,
+            depth_v3_base: false,
+            depth_pro: false,
+            mobile_sam: false,
+            semantic_ade20k: false,
+            upscale_swin2sr: false,
+        };
+        assert!(!none.any_denoise_model());
+        assert_eq!(none.first_available_denoise_model_id(), None);
+        assert!(!none.any_depth_model());
+        assert_eq!(none.first_available_depth_model_id(), None);
+        // Fast Deconvolution requires no ONNX model file.
+        assert!(none.sharpen_model_available(rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID));
+        assert!(!none.sharpen_model_available(rawsuite_develop_core::AI_SHARPEN_MODEL_ID));
+
+        let partial = AiModelAvailability {
+            nafnet_sidd: true,
+            depth_v2_small: true,
+            ..none
+        };
+        assert!(partial.any_denoise_model());
+        assert_eq!(
+            partial.first_available_denoise_model_id(),
+            Some(rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID)
+        );
+        assert!(partial.any_depth_model());
+        assert_eq!(
+            partial.first_available_depth_model_id(),
+            Some(rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID)
+        );
+    }
 
     #[test]
     fn preview_region_contains_handles_zoom_in_and_out() {

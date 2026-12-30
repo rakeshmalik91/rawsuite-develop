@@ -12,9 +12,17 @@ $zipName = 'rawsuite-develop-v' + $ver + '-win64.zip'
 $zipPath = Join-Path $dist $zipName
 $checksumPath = Join-Path $dist 'checksums.txt'
 
+$aiStage = Join-Path $dist 'ai-stage'
+$configPath = Join-Path $repo 'release-config.yml'
+$configTool = Join-Path $repo 'scripts\release_config.py'
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw 'python not found in PATH (required for release-config.yml).' }
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+if (Test-Path $aiStage) { Remove-Item $aiStage -Recurse -Force }
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'resources\ai') | Out-Null
+
+python $configTool --config $configPath --platform windows stage --repo $repo --out $aiStage
+if ($LASTEXITCODE -ne 0) { throw 'Failed to stage AI assets from release-config.yml' }
 
 $exe = Join-Path $repo 'target\release\rawsuite-develop.exe'
 $cli = Join-Path $repo 'target\release\rawsuite-develop-cli.exe'
@@ -25,8 +33,10 @@ Copy-Item $exe $stage
 Copy-Item $cli $stage
 Copy-Item (Join-Path $repo 'packaging\README.md') (Join-Path $stage 'README.md')
 Copy-Item (Join-Path $repo 'LICENSE') $stage
-$aiDir = Join-Path $repo 'rawsuite-develop-app\resources\ai'
-Copy-Item (Join-Path $aiDir '*') (Join-Path $stage 'resources\ai\')
+$stagedAiFiles = @(Get-ChildItem -Path $aiStage -File)
+if ($stagedAiFiles.Count -gt 0) {
+    Copy-Item (Join-Path $aiStage '*') (Join-Path $stage 'resources\ai\')
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Fastest, $false)
@@ -79,19 +89,25 @@ if ($env:PKG_NO_MSI -ne '1') {
         $ver4 = ($p[0..2] -join '.')
         $msiDir = New-Item -ItemType Directory -Force -Path (Join-Path $dist 'msi')
         $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj'
+        $aiWxs = Join-Path $msiDir 'ai-files.wxs'
+        $aiWixobj = Join-Path $msiDir 'ai-files.wixobj'
+        python $configTool wix-ai-fragment --ai-dir $aiStage --out $aiWxs
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to generate WiX AI fragment' }
         $candleArgs = @(
             '-nologo', '-arch', 'x64',
             ('-dProductVersion=' + $ver4),
             ('-dReleaseVersion=' + $ver),
             ('-dBinDir=' + (Join-Path $repo 'target\release')),
-            ('-dAiDir=' + (Join-Path $repo 'rawsuite-develop-app\resources\ai')),
+            ('-dAiDir=' + $aiStage),
             ('-dRepoDir=' + $repo),
             ('-dLicenseRtf=' + (Join-Path $repo 'installer\license.rtf'))
         )
         $ErrorActionPreference = 'Continue'
         & $candle @candleArgs -o $wixobj (Join-Path $repo 'installer\rawsuite-develop.wxs')
-        if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed' }
-        & $light -nologo -ext WixUIExtension -o $msiPath $wixobj
+        if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed (main)' }
+        & $candle @candleArgs -o $aiWixobj $aiWxs
+        if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed (ai fragment)' }
+        & $light -nologo -ext WixUIExtension -o $msiPath $wixobj $aiWixobj
         if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' }
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'installer\sign-msi.ps1') -MsiPath $msiPath
         if ($LASTEXITCODE -ne 0) { throw 'MSI signing failed' }
@@ -101,6 +117,7 @@ if ($env:PKG_NO_MSI -ne '1') {
         Write-Host ('Packaged MSI: ' + $msiPath)
     }
 }
+if (Test-Path $aiStage) { Remove-Item $aiStage -Recurse -Force }
 
 if ($env:PKG_NO_PUBLISH -ne '1') {
     $gh = Get-Command gh -ErrorAction SilentlyContinue

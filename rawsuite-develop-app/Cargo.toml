@@ -8,6 +8,14 @@ license = "MIT"
 name = "rawsuite-develop"
 path = "src/main.rs"
 
+[features]
+default = ["ai-denoise", "ai-sharpen", "ai-lens-blur", "ai-masking", "ai-upscale"]
+ai-denoise = []
+ai-sharpen = []
+ai-lens-blur = []
+ai-masking = []
+ai-upscale = []
+
 [dependencies]
 rawsuite-develop-core = { path = "../rawsuite-develop-core" }
 rawsuite-develop-io = { path = "../rawsuite-develop-io" }

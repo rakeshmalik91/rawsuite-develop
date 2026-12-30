@@ -58,7 +58,10 @@ impl RawSuiteDevelopApp {
             source_path,
             out_path_buf,
             overwrite_existing: true,
-            ai_upscale_2x: self.export_dialog.ai_upscale_2x && !matches!(format, ExportFormat::Dng),
+            ai_upscale_2x: cfg!(feature = "ai-upscale")
+                && ai_worker::model_availability().upscale_swin2sr
+                && self.export_dialog.ai_upscale_2x
+                && !matches!(format, ExportFormat::Dng),
             use_gpu_for_ai: self.has_hardware_gpu && self.settings.use_gpu_for_ai,
             ai_steps,
             layers,
@@ -487,17 +490,25 @@ impl RawSuiteDevelopApp {
                                         apply_masked_rgba8(&rendered.rgba8, &local.rgba8, &coverage)
                                             .map_err(|error| error.to_string())?;
                                 }
-                                let lb_layers: Vec<(&EditLayer, &rawsuite_develop_core::AiLensBlurParams)> = layers
-                                    .iter()
-                                    .filter_map(|l| match &l.kind {
-                                        EditLayerKind::AiLensBlur(lb)
-                                            if l.enabled && lb.enabled && lb.amount > 0.0 =>
-                                        {
-                                            Some((l, lb))
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect();
+                                let lb_layers: Vec<(&EditLayer, &rawsuite_develop_core::AiLensBlurParams)> = if cfg!(feature = "ai-lens-blur") {
+                                    layers
+                                        .iter()
+                                        .filter_map(|l| match &l.kind {
+                                            EditLayerKind::AiLensBlur(lb)
+                                                if l.enabled
+                                                    && lb.enabled
+                                                    && lb.amount > 0.0
+                                                    && ai_worker::model_availability()
+                                                        .depth_model_available(&lb.model_id) =>
+                                            {
+                                                Some((l, lb))
+                                            }
+                                            _ => None,
+                                        })
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                };
                                 if !lb_layers.is_empty() {
                                     let _ai_guard = ai_mutex.lock().ok();
                                     if let Ok(mut prog) = export_progress.lock() {
@@ -1088,7 +1099,9 @@ impl RawSuiteDevelopApp {
                 source_path,
                 out_path_buf,
                 overwrite_existing,
-                ai_upscale_2x: self.export_dialog.ai_upscale_2x
+                ai_upscale_2x: cfg!(feature = "ai-upscale")
+                    && ai_worker::model_availability().upscale_swin2sr
+                    && self.export_dialog.ai_upscale_2x
                     && !matches!(format, ExportFormat::Dng),
                 use_gpu_for_ai: self.has_hardware_gpu && self.settings.use_gpu_for_ai,
                 ai_steps,

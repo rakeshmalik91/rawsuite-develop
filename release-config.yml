@@ -1,0 +1,46 @@
+# Release configuration for RawSuite: Develop
+# Controls which features and bundled AI models are included in local releases
+# (package-release.bat) and GitHub Actions (.github/workflows/release.yml).
+#
+# Set any entry to `false` to exclude it from the release build/package.
+# Unchecked features are hidden cleanly at build time and ignored if referenced
+# by existing sidecars. Unchecked models are omitted from the package (along with
+# their exclusive license/notice files) and hidden/disabled gracefully at runtime.
+
+features:
+  # AI Denoise section, layer, and denoising models
+  ai_denoise: true
+  # AI Sharpen section, layer, and sharpening/deblur models (Fast Deconvolution requires no model)
+  ai_sharpen: true
+  # AI Depth-Aware Lens Blur section, layer, and depth estimation models
+  ai_lens_blur: true
+  # AI Masking tools: point-prompted AI Select (MobileSAM) and Detect Subject/Sky/Background (UPerNet)
+  ai_masking: true
+  # AI Upscale 2x option in Export (Swin2SR)
+  ai_upscale: true
+
+models:
+  # --- AI Denoise (~814 MB total) ---
+  ivme-denoise-v1: true            # ~11.2 MB  (Apache-2.0) - Built-in IVME denoise
+  scunet-gan: true                 # ~159.5 MB (Apache-2.0 / MIT) - Shared by Denoise & Sharpen
+  scunet-psnr: true                # ~159.5 MB (Apache-2.0 / MIT) - Low/base ISO denoise
+  nafnet-sidd-width64: true        # ~446.1 MB (MIT / BasicSR Apache-2.0) - SIDD denoise
+
+  # --- AI Sharpen (~555 MB exclusive; scunet-gan is shared above) ---
+  deblurring-nafnet-2025may: true  # ~87.5 MB  (MIT / BasicSR Apache-2.0) - GoPro deblur
+  nafnet-reds-width64: true        # ~262.6 MB (MIT / BasicSR Apache-2.0) - REDS sharpen
+  restormer-defocus: true          # ~102.2 MB (MIT) - Defocus deblur
+  restormer-motion: true           # ~102.2 MB (MIT) - Motion deblur
+
+  # --- AI Lens Blur / Depth (~1,312 MB total) ---
+  depth-anything-v2-small: true    # ~47.3 MB  (Apache-2.0) - Fast FP16 depth
+  depth-anything-v2-base: true     # ~185.6 MB (CC-BY-NC-4.0) - Default FP16 depth
+  da3_base: false                  # ~509.8 MB (Apache-2.0) - Depth Anything V3 Base (da3_base.onnx + .data)
+  depth-pro-q4f16: false           # ~572.5 MB (Apple AMLR) - Apple Depth Pro Q4F16
+
+  # --- AI Masking (~355 MB total) ---
+  mobile-sam: true                 # ~42.6 MB  (Apache-2.0) - AI Select encoder + decoder
+  upernet-ade20k-swin-small: true  # ~312.2 MB (MIT) - Detect Subject/Sky/Background
+
+  # --- AI Upscale (~7.7 MB) ---
+  swin2sr-lightweight-x2: true     # ~7.7 MB   (Apache-2.0) - Export 2x upscale

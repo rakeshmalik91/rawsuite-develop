@@ -3,9 +3,9 @@
   RawSuite: Develop installer (WiX v3). Built by package-release.bat via candle/light.exe.
   Per-user install (no elevation). Registry integration is feature-scoped so it can be
   toggled in the installer UI (and again later from the app settings).
-  NOTE: the AI resources component lists every file currently in
-  rawsuite-develop-app\resources\ai. Regenerate/extend this list when AI
-  asset files are added or removed, or they will be missing from the MSI.
+  NOTE: the AiResources component is generated dynamically from the staged AI
+  directory (controlled by release-config.yml) by scripts/release_config.py
+  wix-ai-fragment and passed to candle.exe alongside this file.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="RawSuite: Develop" Language="1033" Version="$(var.ProductVersion)" Manufacturer="RawSuite" UpgradeCode="{4D9F59FD-86E4-434D-A145-303F3C1E6933}">
@@ -80,40 +80,6 @@
       <Component Id="DesktopShortcutIcon" Guid="{FF014DE7-9AB5-4D4A-A90C-7AC5E80F9C2B}" Win64="yes">
         <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="RawSuiteDevelop" Target="[APPLICATIONFOLDER]rawsuite-develop.exe" WorkingDirectory="APPLICATIONFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="DesktopShortcutInstalled" Type="string" Value="1" KeyPath="yes" />
-      </Component>
-    </DirectoryRef>
-
-    <DirectoryRef Id="AiDir">
-      <Component Id="AiResources" Guid="{B052F0FC-BB30-4FDD-A6DE-C84A6641E61B}" Win64="yes">
-        <RegistryValue Root="HKCU" Key="Software\RawSuiteDevelop" Name="AiInstalled" Type="string" Value="1" KeyPath="yes" />
-        <File Id="AiFile00" Name="MOBILE-SAM-LICENSE.txt" Source="$(var.AiDir)\MOBILE-SAM-LICENSE.txt" Checksum="yes" />
-        <File Id="AiFile01" Name="MODEL-LICENSE-APACHE-2.0.txt" Source="$(var.AiDir)\MODEL-LICENSE-APACHE-2.0.txt" Checksum="yes" />
-        <File Id="AiFile02" Name="MODEL-NOTICE.txt" Source="$(var.AiDir)\MODEL-NOTICE.txt" Checksum="yes" />
-        <File Id="AiFile03" Name="NAFNET-DEBLUR-LICENSE.txt" Source="$(var.AiDir)\NAFNET-DEBLUR-LICENSE.txt" Checksum="yes" />
-        <File Id="AiFile04" Name="NAFNET-REDS-SIDD-NOTICE.txt" Source="$(var.AiDir)\NAFNET-REDS-SIDD-NOTICE.txt" Checksum="yes" />
-        <File Id="AiFile05" Name="ONNXRUNTIME-LICENSE.txt" Source="$(var.AiDir)\ONNXRUNTIME-LICENSE.txt" Checksum="yes" />
-        <File Id="AiFile06" Name="ONNXRUNTIME-THIRD-PARTY-NOTICES.txt" Source="$(var.AiDir)\ONNXRUNTIME-THIRD-PARTY-NOTICES.txt" Checksum="yes" />
-        <File Id="AiFile07" Name="RESTORMER-LICENSE.txt" Source="$(var.AiDir)\RESTORMER-LICENSE.txt" Checksum="yes" />
-        <File Id="AiFile08" Name="SCUNET-NOTICE.txt" Source="$(var.AiDir)\SCUNET-NOTICE.txt" Checksum="yes" />
-        <File Id="AiFile09" Name="UPERNET-ADE20K-LICENSE.txt" Source="$(var.AiDir)\UPERNET-ADE20K-LICENSE.txt" Checksum="yes" />
-        <File Id="AiFile10" Name="UPERNET-ADE20K-NOTICE.txt" Source="$(var.AiDir)\UPERNET-ADE20K-NOTICE.txt" Checksum="yes" />
-        <File Id="AiFile11" Name="deblurring-nafnet-2025may.onnx" Source="$(var.AiDir)\deblurring-nafnet-2025may.onnx" Checksum="yes" />
-        <File Id="AiFile12" Name="ivme-denoise-v1.onnx" Source="$(var.AiDir)\ivme-denoise-v1.onnx" Checksum="yes" />
-        <File Id="AiFile13" Name="mobile-sam-decoder.onnx" Source="$(var.AiDir)\mobile-sam-decoder.onnx" Checksum="yes" />
-        <File Id="AiFile14" Name="mobile-sam-encoder.onnx" Source="$(var.AiDir)\mobile-sam-encoder.onnx" Checksum="yes" />
-        <File Id="AiFile15" Name="nafnet-reds-width64.onnx" Source="$(var.AiDir)\nafnet-reds-width64.onnx" Checksum="yes" />
-        <File Id="AiFile16" Name="nafnet-sidd-width64.onnx" Source="$(var.AiDir)\nafnet-sidd-width64.onnx" Checksum="yes" />
-        <File Id="AiFile17" Name="onnxruntime.dll" Source="$(var.AiDir)\onnxruntime.dll" Checksum="yes" />
-        <File Id="AiFile18" Name="onnxruntime_providers_shared.dll" Source="$(var.AiDir)\onnxruntime_providers_shared.dll" Checksum="yes" />
-        <File Id="AiFile19" Name="restormer-defocus.onnx" Source="$(var.AiDir)\restormer-defocus.onnx" Checksum="yes" />
-        <File Id="AiFile20" Name="restormer-motion.onnx" Source="$(var.AiDir)\restormer-motion.onnx" Checksum="yes" />
-        <File Id="AiFile21" Name="scunet-gan.onnx" Source="$(var.AiDir)\scunet-gan.onnx" Checksum="yes" />
-        <File Id="AiFile22" Name="scunet-psnr.onnx" Source="$(var.AiDir)\scunet-psnr.onnx" Checksum="yes" />
-        <File Id="AiFile23" Name="upernet-ade20k-swin-small.onnx" Source="$(var.AiDir)\upernet-ade20k-swin-small.onnx" Checksum="yes" />
-        <File Id="AiFile24" Name="swin2sr-lightweight-x2.onnx" Source="$(var.AiDir)\swin2sr-lightweight-x2.onnx" Checksum="yes" />
-        <File Id="AiFile25" Name="SWIN2SR-NOTICE.txt" Source="$(var.AiDir)\SWIN2SR-NOTICE.txt" Checksum="yes" />
-        <RemoveFolder Id="RemoveAiDirFolder" Directory="AiDir" On="uninstall" />
-        <RemoveFolder Id="RemoveResourcesDirFolder" Directory="ResourcesDir" On="uninstall" />
       </Component>
     </DirectoryRef>
 

@@ -48,12 +48,31 @@ if "%SKIP_BUILD%"=="0" (
         for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy.MM.dd"') do set "BUILD_REL_VER=%%i"
     )
     set "RAWSUITE_VERSION=%BUILD_REL_VER%"
+    where python >nul 2>&1
+    if errorlevel 1 (
+        echo [ERROR] python not found in PATH. Required to read release-config.yml.
+        exit /b 1
+    )
+    set "APP_FEATURES="
+    for /f "delims=" %%f in ('python "%REPO_DIR%\scripts\release_config.py" --config "%REPO_DIR%\release-config.yml" --platform windows env --format cargo-features') do set "APP_FEATURES=%%f"
     echo ============================================
     echo  Building RawSuite: Develop ^(release %BUILD_REL_VER%^)
+    echo  Config: release-config.yml
+    echo  App features: %APP_FEATURES%
     echo ============================================
-    "%CARGO_BIN%" build --release --workspace --manifest-path "%REPO_DIR%\Cargo.toml"
+    python "%REPO_DIR%\scripts\release_config.py" --config "%REPO_DIR%\release-config.yml" --platform windows summary --repo "%REPO_DIR%"
+    if defined APP_FEATURES (
+        "%CARGO_BIN%" build --release --manifest-path "%REPO_DIR%\Cargo.toml" -p rawsuite-develop-app --no-default-features --features "%APP_FEATURES%"
+    ) else (
+        "%CARGO_BIN%" build --release --manifest-path "%REPO_DIR%\Cargo.toml" -p rawsuite-develop-app --no-default-features
+    )
     if errorlevel 1 (
-        echo [ERROR] Release build failed.
+        echo [ERROR] App release build failed.
+        exit /b 1
+    )
+    "%CARGO_BIN%" build --release --manifest-path "%REPO_DIR%\Cargo.toml" -p rawsuite-develop-cli
+    if errorlevel 1 (
+        echo [ERROR] CLI release build failed.
         exit /b 1
     )
 )

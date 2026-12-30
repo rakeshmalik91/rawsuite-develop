@@ -35,14 +35,23 @@ env:
 
 jobs:
   resolve:
-    name: Resolve version
+    name: Resolve version & release config
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       draft: ${{ steps.meta.outputs.draft }}
+      cargo_features: ${{ steps.cfg.outputs.cargo_features }}
+      has_any_ai: ${{ steps.cfg.outputs.has_any_ai }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          lfs: false
+          sparse-checkout: |
+            release-config.yml
+            scripts/release_config.py
+
       - name: Determine release version
         id: meta
         shell: bash
@@ -73,6 +82,13 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           echo "draft=$draft" >> "$GITHUB_OUTPUT"
+
+      - name: Read release-config.yml
+        id: cfg
+        shell: bash
+        run: |
+          python3 scripts/release_config.py --config release-config.yml summary
+          python3 scripts/release_config.py --config release-config.yml env --format github >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify (clippy + tests)
@@ -289,7 +305,7 @@ jobs:
 
       - name: Cache ONNX Runtime shared library
         id: ort-cache
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && needs.resolve.outputs.has_any_ai == 'true'
         uses: actions/cache@v5
         with:
           path: |
@@ -298,7 +314,7 @@ jobs:
           key: ort-${{ runner.os }}-1.24.1
 
       - name: Install ONNX Runtime shared library (Linux)
-        if: runner.os == 'Linux' && steps.ort-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && needs.resolve.outputs.has_any_ai == 'true' && steps.ort-cache.outputs.cache-hit != 'true'
         working-directory: rawsuite-develop
         run: |
           mkdir -p rawsuite-develop-app/resources/ai
@@ -308,7 +324,7 @@ jobs:
           rm -rf /tmp/ort.tgz /tmp/onnxruntime-linux-x64-1.24.1
 
       - name: Install ONNX Runtime shared library (macOS)
-        if: runner.os == 'macOS' && steps.ort-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'macOS' && needs.resolve.outputs.has_any_ai == 'true' && steps.ort-cache.outputs.cache-hit != 'true'
         working-directory: rawsuite-develop
         run: |
           mkdir -p rawsuite-develop-app/resources/ai
@@ -327,9 +343,18 @@ jobs:
 
       - name: Build release binaries
         working-directory: rawsuite-develop
+        shell: bash
         env:
           RAWSUITE_VERSION: ${{ needs.resolve.outputs.version }}
-        run: cargo build --release --locked --target ${{ matrix.target }} -p rawsuite-develop-app -p rawsuite-develop-cli
+          APP_FEATURES: ${{ needs.resolve.outputs.cargo_features }}
+        run: |
+          set -euo pipefail
+          if [ -n "$APP_FEATURES" ]; then
+            cargo build --release --locked --target "${{ matrix.target }}" -p rawsuite-develop-app --no-default-features --features "$APP_FEATURES"
+          else
+            cargo build --release --locked --target "${{ matrix.target }}" -p rawsuite-develop-app --no-default-features
+          fi
+          cargo build --release --locked --target "${{ matrix.target }}" -p rawsuite-develop-cli
 
       - name: Package and upload Windows ZIP and MSI
         if: runner.os == 'Windows'
@@ -346,9 +371,12 @@ jobs:
           $tag = $env:TAG
           $binDir = Join-Path $PWD "target\$($env:TARGET)\release"
           $dist = Join-Path $PWD 'dist'
-          $aiDir = Join-Path $PWD 'rawsuite-develop-app\resources\ai'
+          $aiDir = Join-Path $dist 'ai-stage'
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           $checksumFile = Join-Path $dist 'checksums-win64.txt'
+
+          python scripts\release_config.py --config release-config.yml --platform windows stage --repo $PWD --out $aiDir
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to stage AI assets from release-config.yml' }
 
           $zipStage = Join-Path $dist 'zip-stage'
           New-Item -ItemType Directory -Force -Path $zipStage | Out-Null
@@ -358,7 +386,10 @@ jobs:
           Copy-Item (Join-Path $PWD 'LICENSE') (Join-Path $zipStage 'LICENSE')
           $stageAi = Join-Path $zipStage 'resources\ai'
           New-Item -ItemType Directory -Force -Path $stageAi | Out-Null
-          Copy-Item (Join-Path $aiDir '*') $stageAi -Recurse
+          $stagedAiFiles = @(Get-ChildItem -Path $aiDir -File)
+          if ($stagedAiFiles.Count -gt 0) {
+            Copy-Item (Join-Path $aiDir '*') $stageAi -Recurse
+          }
 
           $zipName = "rawsuite-develop-v$ver-win64.zip"
           $zipPath = Join-Path $dist $zipName
@@ -392,6 +423,10 @@ jobs:
           $msiDir = Join-Path $dist 'msi'
           New-Item -ItemType Directory -Force -Path $msiDir | Out-Null
           $wixobj = Join-Path $msiDir 'rawsuite-develop.wixobj'
+          $aiWxs = Join-Path $msiDir 'ai-files.wxs'
+          $aiWixobj = Join-Path $msiDir 'ai-files.wixobj'
+          python scripts\release_config.py wix-ai-fragment --ai-dir $aiDir --out $aiWxs
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to generate WiX AI fragment' }
           $msiName = "rawsuite-develop-v$ver-win64.msi"
           $msiPath = Join-Path $dist $msiName
           & (Join-Path $wixCache 'candle.exe') -nologo -arch x64 `
@@ -402,8 +437,12 @@ jobs:
             "-dRepoDir=$PWD" `
             "-dLicenseRtf=$(Join-Path $PWD 'installer\license.rtf')" `
             -o $wixobj (Join-Path $PWD 'installer\rawsuite-develop.wxs')
-          if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed' }
-          & (Join-Path $wixCache 'light.exe') -nologo -ext WixUIExtension -o $msiPath $wixobj
+          if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed (main)' }
+          & (Join-Path $wixCache 'candle.exe') -nologo -arch x64 `
+            "-dAiDir=$aiDir" `
+            -o $aiWixobj $aiWxs
+          if ($LASTEXITCODE -ne 0) { throw 'WiX candle failed (ai fragment)' }
+          & (Join-Path $wixCache 'light.exe') -nologo -ext WixUIExtension -o $msiPath $wixobj $aiWixobj
           if ($LASTEXITCODE -ne 0) { throw 'WiX light failed' }
 
           $msiHash = (Get-FileHash $msiPath -Algorithm SHA256).Hash.ToLower()
@@ -412,6 +451,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "gh release upload failed for $msiName" }
           Remove-Item $msiPath -Force
           Remove-Item $msiDir -Recurse -Force
+          Remove-Item $aiDir -Recurse -Force
 
       - name: Package and upload Linux tar.gz, deb, and AppImage
         if: runner.os == 'Linux'
@@ -427,9 +467,10 @@ jobs:
           VER="$VER"
           TAG="$TAG"
           BIN_DIR="$PWD/target/$TARGET/release"
-          AI_DIR="$PWD/rawsuite-develop-app/resources/ai"
           DIST="$PWD/dist"
+          AI_DIR="$DIST/ai-stage"
           mkdir -p "$DIST"
+          python3 scripts/release_config.py --config release-config.yml --platform linux stage --repo "$PWD" --out "$AI_DIR" --hardlink
           CHECKSUM_FILE="$DIST/checksums-linux-x64.txt"
           : > "$CHECKSUM_FILE"
 
@@ -535,9 +576,10 @@ jobs:
           VER="$VER"
           TAG="$TAG"
           BIN_DIR="$PWD/target/$TARGET/release"
-          AI_DIR="$PWD/rawsuite-develop-app/resources/ai"
           DIST="$PWD/dist"
+          AI_DIR="$DIST/ai-stage"
           mkdir -p "$DIST"
+          python3 scripts/release_config.py --config release-config.yml --platform macos stage --repo "$PWD" --out "$AI_DIR"
           CHECKSUM_FILE="$DIST/checksums-macos-arm64.txt"
           : > "$CHECKSUM_FILE"
 

@@ -1040,6 +1040,7 @@ impl RawSuiteDevelopApp {
             hdr_curve.body(|ui| {
                 self.render_tone_curve_editor(ui);
             });
+            if cfg!(feature = "ai-denoise") {
             let ai_denoise_layers: Vec<(usize, u64, String, bool)> = self
                 .doc
                 .layers
@@ -1249,8 +1250,10 @@ impl RawSuiteDevelopApp {
                     })
                     .unwrap_or_else(|| self.settings.ai_denoise_model_id.clone());
                 ui.horizontal(|ui| {
+                    let avail = ai_worker::model_availability();
                     ui.label("Model:");
-                    let denoise_label = match active_denoise_model_id.as_str() {
+                    let denoise_available = avail.denoise_model_available(&active_denoise_model_id);
+                    let denoise_base_label = match active_denoise_model_id.as_str() {
                         rawsuite_develop_core::AI_DENOISE_NAFNET_SIDD_MODEL_ID => {
                             "NAFNet SIDD (Low-Light / High ISO)"
                         }
@@ -1262,10 +1265,18 @@ impl RawSuiteDevelopApp {
                         }
                         _ => "Ivme Denoise v1 (DirectML)",
                     };
+                    let denoise_label = if !avail.any_denoise_model() {
+                        "No models installed".to_string()
+                    } else if denoise_available {
+                        denoise_base_label.to_string()
+                    } else {
+                        format!("{denoise_base_label} (not installed)")
+                    };
                     let mut model_changed = false;
                     egui::ComboBox::from_id_salt("inspector_ai_denoise_model")
                         .selected_text(denoise_label)
                         .show_ui(ui, |ui| {
+                            let mut any_shown = false;
                             for (id, label) in [
                                 (
                                     rawsuite_develop_core::AI_DENOISE_SCUNET_GAN_MODEL_ID,
@@ -1284,6 +1295,10 @@ impl RawSuiteDevelopApp {
                                     "SCUNet PSNR (Blind)",
                                 ),
                             ] {
+                                if !avail.denoise_model_available(id) {
+                                    continue;
+                                }
+                                any_shown = true;
                                 if ui
                                     .selectable_value(
                                         &mut active_denoise_model_id,
@@ -1294,6 +1309,9 @@ impl RawSuiteDevelopApp {
                                 {
                                     model_changed = true;
                                 }
+                            }
+                            if !any_shown {
+                                ui.label(RichText::new("No AI denoise models included in this build").weak().size(11.0));
                             }
                         });
                     if model_changed {
@@ -1338,6 +1356,8 @@ impl RawSuiteDevelopApp {
 
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Denoise");
             });
+            }
+            if cfg!(feature = "ai-sharpen") {
             let ai_sharpen_layers: Vec<(usize, u64, String, bool)> = self
                 .doc
                 .layers
@@ -1445,10 +1465,14 @@ impl RawSuiteDevelopApp {
                         .clicked()
                         && let Some(loaded) = &self.loaded
                     {
+                        let has_active_denoise = cfg!(feature = "ai-denoise")
+                            && self.doc.layers.iter().any(|l| {
+                                matches!(&l.kind, EditLayerKind::AiDenoise(ai) if l.enabled && ai.enabled)
+                            });
                         let rec = super::ai_auto::recommend_auto_sharpen(
                             &loaded.raw,
                             &self.doc.crop,
-                            active_denoise_count > 0,
+                            has_active_denoise,
                         );
                         let idx =
                             target_sharpen_idx.unwrap_or_else(|| self.add_ai_sharpen_layer(None, true));
@@ -1556,8 +1580,10 @@ impl RawSuiteDevelopApp {
                     })
                     .unwrap_or_else(|| self.settings.ai_sharpen_model_id.clone());
                 ui.horizontal(|ui| {
+                    let avail = ai_worker::model_availability();
                     ui.label("Model:");
-                    let sharpen_label = match active_sharpen_model_id.as_str() {
+                    let sharpen_available = avail.sharpen_model_available(&active_sharpen_model_id);
+                    let sharpen_base_label = match active_sharpen_model_id.as_str() {
                         rawsuite_develop_core::AI_SHARPEN_FAST_MODEL_ID => "Fast Deconvolution",
                         rawsuite_develop_core::AI_SHARPEN_REDS_MODEL_ID => {
                             "NAFNet REDS (Motion)"
@@ -1572,6 +1598,11 @@ impl RawSuiteDevelopApp {
                             "SCUNet GAN (Legacy)"
                         }
                         _ => "NAFNet Deblur (GoPro)",
+                    };
+                    let sharpen_label = if sharpen_available {
+                        sharpen_base_label.to_string()
+                    } else {
+                        format!("{sharpen_base_label} (not installed)")
                     };
                     let mut model_changed = false;
                     egui::ComboBox::from_id_salt("inspector_ai_sharpen_model")
@@ -1599,6 +1630,9 @@ impl RawSuiteDevelopApp {
                                     "Restormer Motion (Heavy Blur)",
                                 ),
                             ] {
+                                if !avail.sharpen_model_available(id) {
+                                    continue;
+                                }
                                 if ui
                                     .selectable_value(
                                         &mut active_sharpen_model_id,
@@ -1653,6 +1687,8 @@ impl RawSuiteDevelopApp {
 
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Sharpen");
             });
+            }
+            if cfg!(feature = "ai-lens-blur") {
             let ai_lens_blur_layers: Vec<(usize, u64, String, bool)> = self
                 .doc
                 .layers
@@ -1768,7 +1804,9 @@ impl RawSuiteDevelopApp {
                         };
 
                     // Model selector (no Auto mode — pick exact depth model)
-                    let model_label = match model_id.as_str() {
+                    let avail = ai_worker::model_availability();
+                    let depth_available = avail.depth_model_available(&model_id);
+                    let model_base_label = match model_id.as_str() {
                         rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID => {
                             "Depth Anything V2 Small"
                         }
@@ -1780,6 +1818,13 @@ impl RawSuiteDevelopApp {
                         }
                         _ => "Depth Anything V2 Base",
                     };
+                    let model_label = if !avail.any_depth_model() {
+                        "No depth models installed".to_string()
+                    } else if depth_available {
+                        model_base_label.to_string()
+                    } else {
+                        format!("{model_base_label} (not installed)")
+                    };
                     let mut switched_depth_model: Option<String> = None;
                     ui.horizontal(|ui| {
                         ui.label("Model:");
@@ -1787,6 +1832,7 @@ impl RawSuiteDevelopApp {
                             .selected_text(model_label)
                             .width(210.0)
                             .show_ui(ui, |ui| {
+                                let mut any_shown = false;
                                 for (id, name) in [
                                     (
                                         rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID,
@@ -1805,12 +1851,19 @@ impl RawSuiteDevelopApp {
                                         "Apple Depth Pro (Q4F16)",
                                     ),
                                 ] {
+                                    if !avail.depth_model_available(id) {
+                                        continue;
+                                    }
+                                    any_shown = true;
                                     if ui
                                         .selectable_value(&mut model_id, id.to_string(), name)
                                         .changed()
                                     {
                                         switched_depth_model = Some(model_id.clone());
                                     }
+                                }
+                                if !any_shown {
+                                    ui.label(RichText::new("No depth models included in this build").weak().size(11.0));
                                 }
                             });
                     });
@@ -1946,6 +1999,7 @@ impl RawSuiteDevelopApp {
                     self.request_depth_estimation(model_id, force);
                 }
             });
+            }
             inspector_section_gap_jump(ui, pending_jump == Some("detail"));
             let mut hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
@@ -2104,36 +2158,48 @@ impl RawSuiteDevelopApp {
                     });
                     ui.add_space(4.0);
                 }
-                let upscale_limit_err = self.loaded.as_ref().and_then(|loaded| {
-                    let (cw, ch) = match &self.doc.crop.region {
-                        Some(r) => (
-                            ((loaded.raw.width as f32 * r.width).round() as u32).max(1),
-                            ((loaded.raw.height as f32 * r.height).round() as u32).max(1),
-                        ),
-                        None => (loaded.raw.width, loaded.raw.height),
-                    };
-                    rawsuite_develop_ai::validate_upscale_dimensions(cw, ch).err()
-                });
-                let upscale_cb_enabled = has_image && upscale_limit_err.is_none();
-                ui.add_enabled_ui(upscale_cb_enabled, |ui| {
-                    let hover = upscale_limit_err.as_deref().unwrap_or(
-                        "Upscale exported JPEG/PNG/TIFF by 2x (max 4096px / 12 MP input; crop large RAWs first)",
-                    );
-                    ui.checkbox(
-                        &mut self.export_dialog.ai_upscale_2x,
-                        "AI Upscale 2x (Swin2SR)",
-                    )
-                    .on_disabled_hover_text(hover)
-                    .on_hover_text(hover);
-                });
-                if let Some(err) = &upscale_limit_err
-                    && self.export_dialog.ai_upscale_2x
-                {
-                    ui.label(
-                        RichText::new(err)
-                            .size(10.5)
-                            .color(Color32::from_rgb(248, 113, 113)),
-                    );
+                if cfg!(feature = "ai-upscale") {
+                    let upscale_model_ok = ai_worker::model_availability().upscale_swin2sr;
+                    let upscale_limit_err = self.loaded.as_ref().and_then(|loaded| {
+                        let (cw, ch) = match &self.doc.crop.region {
+                            Some(r) => (
+                                ((loaded.raw.width as f32 * r.width).round() as u32).max(1),
+                                ((loaded.raw.height as f32 * r.height).round() as u32).max(1),
+                            ),
+                            None => (loaded.raw.width, loaded.raw.height),
+                        };
+                        rawsuite_develop_ai::validate_upscale_dimensions(cw, ch).err()
+                    });
+                    if !upscale_model_ok {
+                        self.export_dialog.ai_upscale_2x = false;
+                    }
+                    let upscale_cb_enabled = has_image && upscale_model_ok && upscale_limit_err.is_none();
+                    ui.add_enabled_ui(upscale_cb_enabled, |ui| {
+                        let hover = if !upscale_model_ok {
+                            "AI Upscale model not included in this build"
+                        } else {
+                            upscale_limit_err.as_deref().unwrap_or(
+                                "Upscale exported JPEG/PNG/TIFF by 2x (max 4096px / 12 MP input; crop large RAWs first)",
+                            )
+                        };
+                        ui.checkbox(
+                            &mut self.export_dialog.ai_upscale_2x,
+                            "AI Upscale 2x (Swin2SR)",
+                        )
+                        .on_disabled_hover_text(hover)
+                        .on_hover_text(hover);
+                    });
+                    if let Some(err) = &upscale_limit_err
+                        && self.export_dialog.ai_upscale_2x
+                    {
+                        ui.label(
+                            RichText::new(err)
+                                .size(10.5)
+                                .color(Color32::from_rgb(248, 113, 113)),
+                        );
+                    }
+                } else {
+                    self.export_dialog.ai_upscale_2x = false;
                 }
                 ui.add_space(4.0);
                 let export_btn_label = if self.selected_indices.len() > 1 {
@@ -2337,7 +2403,7 @@ impl RawSuiteDevelopApp {
             || dev.vignette.abs() > 1e-3;
 
         let develop_on = wb_on || light_on || color_on;
-        let tabs: &[(&'static str, &str, &str, bool, bool)] = &[
+        let mut tabs: Vec<(&'static str, &str, &str, bool, bool)> = vec![
             // (jump_key, icon_or_short_label, tooltip, is_icon, is_on)
             ("exif", "info", "EXIF / Metadata", true, false),
             ("crop", "scissors", "Crop & Transform", true, crop_on),
@@ -2345,12 +2411,19 @@ impl RawSuiteDevelopApp {
             ("masks", "brush", "Masks", true, masks_on),
             ("develop", "sliders", "Develop (Presets, WB, Light, Color)", true, develop_on),
             ("curve", "swap", "Tone Curve", true, curve_on),
-            ("ai_denoise", "DN", "AI Denoise", false, denoise_on),
-            ("ai_sharpen", "SH", "AI Sharpen", false, sharpen_on),
-            ("ai_lens_blur", "LB", "AI Lens Blur", false, lb_on),
-            ("detail", "focus_peak", "Presence & Detail", true, detail_on),
-            ("export", "export", "Export", true, false),
         ];
+        if cfg!(feature = "ai-denoise") {
+            tabs.push(("ai_denoise", "DN", "AI Denoise", false, denoise_on));
+        }
+        if cfg!(feature = "ai-sharpen") {
+            tabs.push(("ai_sharpen", "SH", "AI Sharpen", false, sharpen_on));
+        }
+        if cfg!(feature = "ai-lens-blur") {
+            tabs.push(("ai_lens_blur", "LB", "AI Lens Blur", false, lb_on));
+        }
+        tabs.push(("detail", "focus_peak", "Presence & Detail", true, detail_on));
+        tabs.push(("export", "export", "Export", true, false));
+        let tabs = &tabs;
 
         ui.allocate_ui_with_layout(
             Vec2::new(30.0, height),
@@ -2504,9 +2577,18 @@ impl RawSuiteDevelopApp {
             .count()
             + 1;
         let masks = mask_ids.unwrap_or_default();
+        let avail = ai_worker::model_availability();
+        let default_denoise_model_id = if avail.denoise_model_available(&self.settings.ai_denoise_model_id) {
+            self.settings.ai_denoise_model_id.clone()
+        } else {
+            avail
+                .first_available_denoise_model_id()
+                .unwrap_or(&self.settings.ai_denoise_model_id)
+                .to_string()
+        };
         let mut ai = rawsuite_develop_core::AiDenoiseParams {
             enabled,
-            model_id: self.settings.ai_denoise_model_id.clone(),
+            model_id: default_denoise_model_id,
             mask_ids: masks.clone(),
             ..Default::default()
         };
@@ -2590,9 +2672,13 @@ impl RawSuiteDevelopApp {
             .count()
             + 1;
         let masks = mask_ids.unwrap_or_default();
+        let default_depth_model_id = ai_worker::model_availability()
+            .first_available_depth_model_id()
+            .unwrap_or(rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID)
+            .to_string();
         let lb = rawsuite_develop_core::AiLensBlurParams {
             enabled,
-            model_id: rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID.to_string(),
+            model_id: default_depth_model_id,
             mask_id: None,
             mask_ids: masks.clone(),
             ..Default::default()
@@ -2674,28 +2760,31 @@ impl RawSuiteDevelopApp {
                 self.sync_legacy_from_layers();
                 self.mark_dirty_and_push_history_labeled(None, Some("Add Develop Layer"));
             }
-            if ui
-                .button("+ AI Denoise")
-                .on_hover_text("Add a new AI Denoise layer")
-                .clicked()
+            if cfg!(feature = "ai-denoise")
+                && ui
+                    .button("+ AI Denoise")
+                    .on_hover_text("Add a new AI Denoise layer")
+                    .clicked()
             {
                 self.add_ai_denoise_layer(None, true);
                 self.sync_legacy_from_layers();
                 self.mark_dirty_and_push_history_labeled(None, Some("Add AI Denoise Layer"));
             }
-            if ui
-                .button("+ AI Sharpen")
-                .on_hover_text("Add a new AI Sharpen layer")
-                .clicked()
+            if cfg!(feature = "ai-sharpen")
+                && ui
+                    .button("+ AI Sharpen")
+                    .on_hover_text("Add a new AI Sharpen layer")
+                    .clicked()
             {
                 self.add_ai_sharpen_layer(None, true);
                 self.sync_legacy_from_layers();
                 self.mark_dirty_and_push_history_labeled(None, Some("Add AI Sharpen Layer"));
             }
-            if ui
-                .button("+ AI Lens Blur")
-                .on_hover_text("Add a new AI depth-aware Lens Blur layer")
-                .clicked()
+            if cfg!(feature = "ai-lens-blur")
+                && ui
+                    .button("+ AI Lens Blur")
+                    .on_hover_text("Add a new AI depth-aware Lens Blur layer")
+                    .clicked()
             {
                 let idx = self.add_ai_lens_blur_layer(None, true);
                 let model_id = match &self.doc.layers[idx].kind {
@@ -3157,39 +3246,58 @@ impl RawSuiteDevelopApp {
 
     fn render_masks_editor(&mut self, ui: &mut egui::Ui) {
         let has_image = self.loaded.is_some();
-        let can_detect = has_image && !self.mask_detection_processing;
+        let avail = ai_worker::model_availability();
+        let can_detect_semantic =
+            cfg!(feature = "ai-masking") && has_image && !self.mask_detection_processing && avail.semantic_ade20k;
+        let can_detect =
+            cfg!(feature = "ai-masking") && has_image && !self.mask_detection_processing && avail.mobile_sam;
+        let semantic_tip = if !avail.semantic_ade20k {
+            "Semantic masking model not included in this build"
+        } else {
+            "Automatically detect and mask the main subject"
+        };
+        let sam_tip = if !avail.mobile_sam {
+            "AI Select (MobileSAM) model not included in this build"
+        } else {
+            "Click an object or region in the image to generate a mask"
+        };
 
         // Row 1: Semantic AI detection buttons
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(can_detect, egui::Button::new("Detect Subject"))
-                .on_hover_text("Automatically detect and mask the main subject")
-                .clicked()
-            {
-                self.mask_segment_mode = false;
-                self.start_semantic_mask_detection(
-                    rawsuite_develop_ai::SemanticMaskTarget::Subject,
-                );
-            }
-            if ui
-                .add_enabled(can_detect, egui::Button::new("Detect Sky"))
-                .on_hover_text("Automatically detect and mask the sky region")
-                .clicked()
-            {
-                self.mask_segment_mode = false;
-                self.start_semantic_mask_detection(rawsuite_develop_ai::SemanticMaskTarget::Sky);
-            }
-            if ui
-                .add_enabled(can_detect, egui::Button::new("Detect Background"))
-                .on_hover_text("Automatically detect and mask background regions")
-                .clicked()
-            {
-                self.mask_segment_mode = false;
-                self.start_semantic_mask_detection(
-                    rawsuite_develop_ai::SemanticMaskTarget::Background,
-                );
-            }
-        });
+        if cfg!(feature = "ai-masking") {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(can_detect_semantic, egui::Button::new("Detect Subject"))
+                    .on_disabled_hover_text(semantic_tip)
+                    .on_hover_text(semantic_tip)
+                    .clicked()
+                {
+                    self.mask_segment_mode = false;
+                    self.start_semantic_mask_detection(
+                        rawsuite_develop_ai::SemanticMaskTarget::Subject,
+                    );
+                }
+                if ui
+                    .add_enabled(can_detect_semantic, egui::Button::new("Detect Sky"))
+                    .on_disabled_hover_text(semantic_tip)
+                    .on_hover_text("Automatically detect and mask the sky region")
+                    .clicked()
+                {
+                    self.mask_segment_mode = false;
+                    self.start_semantic_mask_detection(rawsuite_develop_ai::SemanticMaskTarget::Sky);
+                }
+                if ui
+                    .add_enabled(can_detect_semantic, egui::Button::new("Detect Background"))
+                    .on_disabled_hover_text(semantic_tip)
+                    .on_hover_text("Automatically detect and mask background regions")
+                    .clicked()
+                {
+                    self.mask_segment_mode = false;
+                    self.start_semantic_mask_detection(
+                        rawsuite_develop_ai::SemanticMaskTarget::Background,
+                    );
+                }
+            });
+        }
 
         // Row 2: Manual brush & point-prompted AI Select
         ui.horizontal_wrapped(|ui| {
@@ -3240,10 +3348,12 @@ impl RawSuiteDevelopApp {
             } else {
                 egui::Button::new("AI Select")
             };
-            if ui
-                .add_enabled(can_detect, ai_select_btn)
-                .on_hover_text("Click an object or region in the image to generate a mask")
-                .clicked()
+            if cfg!(feature = "ai-masking")
+                && ui
+                    .add_enabled(can_detect, ai_select_btn)
+                    .on_disabled_hover_text(sam_tip)
+                    .on_hover_text(sam_tip)
+                    .clicked()
             {
                 if ai_select_new_active {
                     self.mask_segment_mode = false;
@@ -3408,13 +3518,18 @@ impl RawSuiteDevelopApp {
                     } else {
                         egui::Button::new("AI Select")
                     };
-                    if ui
-                        .add_enabled(has_selected_mask && can_detect, ai_update_btn)
-                        .on_hover_text(
-                            "Click or drag on the image to add/subtract an AI selection on this mask (Eraser or Alt subtracts)",
-                        )
-                        .on_disabled_hover_text("Select any mask to refine it with AI Select")
-                        .clicked()
+                    if cfg!(feature = "ai-masking")
+                        && ui
+                            .add_enabled(has_selected_mask && can_detect, ai_update_btn)
+                            .on_hover_text(
+                                "Click or drag on the image to add/subtract an AI selection on this mask (Eraser or Alt subtracts)",
+                            )
+                            .on_disabled_hover_text(if !avail.mobile_sam {
+                                "AI Select (MobileSAM) model not included in this build"
+                            } else {
+                                "Select any mask to refine it with AI Select"
+                            })
+                            .clicked()
                     {
                         if updating_this_mask {
                             self.mask_segment_mode = false;

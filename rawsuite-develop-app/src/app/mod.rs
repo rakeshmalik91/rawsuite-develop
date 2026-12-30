@@ -2505,6 +2505,10 @@ impl RawSuiteDevelopApp {
     }
 
     fn start_semantic_mask_detection(&mut self, target: rawsuite_develop_ai::SemanticMaskTarget) {
+        if !cfg!(feature = "ai-masking") || !ai_worker::model_availability().semantic_ade20k {
+            self.show_toast("Semantic masking model is not included in this build.", true);
+            return;
+        }
         let Some((path, raw)) = self
             .loaded
             .as_ref()
@@ -2722,6 +2726,14 @@ impl RawSuiteDevelopApp {
     }
 
     pub(super) fn request_depth_estimation(&mut self, model_id: String, force: bool) {
+        if !cfg!(feature = "ai-lens-blur")
+            || !ai_worker::model_availability().depth_model_available(&model_id)
+        {
+            if force {
+                self.show_toast("Selected depth model is not included in this build.", true);
+            }
+            return;
+        }
         let Some((path, raw, already_cached)) = self.loaded.as_ref().map(|loaded| {
             let cached = loaded
                 .depth_map
