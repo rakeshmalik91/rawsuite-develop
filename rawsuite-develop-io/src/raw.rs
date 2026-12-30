@@ -720,6 +720,100 @@ fn extract_preview_jpeg_bytes(
 /// Fast-path thumbnail decoder for filmstrips: extracts an embedded thumbnail/preview for RAW
 /// files (falling back to full image if needed) or decodes raster files, downscaling to
 /// `max_edge` on the longest side and returning `(width, height, rgba8_bytes)`.
+const THUMB_CACHE_MAGIC: [u8; 4] = *b"RST1";
+
+fn thumb_cache_file(cache_dir: &Path, path: &Path, max_edge: u32) -> Option<std::path::PathBuf> {
+    let meta = std::fs::metadata(path).ok()?;
+    let size = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    let mut hasher = blake3::Hasher::new();
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    hasher.update(canon.to_string_lossy().as_bytes());
+    hasher.update(&size.to_le_bytes());
+    hasher.update(&mtime.as_secs().to_le_bytes());
+    hasher.update(&mtime.subsec_nanos().to_le_bytes());
+    hasher.update(&max_edge.to_le_bytes());
+    let hex = hasher.finalize().to_hex();
+    Some(cache_dir.join(format!("{}.rst", &hex[..32])))
+}
+
+fn try_read_disk_thumb(cache_path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(cache_path).ok()?;
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    if header[0..4] != THUMB_CACHE_MAGIC {
+        return None;
+    }
+    let width = u32::from_le_bytes(header[4..8].try_into().ok()?);
+    let height = u32::from_le_bytes(header[8..12].try_into().ok()?);
+    if width == 0 || height == 0 || width > 1024 || height > 1024 {
+        return None;
+    }
+    let mut jpeg_bytes = Vec::new();
+    file.take(1024 * 1024).read_to_end(&mut jpeg_bytes).ok()?;
+    let (rgba, dw, dh) = zune_decode_jpeg_rgba(&jpeg_bytes).ok()?;
+    if dw != width || dh != height {
+        return None;
+    }
+    Some((dw, dh, rgba))
+}
+
+fn write_disk_thumb(cache_path: &Path, width: u32, height: u32, rgba: &[u8]) {
+    use std::io::Write;
+    let Some(parent) = cache_path.parent() else {
+        return;
+    };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let Ok(jpeg_bytes) = crate::encode_rgba_jpeg_bytes(width, height, rgba, width.max(height), 86)
+    else {
+        return;
+    };
+    let tid = format!("{:?}", std::thread::current().id())
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let tmp_path = cache_path.with_extension(format!("rst.{}.{tid}.tmp", std::process::id()));
+    let wrote = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(&THUMB_CACHE_MAGIC)?;
+        f.write_all(&width.to_le_bytes())?;
+        f.write_all(&height.to_le_bytes())?;
+        f.write_all(&jpeg_bytes)?;
+        f.flush()
+    })();
+    if wrote.is_ok() {
+        let _ = std::fs::rename(&tmp_path, cache_path);
+    } else {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+}
+
+/// Decodes a thumbnail using the optional on-disk cache (`<cache_dir>/<hash>.rst`)
+/// and fast seek-based embedded JPEG extraction for RAW files.
+pub fn decode_thumbnail_rgba_cached(
+    path: &Path,
+    max_edge: u32,
+    cache_dir: Option<&Path>,
+) -> Result<(u32, u32, Vec<u8>), DecodeError> {
+    let max_edge = max_edge.max(1);
+    let cache_path = cache_dir.and_then(|dir| thumb_cache_file(dir, path, max_edge));
+    if let Some(cp) = &cache_path
+        && let Some(hit) = try_read_disk_thumb(cp)
+    {
+        return Ok(hit);
+    }
+    let decoded = decode_thumbnail_rgba(path, max_edge)?;
+    if let Some(cp) = &cache_path {
+        write_disk_thumb(cp, decoded.0, decoded.1, &decoded.2);
+    }
+    Ok(decoded)
+}
+
 pub fn decode_thumbnail_rgba(
     path: &Path,
     max_edge: u32,
@@ -741,6 +835,19 @@ pub fn decode_thumbnail_rgba(
     let img: DynamicImage = if !is_raw_extension(path) {
         open_raster_dynamic_image(path)?
     } else {
+        // Fast path: seek directly to the embedded JPEG thumbnail/preview without
+        // parsing the full 40–120 MB RAW container through `rawler`.
+        if let Some(fast) = crate::raw_preview::extract_fast_embedded_jpeg(path)
+            && let Ok((rgba, w, h)) = zune_decode_jpeg_rgba(&fast.bytes)
+        {
+            return Ok(downscale_and_orient_thumb_rgba(
+                &rgba,
+                w,
+                h,
+                max_edge,
+                fast.orientation,
+            ));
+        }
         let raw_source = RawSource::new(path)
             .map_err(|e| DecodeError::DecodeFailed(format!("RawSource open error: {e}")))?;
         let decoder = rawler::get_decoder(&raw_source)

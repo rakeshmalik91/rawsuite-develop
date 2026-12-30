@@ -3,6 +3,7 @@ pub mod export;
 pub mod extended_formats;
 pub mod focus_point;
 pub mod raw;
+mod raw_preview;
 pub mod settings;
 pub mod sidecar;
 
@@ -14,8 +15,8 @@ pub use export::{
 };
 pub use raw::{
     ImageMetadata, RASTER_EXTENSIONS, RAW_EXTENSIONS, RawDecoder, RawImage, RawlerDecoder,
-    StubDecoder, compute_source_id, decode_thumbnail_rgba, is_raw_extension, is_supported_image,
-    read_exif_metadata, resize_linear_rgb_lanczos2,
+    StubDecoder, compute_source_id, decode_thumbnail_rgba, decode_thumbnail_rgba_cached,
+    is_raw_extension, is_supported_image, read_exif_metadata, resize_linear_rgb_lanczos2,
 };
 pub use settings::{
     AppPaths, load_recent_folders, load_settings, load_ui_state, save_recent_folders,

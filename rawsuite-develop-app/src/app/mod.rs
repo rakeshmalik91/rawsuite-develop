@@ -33,7 +33,7 @@ use rawsuite_develop_gpu::{
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
-    compute_source_id, decode_thumbnail_rgba, export_image, find_xmp_for_image, is_raw_extension,
+    compute_source_id, export_image, find_xmp_for_image, is_raw_extension,
     is_supported_image, load_edit_document, load_rawsuite_pick_culling_map, load_settings,
     read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_export_metadata,
     write_xmp_sidecar, xmp_sidecar_path_for,
@@ -1111,10 +1111,16 @@ impl RawSuiteDevelopApp {
         let (thumb_worker_tx, thumb_rx) =
             unbounded::<(u64, PathBuf, Result<(u32, u32, Vec<u8>), String>)>();
         let thumb_generation = Arc::new(AtomicU64::new(1));
-        for worker_idx in 0..4 {
+        let thumb_cache_dir = app_paths.data_dir.join("thumbs");
+        let thumb_workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(4, 8);
+        for worker_idx in 0..thumb_workers {
             let rx = thumb_worker_rx.clone();
             let tx = thumb_worker_tx.clone();
             let thumb_gen = Arc::clone(&thumb_generation);
+            let cache_dir = thumb_cache_dir.clone();
             let ctx = cc.egui_ctx.clone();
             std::thread::Builder::new()
                 .name(format!("rawsuite-develop-thumb-{worker_idx}"))
@@ -1123,7 +1129,12 @@ impl RawSuiteDevelopApp {
                         if req_gen != thumb_gen.load(Ordering::SeqCst) {
                             continue;
                         }
-                        let res = decode_thumbnail_rgba(&path, 192).map_err(|e| e.to_string());
+                        let res = rawsuite_develop_io::decode_thumbnail_rgba_cached(
+                            &path,
+                            192,
+                            Some(&cache_dir),
+                        )
+                        .map_err(|e| e.to_string());
                         if req_gen != thumb_gen.load(Ordering::SeqCst) {
                             continue;
                         }
