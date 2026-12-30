@@ -1105,7 +1105,7 @@ fn default_folder_tree_height() -> f32 {
 }
 
 fn default_right_inspector_width() -> f32 {
-    290.0
+    376.0
 }
 
 fn default_filmstrip_height() -> f32 {

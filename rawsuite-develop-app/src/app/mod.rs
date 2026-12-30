@@ -63,6 +63,7 @@ use widgets::*;
 
 const APP_ICON_512: &[u8] = include_bytes!("../../resources/icons/rawsuite-develop-512.png");
 const SPLASH_MIN_DURATION: Duration = Duration::from_millis(1250);
+pub(super) const RIGHT_INSPECTOR_MIN_WIDTH: f32 = 376.0;
 
 type FilmstripFilter = UiFilmstripFilter;
 type ViewMode = UiViewMode;
@@ -4757,11 +4758,14 @@ impl eframe::App for RawSuiteDevelopApp {
             0.0
         };
         if !self.is_fullscreen && self.ui_state.show_right_inspector {
-            let right_panel_max_width = (panel_layout_width - left_panel_width - 320.0).max(240.0);
+            // Keep enough width for inspector controls, labels, sliders, and the 36 px jump-tab strip.
+            let right_panel_min_width = RIGHT_INSPECTOR_MIN_WIDTH;
+            let right_panel_max_width =
+                (panel_layout_width - left_panel_width - 320.0).max(right_panel_min_width);
             let resp = egui::Panel::right("right_inspector")
                 .resizable(true)
-                .default_size(self.ui_state.right_inspector_width)
-                .min_size(240.0)
+                .default_size(self.ui_state.right_inspector_width.max(right_panel_min_width))
+                .min_size(right_panel_min_width)
                 .max_size(right_panel_max_width)
                 .frame(
                     egui::Frame::new()
@@ -4775,7 +4779,7 @@ impl eframe::App for RawSuiteDevelopApp {
                 .response
                 .rect
                 .width()
-                .clamp(240.0, right_panel_max_width);
+                .clamp(right_panel_min_width, right_panel_max_width);
             if (w - self.ui_state.right_inspector_width).abs() > 0.5 {
                 self.ui_state.right_inspector_width = w;
                 self.ui_state_dirty = true;

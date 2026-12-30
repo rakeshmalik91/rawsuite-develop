@@ -138,6 +138,10 @@ const ICONS: &[(&str, &str)] = &[
     ("copy", include_str!("../../../resources/icons/copy.svg")),
     ("plus", include_str!("../../../resources/icons/plus.svg")),
     (
+        "minus_square",
+        include_str!("../../../resources/icons/minus_square.svg"),
+    ),
+    (
         "refresh_cw",
         include_str!("../../../resources/icons/refresh_cw.svg"),
     ),

@@ -45,6 +45,10 @@ All bundled AI models live under `rawsuite-develop-app/resources/ai/` and are tr
 | `depth-pro-q4f16.onnx` | AI Depth-Aware Lens Blur (Apple Depth Pro, Q4F16) | Apple AMLR | `DEPTH-PRO-LICENSE.txt`, `DEPTH-PRO-NOTICE.txt` |
 | `onnxruntime.dll`, `onnxruntime_providers_shared.dll` | ONNX Runtime (CPU + DirectML) | MIT | `ONNXRUNTIME-LICENSE.txt`, `ONNXRUNTIME-THIRD-PARTY-NOTICES.txt` |
 
+## UI & Icon Policy
+
+Always use bundled **SVG icons** (`resources/icons/*.svg`, registered in `rawsuite-develop-app/src/app/icons.rs`) for UI icons and buttons — **never** use emoji, Unicode symbols, ASCII art, or ad-hoc painted glyphs when an SVG icon should be used.
+
 ## Testing & Benchmarks
 
 - Run `.\run-all-tests.bat` for Clippy (`-D warnings`) and all unit/integration tests, or `.\run-all-tests.bat --perf` to include synthetic CPU vs. DirectML GPU model benchmarks (`perf_models`).

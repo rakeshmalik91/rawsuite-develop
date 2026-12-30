@@ -2,11 +2,91 @@ use super::*;
 
 impl RawSuiteDevelopApp {
     pub(super) fn render_right_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().slider_width = (ui.available_width() - 260.0).clamp(30.0, 320.0);
+        let jump_id = egui::Id::unique("rawsuite_inspector_jump_section");
+        let accordion_id = egui::Id::unique("rawsuite_inspector_accordion_mode");
+        let collapse_all_id = egui::Id::unique("rawsuite_inspector_collapse_all");
+        let accordion_on = ui
+            .data_mut(|d| d.get_persisted::<bool>(accordion_id))
+            .unwrap_or(false);
+        let collapse_all = ui
+            .data(|d| d.get_temp::<bool>(collapse_all_id))
+            .unwrap_or(false);
+        if collapse_all {
+            ui.data_mut(|d| d.remove::<bool>(collapse_all_id));
+        }
+        let pending_jump: Option<&'static str> = ui.data(|d| d.get_temp::<&'static str>(jump_id));
+        if pending_jump.is_some() {
+            ui.data_mut(|d| d.remove::<&'static str>(jump_id));
+        }
+        let strip_w = 32.0;
+        let gap_w = 4.0;
+        let avail_rect = ui.available_rect_before_wrap();
+        // Reserve the panel bounds without pushing a fixed minimum width back to Panel/Window
+        // so dragging the resize handle works smoothly in both directions (normal & fullscreen).
+        let scroll_w = (avail_rect.width() - strip_w - gap_w).max(60.0);
+        let left_rect = egui::Rect::from_min_max(
+            avail_rect.min,
+            egui::pos2((avail_rect.min.x + scroll_w).max(avail_rect.min.x), avail_rect.max.y),
+        );
+        let rail_rect = egui::Rect::from_min_max(
+            egui::pos2((avail_rect.max.x - strip_w).max(avail_rect.min.x), avail_rect.min.y),
+            avail_rect.max,
+        );
+        let full_h = avail_rect.height().max(40.0);
+        ui.spacing_mut().slider_width = (scroll_w - 260.0).clamp(30.0, 320.0);
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(left_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
         egui::ScrollArea::both()
+            .id_salt("rawsuite_right_inspector_scroll")
             .auto_shrink([false, true])
             .wheel_scroll_multiplier(Vec2::new(1.0, 10.0))
             .show(ui, |ui| {
+            // In single-section (accordion) mode, jumping via the tab strip collapses all other sections;
+            // toggling accordion mode ON collapses all open sections immediately.
+            if collapse_all || (accordion_on && pending_jump.is_some()) {
+                let target_key = if collapse_all { None } else { pending_jump };
+                let all_sections: &[(&str, &str)] = &[
+                    ("exif", "sec_exif"),
+                    ("crop", "sec_crop"),
+                    ("layers", "sec_layers"),
+                    ("masks", "sec_masks"),
+                    ("develop", "sec_develop"),
+                    ("curve", "sec_curve"),
+                    ("ai_denoise", "sec_ai_denoise"),
+                    ("ai_sharpen", "sec_ai_sharpen"),
+                    ("ai_lens_blur", "sec_ai_lens_blur"),
+                    ("detail", "sec_detail"),
+                    ("export", "sec_export"),
+                ];
+                for &(k, salt) in all_sections {
+                    let is_target = target_key == Some(k);
+                    let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(
+                        ui.ctx(),
+                        ui.make_persistent_id(salt),
+                        false,
+                    );
+                    st.set_open(is_target);
+                    st.store(ui.ctx());
+                    match k {
+                        "exif" => self.ui_state.exif_open = is_target,
+                        "crop" => self.ui_state.crop_open = is_target,
+                        "layers" => self.ui_state.layers_open = is_target,
+                        "masks" => self.ui_state.masks_open = is_target,
+                        "curve" => self.ui_state.curve_open = is_target,
+                        "ai_denoise" => self.ui_state.ai_denoise_open = is_target,
+                        "ai_sharpen" => self.ui_state.ai_sharpen_open = is_target,
+                        "ai_lens_blur" => self.ui_state.ai_lens_blur_open = is_target,
+                        "detail" => self.ui_state.detail_open = is_target,
+                        "export" => self.ui_state.export_open = is_target,
+                        _ => {}
+                    }
+                }
+                self.ui_state_dirty = true;
+            }
             // Histogram
             ui.heading("Histogram");
             if let Some(loaded) = &self.loaded {
@@ -56,13 +136,19 @@ impl RawSuiteDevelopApp {
                 }
             }
 
-            ui.separator();
-            let hdr_exif = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("exif"));
+            let mut hdr_exif = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_exif"),
                 self.ui_state.exif_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("exif") {
+                hdr_exif.set_open(true);
+                hdr_exif.store(ui.ctx());
+                self.ui_state.exif_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_exif = hdr_exif.show_header(ui, |ui| {
                 section_header_with_indicators(ui, "EXIF / Metadata", None, None, None)
             });
             if hdr_exif.is_open() != self.ui_state.exif_open {
@@ -221,14 +307,20 @@ impl RawSuiteDevelopApp {
                 }
             });
 
-            ui.separator();
+            inspector_section_gap_jump(ui, pending_jump == Some("crop"));
             let crop_edited = self.doc.crop != CropParams::default();
-            let hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
+            let mut hdr_crop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_crop"),
                 self.ui_state.crop_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("crop") {
+                hdr_crop.set_open(true);
+                hdr_crop.store(ui.ctx());
+                self.ui_state.crop_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_crop = hdr_crop.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "Crop & Rotate",
@@ -570,7 +662,6 @@ impl RawSuiteDevelopApp {
                     self.end_drag_if_any();
                 }
             });
-            ui.separator();
             self.doc.ensure_layers();
             self.ensure_selected_layer();
             let active_layers_count = self.doc.layers.iter().filter(|l| l.enabled).count();
@@ -579,12 +670,19 @@ impl RawSuiteDevelopApp {
             } else {
                 None
             };
-            let hdr_layers = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("layers"));
+            let mut hdr_layers = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_layers"),
                 self.ui_state.layers_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("layers") {
+                hdr_layers.set_open(true);
+                hdr_layers.store(ui.ctx());
+                self.ui_state.layers_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_layers = hdr_layers.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "Layers",
@@ -598,7 +696,6 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             hdr_layers.body(|ui| self.render_layers_editor(ui));
-            ui.separator();
             let selected_layer_label = self
                 .selected_layer_index()
                 .map(|i| self.doc.layers[i].label.clone());
@@ -615,12 +712,19 @@ impl RawSuiteDevelopApp {
                 }
                 (None, _) => None,
             };
-            let hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("masks"));
+            let mut hdr_masks = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_masks"),
                 self.ui_state.masks_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("masks") {
+                hdr_masks.set_open(true);
+                hdr_masks.store(ui.ctx());
+                self.ui_state.masks_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_masks = hdr_masks.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "Masks",
@@ -634,35 +738,34 @@ impl RawSuiteDevelopApp {
                 self.ui_state_dirty = true;
             }
             hdr_masks.body(|ui| self.render_masks_editor(ui));
-            ui.separator();
-
             let (mask_badge, mask_badge_tip) =
                 self.layer_mask_badge(self.active_develop_layer_index());
-            if let Some(dev_idx) = self.active_develop_layer_index() {
-                let dev_label = &self.doc.layers[dev_idx].label;
-                let checked_mask_names: Vec<String> = self.doc.layers[dev_idx]
-                    .mask_ids
-                    .iter()
-                    .filter_map(|id| {
-                        self.doc
-                            .masks
-                            .iter()
-                            .find(|m| m.id == *id)
-                            .map(|m| m.label.clone())
-                    })
-                    .collect();
-                let banner = if checked_mask_names.is_empty() {
-                    format!("Editing: {dev_label} · Whole Image")
-                } else {
-                    format!("Editing: {dev_label} · {}", checked_mask_names.join(", "))
-                };
-                let banner_color = if checked_mask_names.is_empty() {
-                    Color32::from_rgb(148, 163, 184)
-                } else {
-                    Color32::from_rgb(134, 239, 172)
-                };
-                ui.label(RichText::new(banner).size(11.0).color(banner_color));
-            }
+            let editing_banner: Option<(String, Color32)> =
+                self.active_develop_layer_index().map(|dev_idx| {
+                    let dev_label = &self.doc.layers[dev_idx].label;
+                    let checked_mask_names: Vec<String> = self.doc.layers[dev_idx]
+                        .mask_ids
+                        .iter()
+                        .filter_map(|id| {
+                            self.doc
+                                .masks
+                                .iter()
+                                .find(|m| m.id == *id)
+                                .map(|m| m.label.clone())
+                        })
+                        .collect();
+                    if checked_mask_names.is_empty() {
+                        (
+                            format!("Editing: {dev_label} · Whole Image"),
+                            Color32::from_rgb(148, 163, 184),
+                        )
+                    } else {
+                        (
+                            format!("Editing: {dev_label} · {}", checked_mask_names.join(", ")),
+                            Color32::from_rgb(134, 239, 172),
+                        )
+                    }
+                });
 
             let dev_snapshot = self.active_develop_params().clone();
             let wb_edited = dev_snapshot.white_balance != rawsuite_develop_core::WhiteBalance::default();
@@ -674,6 +777,7 @@ impl RawSuiteDevelopApp {
                 || dev_snapshot.blacks.abs() > 1e-3;
             let color_edited =
                 dev_snapshot.saturation.abs() > 1e-3 || dev_snapshot.vibrance.abs() > 1e-3;
+            let develop_edited = wb_edited || light_edited || color_edited;
             let curve_edited = dev_snapshot.tone_curve != default_tone_curve();
             let detail_edited = dev_snapshot.clarity.abs() > 1e-3
                 || dev_snapshot.dehaze.abs() > 1e-3
@@ -688,20 +792,41 @@ impl RawSuiteDevelopApp {
                 || dev_snapshot.color_grain.abs() > 1e-3
                 || dev_snapshot.vignette.abs() > 1e-3;
 
-            let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("develop"));
+            let mut hdr_develop = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
-                ui.make_persistent_id("sec_presets"),
-                self.ui_state.presets_open,
-            )
-            .show_header(ui, |ui| {
+                ui.make_persistent_id("sec_develop"),
+                self.ui_state.wb_open
+                    || self.ui_state.light_open
+                    || self.ui_state.color_open
+                    || self.ui_state.presets_open,
+            );
+            if pending_jump == Some("develop") {
+                hdr_develop.set_open(true);
+                hdr_develop.store(ui.ctx());
+            }
+            let hdr_develop = hdr_develop.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
-                    "Presets",
-                    None,
+                    "Develop",
+                    develop_edited.then_some("• Edited"),
                     mask_badge.as_deref(),
                     mask_badge_tip.as_deref(),
                 )
             });
+            hdr_develop.body(|ui| {
+                if let Some((banner, banner_color)) = &editing_banner {
+                    ui.label(RichText::new(banner).size(11.0).color(*banner_color));
+                    ui.add_space(4.0);
+                }
+                let hdr_presets = egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    ui.make_persistent_id("sec_presets"),
+                    self.ui_state.presets_open,
+                )
+                .show_header(ui, |ui| {
+                    section_header_with_indicators(ui, "Presets", None, None, None)
+                });
             if hdr_presets.is_open() != self.ui_state.presets_open {
                 self.ui_state.presets_open = hdr_presets.is_open();
                 self.ui_state_dirty = true;
@@ -716,8 +841,7 @@ impl RawSuiteDevelopApp {
                     }
                 });
             });
-            ui.separator();
-
+            ui.add_space(4.0);
             let hdr_wb = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_wb"),
@@ -728,8 +852,8 @@ impl RawSuiteDevelopApp {
                     ui,
                     "White Balance",
                     wb_edited.then_some("• Edited"),
-                    mask_badge.as_deref(),
-                    mask_badge_tip.as_deref(),
+                    None,
+                    None,
                 )
             });
             if hdr_wb.is_open() != self.ui_state.wb_open {
@@ -745,6 +869,7 @@ impl RawSuiteDevelopApp {
                 });
             });
 
+            ui.add_space(4.0);
             let hdr_light = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_light"),
@@ -755,8 +880,8 @@ impl RawSuiteDevelopApp {
                     ui,
                     "Light",
                     light_edited.then_some("• Edited"),
-                    mask_badge.as_deref(),
-                    mask_badge_tip.as_deref(),
+                    None,
+                    None,
                 )
             });
             if hdr_light.is_open() != self.ui_state.light_open {
@@ -784,6 +909,7 @@ impl RawSuiteDevelopApp {
                 });
             });
 
+            ui.add_space(4.0);
             let hdr_color = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_color"),
@@ -794,8 +920,8 @@ impl RawSuiteDevelopApp {
                     ui,
                     "Color & Tone Mapping",
                     color_edited.then_some("• Edited"),
-                    mask_badge.as_deref(),
-                    mask_badge_tip.as_deref(),
+                    None,
+                    None,
                 )
             });
             if hdr_color.is_open() != self.ui_state.color_open {
@@ -858,13 +984,47 @@ impl RawSuiteDevelopApp {
                     }
                 });
             });
-            ui.separator();
-            let hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.add_space(6.0);
+            let any_checked = self.has_checked_masks();
+            let reset_label = if any_checked {
+                "Reset Active Layer"
+            } else {
+                "Reset All Develop"
+            };
+            if ui.button(reset_label).clicked() {
+                if any_checked {
+                    if let Some(idx) = self.active_develop_layer_index()
+                        && let EditLayerKind::Develop(dev) = &mut self.doc.layers[idx].kind
+                    {
+                        *dev = DevelopParams::default();
+                    }
+                    self.sync_legacy_from_layers();
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Layer"));
+                } else {
+                    self.doc.develop = DevelopParams::default();
+                    self.doc.crop = CropParams::default();
+                    self.doc.tone_mapper = self.default_tone_mapper_for_current();
+                    self.doc.layers.clear();
+                    self.doc.ensure_layers();
+                    self.ensure_selected_layer();
+                    self.crop_fit_pending = true;
+                    self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
+                }
+            }
+            });
+            inspector_section_gap_jump(ui, pending_jump == Some("curve"));
+            let mut hdr_curve = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_curve"),
                 self.ui_state.curve_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("curve") {
+                hdr_curve.set_open(true);
+                hdr_curve.store(ui.ctx());
+                self.ui_state.curve_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_curve = hdr_curve.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "Tone Curve",
@@ -880,7 +1040,6 @@ impl RawSuiteDevelopApp {
             hdr_curve.body(|ui| {
                 self.render_tone_curve_editor(ui);
             });
-            ui.separator();
             let ai_denoise_layers: Vec<(usize, u64, String, bool)> = self
                 .doc
                 .layers
@@ -908,12 +1067,19 @@ impl RawSuiteDevelopApp {
                 .map(|(idx, _, _, _)| *idx);
             let (denoise_mask_badge, denoise_mask_tip) =
                 self.layer_mask_badge(target_denoise_idx);
-            let hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("ai_denoise"));
+            let mut hdr_ai = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_denoise"),
                 self.ui_state.ai_denoise_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("ai_denoise") {
+                hdr_ai.set_open(true);
+                hdr_ai.store(ui.ctx());
+                self.ui_state.ai_denoise_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_ai = hdr_ai.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "AI Denoise",
@@ -1172,7 +1338,6 @@ impl RawSuiteDevelopApp {
 
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Denoise");
             });
-            ui.separator();
             let ai_sharpen_layers: Vec<(usize, u64, String, bool)> = self
                 .doc
                 .layers
@@ -1200,12 +1365,19 @@ impl RawSuiteDevelopApp {
                 .map(|(idx, _, _, _)| *idx);
             let (sharpen_mask_badge, sharpen_mask_tip) =
                 self.layer_mask_badge(target_sharpen_idx);
-            let hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("ai_sharpen"));
+            let mut hdr_ai_sharpen = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_sharpen"),
                 self.ui_state.ai_sharpen_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("ai_sharpen") {
+                hdr_ai_sharpen.set_open(true);
+                hdr_ai_sharpen.store(ui.ctx());
+                self.ui_state.ai_sharpen_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_ai_sharpen = hdr_ai_sharpen.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "AI Sharpen",
@@ -1481,7 +1653,6 @@ impl RawSuiteDevelopApp {
 
                 self.render_ai_preview_status(ui, enabled, has_image, "AI Sharpen");
             });
-            ui.separator();
             let ai_lens_blur_layers: Vec<(usize, u64, String, bool)> = self
                 .doc
                 .layers
@@ -1508,12 +1679,19 @@ impl RawSuiteDevelopApp {
                 .or_else(|| ai_lens_blur_layers.first())
                 .map(|(idx, _, _, _)| *idx);
             let (lb_mask_badge, lb_mask_tip) = self.layer_mask_badge(target_lb_idx);
-            let hdr_ai_lb = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("ai_lens_blur"));
+            let mut hdr_ai_lb = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_ai_lens_blur"),
                 self.ui_state.ai_lens_blur_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("ai_lens_blur") {
+                hdr_ai_lb.set_open(true);
+                hdr_ai_lb.store(ui.ctx());
+                self.ui_state.ai_lens_blur_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_ai_lb = hdr_ai_lb.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "AI Lens Blur",
@@ -1768,13 +1946,19 @@ impl RawSuiteDevelopApp {
                     self.request_depth_estimation(model_id, force);
                 }
             });
-            ui.separator();
-            let hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("detail"));
+            let mut hdr_detail = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_detail"),
                 self.ui_state.detail_open,
-            )
-            .show_header(ui, |ui| {
+            );
+            if pending_jump == Some("detail") {
+                hdr_detail.set_open(true);
+                hdr_detail.store(ui.ctx());
+                self.ui_state.detail_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_detail = hdr_detail.show_header(ui, |ui| {
                 section_header_with_indicators(
                     ui,
                     "Presence & Detail",
@@ -1840,41 +2024,20 @@ impl RawSuiteDevelopApp {
                     &mut d.vignette
                 });
             });
-            ui.separator();
-            let any_checked = self.has_checked_masks();
-            let reset_label = if any_checked {
-                "Reset Active Layer"
-            } else {
-                "Reset All Develop"
-            };
-            if ui.button(reset_label).clicked() {
-                if any_checked {
-                    if let Some(idx) = self.active_develop_layer_index()
-                        && let EditLayerKind::Develop(dev) = &mut self.doc.layers[idx].kind
-                    {
-                        *dev = DevelopParams::default();
-                    }
-                    self.sync_legacy_from_layers();
-                    self.mark_dirty_and_push_history_labeled(None, Some("Reset Layer"));
-                } else {
-                    self.doc.develop = DevelopParams::default();
-                    self.doc.crop = CropParams::default();
-                    self.doc.tone_mapper = self.default_tone_mapper_for_current();
-                    self.doc.layers.clear();
-                    self.doc.ensure_layers();
-                    self.ensure_selected_layer();
-                    self.crop_fit_pending = true;
-                    self.mark_dirty_and_push_history_labeled(None, Some("Reset All Develop"));
-                }
-            }
 
-            ui.separator();
-            let hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
+            inspector_section_gap_jump(ui, pending_jump == Some("export"));
+            let mut hdr_export = egui::collapsing_header::CollapsingState::load_with_default_open(
                 ui.ctx(),
                 ui.make_persistent_id("sec_export"),
                 self.ui_state.export_open,
-            )
-            .show_header(ui, |ui| section_header_label(ui, "Export"));
+            );
+            if pending_jump == Some("export") {
+                hdr_export.set_open(true);
+                hdr_export.store(ui.ctx());
+                self.ui_state.export_open = true;
+                self.ui_state_dirty = true;
+            }
+            let hdr_export = hdr_export.show_header(ui, |ui| section_header_label(ui, "Export"));
             if hdr_export.is_open() != self.ui_state.export_open {
                 self.ui_state.export_open = hdr_export.is_open();
                 self.ui_state_dirty = true;
@@ -2104,6 +2267,198 @@ impl RawSuiteDevelopApp {
                     .color(Color32::from_rgb(120, 130, 145)),
             );
         });
+            },
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(rail_rect)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+            |ui| {
+                self.render_inspector_tab_strip(
+                    ui,
+                    jump_id,
+                    accordion_id,
+                    collapse_all_id,
+                    accordion_on,
+                    full_h,
+                );
+            },
+        );
+        ui.allocate_rect(avail_rect, egui::Sense::hover());
+    }
+
+    fn render_inspector_tab_strip(
+        &self,
+        ui: &mut egui::Ui,
+        jump_id: egui::Id,
+        accordion_id: egui::Id,
+        collapse_all_id: egui::Id,
+        accordion_on: bool,
+        height: f32,
+    ) {
+        let dev = self
+            .selected_layer_index()
+            .and_then(|i| match &self.doc.layers[i].kind {
+                EditLayerKind::Develop(d) => Some(d),
+                _ => None,
+            })
+            .unwrap_or(&self.doc.develop);
+        let crop_on = self.doc.crop != CropParams::default();
+        let layers_on = self.doc.layers.iter().filter(|l| l.enabled).count() > 1;
+        let masks_on = self.doc.masks.iter().any(|m| m.enabled);
+        let wb_on = (dev.white_balance.temperature - 5500.0).abs() > 1.0
+            || dev.white_balance.tint.abs() > 1e-2;
+        let light_on = dev.exposure.abs() > 1e-3
+            || dev.contrast.abs() > 1e-3
+            || dev.highlights.abs() > 1e-3
+            || dev.shadows.abs() > 1e-3
+            || dev.whites.abs() > 1e-3
+            || dev.blacks.abs() > 1e-3;
+        let color_on = dev.saturation.abs() > 1e-3 || dev.vibrance.abs() > 1e-3;
+        let curve_on = dev.tone_curve != default_tone_curve();
+        let denoise_on = self.doc.layers.iter().any(|l| {
+            l.enabled && matches!(&l.kind, EditLayerKind::AiDenoise(ai) if ai.enabled)
+        });
+        let sharpen_on = self.doc.layers.iter().any(|l| {
+            l.enabled && matches!(&l.kind, EditLayerKind::AiSharpen(ai) if ai.enabled)
+        });
+        let lb_on = self.doc.layers.iter().any(|l| {
+            l.enabled && matches!(&l.kind, EditLayerKind::AiLensBlur(ai) if ai.enabled)
+        });
+        let detail_on = dev.clarity.abs() > 1e-3
+            || dev.dehaze.abs() > 1e-3
+            || dev.texture.abs() > 1e-3
+            || dev.structure.abs() > 1e-3
+            || dev.sharpen.abs() > 1e-3
+            || dev.denoise.abs() > 1e-3
+            || dev.blur.abs() > 1e-3
+            || dev.grain.abs() > 1e-3
+            || dev.color_grain.abs() > 1e-3
+            || dev.vignette.abs() > 1e-3;
+
+        let develop_on = wb_on || light_on || color_on;
+        let tabs: &[(&'static str, &str, &str, bool, bool)] = &[
+            // (jump_key, icon_or_short_label, tooltip, is_icon, is_on)
+            ("exif", "info", "EXIF / Metadata", true, false),
+            ("crop", "scissors", "Crop & Transform", true, crop_on),
+            ("layers", "layers", "Layers", true, layers_on),
+            ("masks", "brush", "Masks", true, masks_on),
+            ("develop", "sliders", "Develop (Presets, WB, Light, Color)", true, develop_on),
+            ("curve", "swap", "Tone Curve", true, curve_on),
+            ("ai_denoise", "DN", "AI Denoise", false, denoise_on),
+            ("ai_sharpen", "SH", "AI Sharpen", false, sharpen_on),
+            ("ai_lens_blur", "LB", "AI Lens Blur", false, lb_on),
+            ("detail", "focus_peak", "Presence & Detail", true, detail_on),
+            ("export", "export", "Export", true, false),
+        ];
+
+        ui.allocate_ui_with_layout(
+            Vec2::new(30.0, height),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                let rail_rect = ui.max_rect();
+                ui.painter().line_segment(
+                    [rail_rect.left_top(), rail_rect.left_bottom()],
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                );
+                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                // Auto-collapse (accordion) mode toggle button
+                let (acc_rect, acc_resp) =
+                    ui.allocate_exact_size(Vec2::new(26.0, 22.0), egui::Sense::click());
+                let acc_fill = if accordion_on {
+                    Color32::from_rgb(37, 99, 235)
+                } else if acc_resp.hovered() {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 10)
+                };
+                ui.painter()
+                    .rect_filled(acc_rect, CornerRadius::same(4), acc_fill);
+                let acc_tint = if accordion_on {
+                    Color32::WHITE
+                } else {
+                    Color32::from_rgb(148, 163, 184)
+                };
+                let acc_icon = self.icons.image("minus_square", 14.0, acc_tint);
+                let acc_icon_rect =
+                    egui::Rect::from_center_size(acc_rect.center(), Vec2::splat(14.0));
+                acc_icon.paint_at(ui, acc_icon_rect);
+                let acc_tip = if accordion_on {
+                    "Auto-collapse: ON (only one section stays expanded)"
+                } else {
+                    "Auto-collapse: OFF (click to collapse all & keep one section open)"
+                };
+                if acc_resp.on_hover_text(acc_tip).clicked() {
+                    let next = !accordion_on;
+                    ui.data_mut(|d| d.insert_persisted(accordion_id, next));
+                    if next {
+                        ui.data_mut(|d| d.insert_temp(collapse_all_id, true));
+                    }
+                }
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(acc_rect.left() + 2.0, acc_rect.bottom() + 2.0),
+                        egui::pos2(acc_rect.right() - 2.0, acc_rect.bottom() + 2.0),
+                    ],
+                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+                );
+                ui.add_space(2.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("rawsuite_inspector_tab_strip_scroll")
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                for &(key, label, tooltip, is_icon, is_on) in tabs {
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(26.0, 26.0), egui::Sense::click());
+                    let hovered = resp.hovered();
+                    if hovered {
+                        ui.painter().rect_filled(
+                            rect,
+                            CornerRadius::same(5),
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+                        );
+                    }
+                    let tint = if is_on {
+                        Color32::from_rgb(241, 245, 249)
+                    } else if hovered {
+                        Color32::from_rgb(226, 232, 240)
+                    } else {
+                        Color32::from_rgb(148, 163, 184)
+                    };
+                    if is_icon {
+                        let img = self.icons.image(label, 14.0, tint);
+                        let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+                        img.paint_at(ui, icon_rect);
+                    } else {
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::proportional(9.5),
+                            tint,
+                        );
+                    }
+                    if is_on {
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.right() - 4.0, rect.top() + 4.0),
+                            3.0,
+                            Color32::from_rgb(34, 197, 94),
+                        );
+                    }
+                    let tip = if is_on {
+                        format!("{tooltip} (ON)")
+                    } else {
+                        tooltip.to_string()
+                    };
+                    if resp.on_hover_text(tip).clicked() {
+                        ui.data_mut(|d| d.insert_temp(jump_id, key));
+                    }
+                }
+                    });
+            },
+        );
     }
 
     fn next_layer_id(&self) -> u64 {
@@ -4435,6 +4790,15 @@ fn render_ai_mask_selector(
         *legacy_mask_id = None;
     }
     changed
+}
+
+fn inspector_section_gap_jump(ui: &mut egui::Ui, scroll_here: bool) {
+    ui.add_space(10.0);
+    let sep = ui.separator();
+    ui.add_space(6.0);
+    if scroll_here {
+        sep.scroll_to_me(Some(egui::Align::TOP));
+    }
 }
 
 fn section_header_label(ui: &mut egui::Ui, title: &str) -> egui::Response {

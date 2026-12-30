@@ -1079,6 +1079,7 @@ impl RawSuiteDevelopApp {
                 screen,
                 default_pos: Pos2::new(screen.left() + 16.0, screen.top() + 82.0),
                 default_size: Vec2::new(290.0, 460.0),
+                min_size: None,
             },
             &mut folders_geo,
             opacity,
@@ -1096,9 +1097,10 @@ impl RawSuiteDevelopApp {
                 screen,
                 default_pos: Pos2::new(right, screen.top() + 82.0),
                 default_size: Vec2::new(
-                    340.0,
+                    RIGHT_INSPECTOR_MIN_WIDTH,
                     fullscreen_inspector_default_height(screen.height()),
                 ),
+                min_size: Some(Vec2::new(RIGHT_INSPECTOR_MIN_WIDTH, 180.0)),
             },
             &mut inspector_geo,
             opacity,
@@ -1116,6 +1118,7 @@ impl RawSuiteDevelopApp {
                 screen,
                 default_pos: Pos2::new(screen.left() + 16.0, bottom),
                 default_size: Vec2::new((screen.width() * 0.6).clamp(320.0, 900.0), 220.0),
+                min_size: None,
             },
             &mut filmstrip_geo,
             opacity,
@@ -1133,6 +1136,7 @@ impl RawSuiteDevelopApp {
                 screen,
                 default_pos: Pos2::new(tabs_left, screen.top() + 82.0),
                 default_size: Vec2::new(420.0, 120.0),
+                min_size: None,
             },
             &mut tabs_geo,
             opacity,
@@ -1160,6 +1164,7 @@ struct FullscreenWindowSpec<'a> {
     screen: Rect,
     default_pos: Pos2,
     default_size: Vec2,
+    min_size: Option<Vec2>,
 }
 
 fn clamp_window_pos(pos: [f32; 2], screen: Rect) -> Pos2 {
@@ -1198,10 +1203,11 @@ fn show_persisted_fullscreen_window(
         .pos
         .map(|pos| clamp_window_pos(pos, spec.screen))
         .unwrap_or(spec.default_pos);
+    let min_size = spec.min_size.unwrap_or(Vec2::new(120.0, 80.0));
     let init_size = state
         .size
-        .map(|[w, h]| Vec2::new(w.max(120.0), h.max(80.0)))
-        .unwrap_or(spec.default_size);
+        .map(|[w, h]| Vec2::new(w.max(min_size.x), h.max(min_size.y)))
+        .unwrap_or_else(|| Vec2::new(spec.default_size.x.max(min_size.x), spec.default_size.y.max(min_size.y)));
     let alpha = fullscreen_overlay_alpha(opacity);
 
     let mut changed = false;
@@ -1210,6 +1216,7 @@ fn show_persisted_fullscreen_window(
         .id(window_id)
         .frame(fullscreen_window_frame(ctx, opacity))
         .default_size(init_size)
+        .min_size(min_size)
         .default_open(!state.collapsed)
         .resizable(true)
         .movable(true)
@@ -1499,6 +1506,7 @@ mod tests {
                     screen: Rect::from_min_max(Pos2::ZERO, Pos2::new(1920.0, 1080.0)),
                     default_pos: Pos2::new(20.0, 40.0),
                     default_size: Vec2::new(340.0, 800.0),
+                    min_size: None,
                 },
                 &mut state,
                 0.5,
