@@ -34,9 +34,9 @@ models:
 
   # --- AI Lens Blur / Depth (~1,312 MB total) ---
   depth-anything-v2-small: true    # ~47.3 MB  (Apache-2.0) - Fast FP16 depth
-  depth-anything-v2-base: true     # ~185.6 MB (CC-BY-NC-4.0) - Default FP16 depth
+  depth-anything-v2-base: true     # ~185.6 MB (CC-BY-NC-4.0, non-commercial only) - Default FP16 depth
   da3_base: false                  # ~509.8 MB (Apache-2.0) - Depth Anything V3 Base (da3_base.onnx + .data)
-  depth-pro-q4f16: false           # ~572.5 MB (Apple AMLR) - Apple Depth Pro Q4F16
+  depth-pro-q4f16: false           # ~572.5 MB (Apple AMLR, non-commercial/research only) - Apple Depth Pro Q4F16
 
   # --- AI Masking (~355 MB total) ---
   mobile-sam: true                 # ~42.6 MB  (Apache-2.0) - AI Select encoder + decoder

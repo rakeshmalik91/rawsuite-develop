@@ -2245,18 +2245,8 @@ impl RawSuiteDevelopApp {
             .order(egui::Order::Foreground)
             .fixed_pos(Pos2::new(avail.left() + 12.0, avail.top() + 30.0))
             .show(ui.ctx(), |ui| {
-                egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 210))
-                    .stroke(Stroke::new(
-                        1.0,
-                        Color32::from_rgba_unmultiplied(100, 116, 139, 170),
-                    ))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::symmetric(6, 3))
-                    .show(ui, |ui| {
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                        ui.set_min_width(96.0);
-                        ui.menu_button(
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.menu_button(
                             (
                                 self.icons.image("layers", 13.0, Color32::WHITE),
                                 egui::RichText::new(button_label).size(11.5),
@@ -2307,7 +2297,6 @@ impl RawSuiteDevelopApp {
                                 }
                             },
                         );
-                    });
             });
         if changed
             && let Some(loaded) = &mut self.loaded

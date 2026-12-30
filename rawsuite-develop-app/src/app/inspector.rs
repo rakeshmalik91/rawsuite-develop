@@ -1822,9 +1822,9 @@ impl RawSuiteDevelopApp {
                             "Depth Anything V3 Base"
                         }
                         rawsuite_develop_core::AI_LENS_BLUR_DEPTH_PRO_MODEL_ID => {
-                            "Apple Depth Pro (Q4F16)"
+                            "Apple Depth Pro (Q4F16, Non-Commercial)"
                         }
-                        _ => "Depth Anything V2 Base",
+                        _ => "Depth Anything V2 Base (Non-Commercial)",
                     };
                     let model_label = if !avail.any_depth_model() {
                         "No depth models installed".to_string()
@@ -1841,22 +1841,26 @@ impl RawSuiteDevelopApp {
                             .width(210.0)
                             .show_ui(ui, |ui| {
                                 let mut any_shown = false;
-                                for (id, name) in [
+                                for (id, name, license_tip) in [
                                     (
                                         rawsuite_develop_core::AI_LENS_BLUR_MODEL_ID,
                                         "Depth Anything V2 Small",
+                                        "License: Apache-2.0 (commercial use allowed)",
                                     ),
                                     (
                                         rawsuite_develop_core::AI_LENS_BLUR_V2_BASE_MODEL_ID,
-                                        "Depth Anything V2 Base",
+                                        "Depth Anything V2 Base (Non-Commercial)",
+                                        "License: CC-BY-NC-4.0 (non-commercial use only)",
                                     ),
                                     (
                                         rawsuite_develop_core::AI_LENS_BLUR_V3_BASE_MODEL_ID,
                                         "Depth Anything V3 Base",
+                                        "License: Apache-2.0 (commercial use allowed)",
                                     ),
                                     (
                                         rawsuite_develop_core::AI_LENS_BLUR_DEPTH_PRO_MODEL_ID,
-                                        "Apple Depth Pro (Q4F16)",
+                                        "Apple Depth Pro (Q4F16, Non-Commercial)",
+                                        "License: Apple AMLR (research / non-commercial use only)",
                                     ),
                                 ] {
                                     if !avail.depth_model_available(id) {
@@ -1865,6 +1869,7 @@ impl RawSuiteDevelopApp {
                                     any_shown = true;
                                     if ui
                                         .selectable_value(&mut model_id, id.to_string(), name)
+                                        .on_hover_text(license_tip)
                                         .changed()
                                     {
                                         switched_depth_model = Some(model_id.clone());
