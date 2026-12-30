@@ -72,6 +72,8 @@ cargo run --release -p rawsuite-develop-cli -- render photo.arw --out photo_edit
 - [Masks Guide](docs/masks-guide.md)
 - [AI Mask Implementation](docs/ai-mask-implementation.md)
 - [AI Denoise Implementation](docs/ai-denoise-implementation.md)
+- [AI Sharpen Implementation](docs/ai-sharpen-implementation.md)
+- [AI Lens Blur Implementation](docs/ai-lens-blur-implementation.md)
 - [AI Depth-Aware Lens Blur Plan](docs/plans/2026-12-29-ai-depth-aware-blur-plan.md)
 - [CLI & Export](docs/cli-and-export.md)
 - [Persistence & Interop](docs/persistence-and-interop.md)
