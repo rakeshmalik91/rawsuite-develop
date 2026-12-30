@@ -409,9 +409,9 @@ impl Denoiser {
                 for channel in 0..3 {
                     let original = input[channel];
                     let original_scaled = original / exposure_scale;
-                    let model_input = original_scaled.clamp(0.0, 1.0);
+                    let highlight_residual = (original_scaled - 1.0).max(0.0);
                     let denoised_scaled = srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
-                        + (original_scaled - model_input);
+                        + highlight_residual;
                     let denoised = denoised_scaled * exposure_scale;
                     pixel[channel] = blend_denoised_value(original, denoised, blend_strength).max(0.0);
                 }

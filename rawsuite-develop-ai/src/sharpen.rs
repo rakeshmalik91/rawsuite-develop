@@ -89,16 +89,11 @@ impl Sharpener {
             return Err("AI sharpen model has no output".to_string());
         }
 
-        let gpu_tile_size = if label.contains("SCUNet") {
-            SHARPEN_TILE_SIZE
-        } else {
-            SHARPEN_GPU_TILE_SIZE
-        };
         Ok(Self {
             session,
             input_name,
             tile_size: fixed_tile_size.unwrap_or(if allow_directml {
-                gpu_tile_size
+                SHARPEN_GPU_TILE_SIZE
             } else {
                 SHARPEN_TILE_SIZE
             }),
@@ -433,10 +428,10 @@ impl Sharpener {
                 for channel in 0..3 {
                     let original = input[channel];
                     let original_scaled = original / exposure_scale;
-                    let model_input = original_scaled.clamp(0.0, 1.0);
+                    let highlight_residual = (original_scaled - 1.0).max(0.0);
                     let sharpened_scaled =
                         srgb_to_linear((pixel[channel] / weight).clamp(0.0, 1.0))
-                            + (original_scaled - model_input);
+                            + highlight_residual;
                     let sharpened = sharpened_scaled * exposure_scale;
                     pixel[channel] =
                         blend_denoised_value(original, sharpened, blend_strength).max(0.0);
@@ -953,9 +948,9 @@ pub fn restore_linear_rgb_region_with_tile_cache(
             for c in 0..3 {
                 let original = input[c];
                 let original_scaled = original / exposure_scale;
-                let model_input = original_scaled.clamp(0.0, 1.0);
+                let highlight_residual = (original_scaled - 1.0).max(0.0);
                 let restored_scaled = srgb_to_linear((pixel[c] / weight).clamp(0.0, 1.0))
-                    + (original_scaled - model_input);
+                    + highlight_residual;
                 let restored = restored_scaled * exposure_scale;
                 pixel[c] = blend_denoised_value(original, restored, blend_strength).max(0.0);
             }
