@@ -56,7 +56,7 @@ All ONNX assets live under `rawsuite-develop-app/resources/ai/`, are tracked by 
 `ai_worker.rs` uses three complementary cache layers to avoid redundant ONNX inference during interactive editing:
 
 1. **`result_cache` (LRU 6):** Exact `(path, proxy_max_edge, region, step_keys)` match returns packed `Rgba16Float` XYZ bytes immediately.
-2. **`stage_full_cache` (LRU 8):** Stores unblended stage outputs keyed with `masks_key` (mask revisions + opacities). Lookups check exact `region` first, then any cached superset region where `cached_region.contains(ai_region)` so **zooming in** after preview completes crops directly in `< 5 ms` across both single and stacked AI layers.
+2. **`stage_full_cache` (LRU 8):** Stores unblended stage outputs keyed with `masks_key` (mask revisions + opacities). Lookups check exact `region` first, then any cached superset region where `cached_region.contains(ai_region)` so **zooming in** after preview completes crops directly in `< 5 ms` across both single and stacked AI layers. This cache is keyed to the source image, not the display proxy size, so promoting the display proxy during zoom does not invalidate source-space AI results.
 3. **`tile_cache` (LRU 96):** Used on the first AI restoration stage via `restore_linear_rgb_region_with_tile_cache`. Caches individual post-guard sRGB tiles on the global image-space grid (`TileCoord { x, y, tile_size }`), so **panning or resizing** only runs inference on newly exposed diff tiles. Because tiles are cached *unmasked*, masked layers safely reuse them too.
 
 ---

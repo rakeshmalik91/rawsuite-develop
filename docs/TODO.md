@@ -9,7 +9,7 @@
 
 ### 31-12-2026
 
-- [ ] Save baked preview (only when ai is involved) in common cache in user home for quick preview on next launch/navigation. and clean up old ones periodically.
+- [x] Save baked preview (only when ai is involved) in common cache in user home for quick preview on next launch/navigation. and clean up old ones periodically.
 - [ ] to benchmark denoise again, seems slower than before
 - [ ] docs\plans\2026-12-30-ai-mask-models-evaluation-plan.md
 - [ ] to check Mariegold, DepthFM for depth calculation too. (mention as diffusion model in dropdowns)

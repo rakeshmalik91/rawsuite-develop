@@ -859,6 +859,10 @@ pub struct AppSettings {
     pub demosaic_quality: DemosaicQuality,
     /// Maximum proxy long-edge in pixels (`0` = Full Resolution).
     pub proxy_max_edge: u32,
+    /// Delete cached files older than this many days.
+    pub cache_max_age_days: u32,
+    /// Maximum combined size of persistent preview, thumbnail, and depth caches in MiB.
+    pub cache_max_size_mb: u32,
     pub export_tile_size: u32,
     pub backdrop: BackdropMode,
     pub auto_write_xmp: bool,
@@ -1047,6 +1051,8 @@ impl Default for AppSettings {
             default_tone_mapper: ToneMapperChoice::AgX,
             demosaic_quality: DemosaicQuality::Rcd,
             proxy_max_edge: 0,
+            cache_max_age_days: 30,
+            cache_max_size_mb: 2048,
             export_tile_size: 1024,
             backdrop: BackdropMode::Dark,
             auto_write_xmp: true,
@@ -1118,6 +1124,27 @@ fn default_split_pos() -> f32 {
 
 fn default_zoom() -> f32 {
     1.0
+}
+
+/// Viewport state saved for one folder tab.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiTabViewportState {
+    #[serde(default = "default_true")]
+    pub fit_to_screen: bool,
+    #[serde(default = "default_zoom")]
+    pub zoom: f32,
+    pub pan: [f32; 2],
+}
+
+impl Default for UiTabViewportState {
+    fn default() -> Self {
+        Self {
+            fit_to_screen: true,
+            zoom: default_zoom(),
+            pan: [0.0; 2],
+        }
+    }
 }
 
 fn default_jpeg_quality() -> u8 {
@@ -1350,6 +1377,9 @@ pub struct UiState {
     pub active_tab_index: usize,
     #[serde(default)]
     pub tab_active_files: std::collections::HashMap<PathBuf, PathBuf>,
+    /// Per-folder-tab viewport state, keyed by the folder path.
+    #[serde(default)]
+    pub tab_viewports: std::collections::HashMap<PathBuf, UiTabViewportState>,
 
     // Export dialog parameters
     #[serde(default)]
@@ -1411,6 +1441,7 @@ impl Default for UiState {
             open_folders: Vec::new(),
             active_tab_index: 0,
             tab_active_files: std::collections::HashMap::new(),
+            tab_viewports: std::collections::HashMap::new(),
             export_params: ExportWindowParams::default(),
         }
     }
@@ -1498,6 +1529,12 @@ mod tests {
         assert!(!legacy.swipe_navigation_enabled);
         assert!(legacy.constrain_crop_to_image);
         assert!(!legacy.ai_denoise_open);
+        assert!(legacy.tab_viewports.is_empty());
+
+        let legacy_tab: UiTabViewportState =
+            serde_json::from_str(r#"{"fit_to_screen":false,"zoom":2.0}"#)
+                .expect("legacy tab viewport");
+        assert_eq!(legacy_tab.pan, [0.0; 2]);
 
         let state = UiState {
             compare_match_crop: false,

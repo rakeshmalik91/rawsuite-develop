@@ -66,11 +66,13 @@ impl RawSuiteDevelopApp {
             return;
         }
 
-        let Some((proxy_w, proxy_h, tex_id, before_tex_id, focus_point)) =
+        let Some((proxy_w, proxy_h, source_w, source_h, tex_id, before_tex_id, focus_point)) =
             self.loaded.as_ref().map(|loaded| {
                 (
                     loaded.proxy_w,
                     loaded.proxy_h,
+                    loaded.raw.width,
+                    loaded.raw.height,
                     loaded.egui_tex_id,
                     loaded.egui_before_tex_id,
                     loaded.raw.metadata.focus_point,
@@ -123,7 +125,9 @@ impl RawSuiteDevelopApp {
             } else {
                 (disp_w, disp_h)
             };
-            self.ui_state.zoom = compute_fit_zoom(avail.size(), fit_width, fit_height) * 0.9;
+            let fit_zoom = compute_fit_zoom(avail.size(), fit_width, fit_height) * 0.9;
+            self.ui_state.zoom =
+                source_zoom_from_proxy_zoom(fit_zoom, source_w, source_h, proxy_w, proxy_h);
             self.ui_state.fit_to_screen = false;
             self.pan = Vec2::ZERO;
             self.crop_fit_pending = false;
@@ -168,13 +172,26 @@ impl RawSuiteDevelopApp {
                     self.mask_overlay_key = None;
                 }
             } else if scroll_y.abs() > 0.1 {
-                if self.ui_state.fit_to_screen {
-                    let fit_z = compute_fit_zoom(avail.size(), disp_w, disp_h);
-                    self.ui_state.zoom = fit_z;
-                    self.ui_state.fit_to_screen = false;
-                }
+                let display_zoom = if self.ui_state.fit_to_screen {
+                    compute_fit_zoom(avail.size(), disp_w, disp_h)
+                } else {
+                    proxy_zoom_from_source_zoom(
+                        self.ui_state.zoom,
+                        source_w,
+                        source_h,
+                        proxy_w,
+                        proxy_h,
+                    )
+                };
                 let factor = (1.0 + scroll_y * 0.0025).clamp(0.5, 2.0);
-                self.ui_state.zoom = (self.ui_state.zoom * factor).clamp(0.05, 8.0);
+                self.ui_state.zoom = source_zoom_from_proxy_zoom(
+                    (display_zoom * factor).clamp(0.05, 8.0),
+                    source_w,
+                    source_h,
+                    proxy_w,
+                    proxy_h,
+                );
+                self.ui_state.fit_to_screen = false;
                 self.ui_state_dirty = true;
             } else if self.ui_state.swipe_navigation_enabled
                 && self.ui_state.fit_to_screen
@@ -191,7 +208,13 @@ impl RawSuiteDevelopApp {
             let mut zoom = if self.ui_state.fit_to_screen {
                 fit_zoom
             } else {
-                self.ui_state.zoom
+                proxy_zoom_from_source_zoom(
+                    self.ui_state.zoom,
+                    source_w,
+                    source_h,
+                    proxy_w,
+                    proxy_h,
+                )
             };
             let mut pan = self.pan;
             if apply_zoom_at_anchor(
@@ -202,7 +225,8 @@ impl RawSuiteDevelopApp {
                 0.05,
                 8.0,
             ) {
-                self.ui_state.zoom = zoom;
+                self.ui_state.zoom =
+                    source_zoom_from_proxy_zoom(zoom, source_w, source_h, proxy_w, proxy_h);
                 self.ui_state.fit_to_screen = false;
                 self.pan = pan;
                 self.ui_state_dirty = true;
@@ -217,7 +241,15 @@ impl RawSuiteDevelopApp {
                 && !mask_segmenting
                 && ui
                     .input(|i| i.pointer.press_origin().or_else(|| i.pointer.hover_pos()))
-                    .is_some_and(|p| self.is_near_gradient_handle(p, avail, disp_w, disp_h)));
+                    .is_some_and(|p| {
+                        self.is_near_gradient_handle(
+                            p,
+                            avail,
+                            (disp_w, disp_h),
+                            (proxy_w, proxy_h),
+                            (source_w, source_h),
+                        )
+                    }));
         if is_middle_panning
             || is_pinching
             || mask_painting
@@ -297,7 +329,7 @@ impl RawSuiteDevelopApp {
         let effective_zoom = if self.ui_state.fit_to_screen {
             compute_fit_zoom(avail.size(), disp_w, disp_h)
         } else {
-            self.ui_state.zoom
+            proxy_zoom_from_source_zoom(self.ui_state.zoom, source_w, source_h, proxy_w, proxy_h)
         };
         if !self.ui_state.fit_to_screen && effective_zoom > 1.0 {
             self.request_full_resolution_proxy();
@@ -603,7 +635,15 @@ impl RawSuiteDevelopApp {
             }
         }
 
-        self.render_zoom_minimap(ui, avail, img_rect, tex_id, disp_w, disp_h, effective_zoom);
+        self.render_zoom_minimap(
+            ui,
+            avail,
+            img_rect,
+            tex_id,
+            disp_w,
+            disp_h,
+            self.ui_state.zoom,
+        );
 
         if self.crop_mode {
             self.render_crop_overlay(
@@ -1558,17 +1598,27 @@ impl RawSuiteDevelopApp {
         }
     }
 
-    fn is_near_gradient_handle(&self, pos: Pos2, avail: Rect, disp_w: u32, disp_h: u32) -> bool {
+    fn is_near_gradient_handle(
+        &self,
+        pos: Pos2,
+        avail: Rect,
+        display_size: (u32, u32),
+        proxy_size: (u32, u32),
+        source_size: (u32, u32),
+    ) -> bool {
         let Some(selected_id) = self.mask_editor_selected else {
             return false;
         };
         let Some(mask) = self.doc.masks.iter().find(|m| m.id == selected_id) else {
             return false;
         };
+        let (disp_w, disp_h) = display_size;
+        let (proxy_w, proxy_h) = proxy_size;
+        let (source_w, source_h) = source_size;
         let effective_zoom = if self.ui_state.fit_to_screen {
             compute_fit_zoom(avail.size(), disp_w, disp_h)
         } else {
-            self.ui_state.zoom
+            proxy_zoom_from_source_zoom(self.ui_state.zoom, source_w, source_h, proxy_w, proxy_h)
         };
         let img_rect = Rect::from_center_size(
             avail.center() + self.pan,
@@ -2063,16 +2113,28 @@ fn apply_zoom_at_anchor(
     true
 }
 
-pub(super) fn zoom_after_proxy_upgrade(
-    zoom: f32,
-    old_width: u32,
-    old_height: u32,
-    new_width: u32,
-    new_height: u32,
+fn proxy_zoom_from_source_zoom(
+    source_zoom: f32,
+    source_width: u32,
+    source_height: u32,
+    proxy_width: u32,
+    proxy_height: u32,
 ) -> f32 {
-    let old_edge = old_width.max(old_height).max(1) as f32;
-    let new_edge = new_width.max(new_height).max(1) as f32;
-    zoom * old_edge / new_edge
+    let source_edge = source_width.max(source_height).max(1) as f32;
+    let proxy_edge = proxy_width.max(proxy_height).max(1) as f32;
+    source_zoom * source_edge / proxy_edge
+}
+
+fn source_zoom_from_proxy_zoom(
+    proxy_zoom: f32,
+    source_width: u32,
+    source_height: u32,
+    proxy_width: u32,
+    proxy_height: u32,
+) -> f32 {
+    let source_edge = source_width.max(source_height).max(1) as f32;
+    let proxy_edge = proxy_width.max(proxy_height).max(1) as f32;
+    proxy_zoom * proxy_edge / source_edge
 }
 
 const COMPARE_SPLIT_LINE_HIT_HALF_WIDTH: f32 = 40.0;
@@ -2088,7 +2150,7 @@ impl RawSuiteDevelopApp {
         tex_id: egui::TextureId,
         disp_w: u32,
         disp_h: u32,
-        effective_zoom: f32,
+        source_zoom: f32,
     ) {
         if self.ui_state.fit_to_screen
             || (img_rect.width() <= avail.width() + 2.0
@@ -2133,7 +2195,7 @@ impl RawSuiteDevelopApp {
             painter.text(
                 pill_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                format!("{:.0}%", effective_zoom * 100.0),
+                format!("{:.0}%", source_zoom * 100.0),
                 egui::FontId::proportional(10.5),
                 Color32::from_rgba_unmultiplied(248, 250, 252, 230),
             );
@@ -2221,7 +2283,7 @@ impl RawSuiteDevelopApp {
         painter.text(
             inner_rect.left_top() + Vec2::new(4.0, 3.0),
             egui::Align2::LEFT_TOP,
-            format!("{:.0}%", effective_zoom * 100.0),
+            format!("{:.0}%", source_zoom * 100.0),
             egui::FontId::proportional(10.0),
             Color32::from_rgba_unmultiplied(248, 250, 252, 230),
         );
@@ -2507,9 +2569,17 @@ mod tests {
     }
 
     #[test]
-    fn proxy_upgrade_preserves_on_screen_image_size() {
-        let zoom = zoom_after_proxy_upgrade(3.79, 2560, 1707, 9504, 6336);
-        assert!((zoom * 9504.0 - 3.79 * 2560.0).abs() < 0.01);
+    fn source_relative_zoom_is_stable_across_proxy_sizes() {
+        let low_res_zoom = proxy_zoom_from_source_zoom(2.0, 9504, 6336, 2560, 1707);
+        let full_res_zoom = proxy_zoom_from_source_zoom(2.0, 9504, 6336, 9504, 6336);
+        assert!((low_res_zoom * 2560.0 - full_res_zoom * 9504.0).abs() < 0.01);
+        assert!((source_zoom_from_proxy_zoom(low_res_zoom, 9504, 6336, 2560, 1707) - 2.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn source_zoom_uses_current_proxy_dimensions() {
+        let source_zoom = source_zoom_from_proxy_zoom(3.79, 9504, 6336, 2560, 1707);
+        assert!((source_zoom - 3.79 * 2560.0 / 9504.0).abs() < 0.001);
     }
 
     #[test]

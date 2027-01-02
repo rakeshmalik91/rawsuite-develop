@@ -21,10 +21,11 @@ use rawsuite_develop_core::{
     AppSettings, BackdropMode, BrushStroke, ColorLabel, CropParams, CropRegion, DevelopParams,
     EditDocument, EditLayer, EditLayerKind, ExportFormatKind, ExportTargetDirMode,
     ExportWindowParams, HistoryStack, MaskKind, MaskLayer, PickFlag, Snapshot, SourceId,
-    ToneMapperChoice, UiFilmstripFilter, UiState, UiViewMode, WorkingColorSpace, apply_masked_rgb,
-    apply_masked_rgba8, combine_develop_params, compress_mask_raster, default_tone_curve,
-    eval_tone_curve, is_supported_ai_denoise_model_id, is_supported_ai_sharpen_model_id,
-    output_uv_to_source_uv, rasterize_mask_layer, rasterize_mask_layer_for_output_with_center,
+    ToneMapperChoice, UiFilmstripFilter, UiState, UiTabViewportState, UiViewMode,
+    WorkingColorSpace, apply_masked_rgb, apply_masked_rgba8, combine_develop_params,
+    compress_mask_raster, default_tone_curve, eval_tone_curve, is_supported_ai_denoise_model_id,
+    is_supported_ai_sharpen_model_id, output_uv_to_source_uv, rasterize_mask_layer,
+    rasterize_mask_layer_for_output_with_center,
 };
 use rawsuite_develop_gpu::{
     DevelopUniforms, GpuContext, HistogramBins, HistogramCompute, LensBlurPipeline,
@@ -41,6 +42,7 @@ use rawsuite_develop_io::{
 
 mod ai_auto;
 mod ai_worker;
+mod cache_maintenance;
 mod depth_worker;
 mod export_ops;
 mod file_ops;
@@ -615,6 +617,8 @@ struct QueuedExportJob {
 #[derive(PartialEq, Eq)]
 struct AiPreviewKey {
     path: PathBuf,
+    proxy_w: u32,
+    proxy_h: u32,
     region: Option<ai_worker::PreviewRegion>,
     step_keys: Vec<ai_worker::PipelineStepCacheKey>,
 }
@@ -679,6 +683,7 @@ enum SettingsTab {
     Develop,
     Ai,
     Performance,
+    Cache,
     Shortcuts,
     FileAssociations,
     Updates,
@@ -713,10 +718,11 @@ struct FolderTab {
     scanning_folder_name: Option<String>,
     scan_gen: u64,
     folder_history: folder_tree::FolderNavHistory,
+    viewport: UiTabViewportState,
 }
 
 impl FolderTab {
-    fn new(id: u64, folder: Option<PathBuf>) -> Self {
+    fn new(id: u64, folder: Option<PathBuf>, viewport: UiTabViewportState) -> Self {
         let title = folder
             .as_ref()
             .and_then(|p| p.file_name())
@@ -735,8 +741,24 @@ impl FolderTab {
             scanning_folder_name: None,
             scan_gen: 0,
             folder_history,
+            viewport,
         }
     }
+}
+
+fn find_tab_viewport(
+    tab_viewports: &HashMap<PathBuf, UiTabViewportState>,
+    folder: &Path,
+) -> Option<UiTabViewportState> {
+    tab_viewports
+        .get(folder)
+        .copied()
+        .or_else(|| {
+            tab_viewports
+                .iter()
+                .find(|(path, _)| paths_match(path, folder))
+                .map(|(_, viewport)| *viewport)
+        })
 }
 
 fn build_filmstrip_items(folder: Option<&Path>, paths: Vec<PathBuf>) -> Vec<FilmstripItem> {
@@ -832,9 +854,8 @@ pub struct RawSuiteDevelopApp {
     active_drag_group: Option<String>,
     snapshot_name_buf: String,
 
-    // Viewport interaction state (non-persisted transient pan)
+    // Viewport interaction state
     pan: Vec2,
-    initial_pan_restore_pending: bool,
     minimap_collapsed: bool,
     dragging_split: bool,
     compare_left_layer_ids: HashSet<u64>,
@@ -904,6 +925,9 @@ pub struct RawSuiteDevelopApp {
     ai_preview_progress: Option<(&'static str, usize, usize)>,
     ai_preview_started_at: Option<Instant>,
     last_ai_ms: Option<f32>,
+    cache_cleanup_tx: Sender<cache_maintenance::Request>,
+    cache_cleanup_rx: Receiver<cache_maintenance::Response>,
+    cache_cleanup_pending: bool,
     ai_denoise_auto_note: Option<String>,
     ai_sharpen_auto_note: Option<String>,
     mask_raster_cache: HashMap<(u64, u32, u32), Vec<u8>>,
@@ -1070,6 +1094,11 @@ impl RawSuiteDevelopApp {
         let (ai_tx, ai_rx) = ai_worker::spawn_worker(cc.egui_ctx.clone());
         let (mask_tx, mask_rx) = mask_worker::spawn_worker(cc.egui_ctx.clone());
         let (depth_tx, depth_rx) = depth_worker::spawn_worker(cc.egui_ctx.clone());
+        let (cache_cleanup_tx, cache_cleanup_rx) = cache_maintenance::spawn_worker(
+            app_paths.clone(),
+            cache_maintenance::CleanupSettings::from(&settings),
+            cc.egui_ctx.clone(),
+        );
         let egui_ctx = cc.egui_ctx.clone();
 
         std::thread::Builder::new()
@@ -1211,6 +1240,11 @@ impl RawSuiteDevelopApp {
         let export_dialog = ui_state.export_params.clone();
         let start_fullscreen = ui_state.fullscreen;
         let initial_pan = Vec2::new(ui_state.pan[0], ui_state.pan[1]);
+        let initial_tab_viewport = UiTabViewportState {
+            fit_to_screen: ui_state.fit_to_screen,
+            zoom: ui_state.zoom,
+            pan: ui_state.pan,
+        };
         let mask_overlay_visible = ui_state.mask_overlay_visible;
         let mask_overlay_outline_only = ui_state.mask_overlay_outline_only;
         let dummy_doc = empty_doc(PathBuf::from("synthetic-demo.arw"));
@@ -1237,7 +1271,7 @@ impl RawSuiteDevelopApp {
             ui_state_dirty: false,
             did_initial_inspector_focus: false,
             last_ui_save: Instant::now(),
-            tabs: vec![FolderTab::new(1, None)],
+            tabs: vec![FolderTab::new(1, None, initial_tab_viewport)],
             active_tab_idx: 0,
             next_tab_id: 2,
             current_folder: None,
@@ -1255,7 +1289,6 @@ impl RawSuiteDevelopApp {
             active_drag_group: None,
             snapshot_name_buf: String::new(),
             pan: initial_pan,
-            initial_pan_restore_pending: initial_pan.length_sq() > 1e-4,
             minimap_collapsed: false,
             dragging_split: false,
             compare_left_layer_ids: HashSet::new(),
@@ -1323,6 +1356,9 @@ impl RawSuiteDevelopApp {
             ai_preview_progress: None,
             ai_preview_started_at: None,
             last_ai_ms: None,
+            cache_cleanup_tx,
+            cache_cleanup_rx,
+            cache_cleanup_pending: false,
             ai_denoise_auto_note: None,
             ai_sharpen_auto_note: None,
             mask_raster_cache: HashMap::new(),
@@ -1441,16 +1477,33 @@ impl RawSuiteDevelopApp {
             .filter(|p| !p.as_os_str().is_empty())
             .cloned()
             .collect();
-        let saved_tab_idx = self.ui_state.active_tab_index;
+        let saved_tab_idx = self
+            .ui_state
+            .active_tab_index
+            .min(saved_folders.len().saturating_sub(1));
         let saved_tab_files = self.ui_state.tab_active_files.clone();
         let saved_folder = self.ui_state.open_folder.clone();
         let saved_active = self.ui_state.active_file.clone();
         let saved_files = self.ui_state.open_files.clone();
         let was_demo = self.ui_state.was_synthetic_demo;
-        let saved_fit = self.ui_state.fit_to_screen;
-        let saved_zoom = self.ui_state.zoom;
+        let legacy_tab_viewport = UiTabViewportState {
+            fit_to_screen: self.ui_state.fit_to_screen,
+            zoom: self.ui_state.zoom,
+            pan: [0.0; 2],
+        };
 
         if !saved_folders.is_empty() {
+            for (index, folder) in saved_folders.iter().enumerate() {
+                let mut viewport = self
+                    .tab_viewport_for_folder(folder)
+                    .unwrap_or(legacy_tab_viewport);
+                if index == saved_tab_idx {
+                    viewport.pan = self.ui_state.pan;
+                }
+                self.ui_state
+                    .tab_viewports
+                    .insert(folder.clone(), viewport);
+            }
             for (i, folder) in saved_folders.iter().enumerate() {
                 let pref = saved_tab_files
                     .get(folder)
@@ -1485,15 +1538,17 @@ impl RawSuiteDevelopApp {
         } else if was_demo {
             self.load_synthetic_demo();
         }
-
-        self.ui_state.fit_to_screen = saved_fit;
-        self.ui_state.zoom = saved_zoom;
     }
 
     fn save_active_tab_snapshot(&mut self) {
         if self.doc_dirty {
             self.flush_current_doc_to_sidecar(false);
         }
+        let viewport = UiTabViewportState {
+            fit_to_screen: self.ui_state.fit_to_screen,
+            zoom: self.ui_state.zoom,
+            pan: [self.pan.x, self.pan.y],
+        };
         if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
             tab.folder = self.current_folder.clone();
             tab.title = self
@@ -1508,18 +1563,26 @@ impl RawSuiteDevelopApp {
             tab.selected_idx = self.selected_idx;
             tab.is_scanning = self.is_folder_scanning;
             tab.scanning_folder_name = self.scanning_folder_name.take();
+            tab.viewport = viewport;
         }
     }
 
     fn load_tab_into_active(&mut self, idx: usize) {
         self.active_tab_idx = idx;
         self.scroll_folder_tree_to_active = true;
+        let mut viewport = None;
         if let Some(tab) = self.tabs.get_mut(idx) {
             self.current_folder = tab.folder.clone();
             self.filmstrip = std::mem::take(&mut tab.filmstrip);
             self.selected_idx = tab.selected_idx;
             self.is_folder_scanning = tab.is_scanning;
             self.scanning_folder_name = tab.scanning_folder_name.take();
+            viewport = Some(tab.viewport);
+        }
+        if let Some(viewport) = viewport {
+            self.ui_state.fit_to_screen = viewport.fit_to_screen;
+            self.ui_state.zoom = viewport.zoom;
+            self.pan = Vec2::new(viewport.pan[0], viewport.pan[1]);
         }
         self.ui_state.open_folder = self.current_folder.clone();
         self.ui_state.active_tab_index = self.active_tab_idx;
@@ -1553,6 +1616,10 @@ impl RawSuiteDevelopApp {
             self.active_tab_idx.min(self.tabs.len() - 1)
         };
         self.load_tab_into_active(next_idx);
+    }
+
+    fn tab_viewport_for_folder(&self, folder: &Path) -> Option<UiTabViewportState> {
+        find_tab_viewport(&self.ui_state.tab_viewports, folder)
     }
 
     fn open_folder_tab(&mut self, folder: &Path, preferred_file: Option<&Path>, activate: bool) {
@@ -1606,13 +1673,24 @@ impl RawSuiteDevelopApp {
             && self.filmstrip.is_empty()
             && !self.is_folder_scanning
         {
+            if let Some(viewport) = self.tab_viewport_for_folder(folder) {
+                if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+                    tab.viewport = viewport;
+                }
+                self.ui_state.fit_to_screen = viewport.fit_to_screen;
+                self.ui_state.zoom = viewport.zoom;
+                self.pan = Vec2::new(viewport.pan[0], viewport.pan[1]);
+            }
             self.open_folder(folder, preferred_file);
             return;
         }
 
         let new_id = self.next_tab_id;
         self.next_tab_id += 1;
-        let new_tab = FolderTab::new(new_id, Some(folder.to_path_buf()));
+        let viewport = self
+            .tab_viewport_for_folder(folder)
+            .unwrap_or_default();
+        let new_tab = FolderTab::new(new_id, Some(folder.to_path_buf()), viewport);
         self.save_active_tab_snapshot();
         self.tabs.push(new_tab);
         let new_idx = self.tabs.len() - 1;
@@ -2435,11 +2513,6 @@ impl RawSuiteDevelopApp {
             HistoryStack::new(doc)
         };
         self.active_drag_group = None;
-        if self.initial_pan_restore_pending {
-            self.initial_pan_restore_pending = false;
-        } else {
-            self.pan = Vec2::ZERO;
-        }
     }
 
     fn request_decode(&mut self, path: PathBuf, synthetic: bool) {
@@ -2801,11 +2874,6 @@ impl RawSuiteDevelopApp {
             (None, None)
         };
 
-        if !self.ui_state.fit_to_screen {
-            self.ui_state.zoom =
-                viewport::zoom_after_proxy_upgrade(self.ui_state.zoom, old_w, old_h, proxy_w, proxy_h);
-            self.ui_state_dirty = true;
-        }
         if let Some(loaded) = &mut self.loaded {
             loaded.proxy_w = proxy_w;
             loaded.proxy_h = proxy_h;
@@ -3257,11 +3325,12 @@ impl RawSuiteDevelopApp {
     }
 
     fn sync_ai_preview(&mut self) {
-        let Some((path, raw, proxy_max_edge)) = self.loaded.as_ref().map(|loaded| {
+        let Some((path, raw, proxy_w, proxy_h)) = self.loaded.as_ref().map(|loaded| {
             (
                 loaded.path.clone(),
                 Arc::clone(&loaded.raw),
-                self.settings.proxy_max_edge,
+                loaded.proxy_w,
+                loaded.proxy_h,
             )
         }) else {
             if self.last_ai_key.take().is_some() || self.active_ai_cancel.is_some() {
@@ -3295,6 +3364,8 @@ impl RawSuiteDevelopApp {
         let any_enabled = !steps.is_empty();
         let key = AiPreviewKey {
             path: path.clone(),
+            proxy_w,
+            proxy_h,
             region: if any_enabled {
                 self.ai_view_region
             } else {
@@ -3380,7 +3451,8 @@ impl RawSuiteDevelopApp {
             generation,
             path,
             raw,
-            proxy_max_edge,
+            demosaic_quality: self.settings.demosaic_quality,
+            proxy_max_edge: proxy_w.max(proxy_h),
             region,
             steps,
             cancel,
@@ -3442,7 +3514,8 @@ impl RawSuiteDevelopApp {
                             Some("AI Denoise preview requires a GPU renderer.".to_string());
                         continue;
                     };
-                    match upload_xyz_rgba16f_bytes(gpu_ctx, &xyz_f16_bytes, width, height) {
+                    match upload_xyz_rgba16f_bytes(gpu_ctx, xyz_f16_bytes.as_slice(), width, height)
+                    {
                         Ok(texture) => {
                             if let Some(loaded) = &mut self.loaded {
                                 loaded.ai_input_tex = Some(texture);
@@ -5063,6 +5136,24 @@ impl eframe::App for RawSuiteDevelopApp {
         self.poll_update_events(&ctx);
         self.poll_export_responses();
         self.poll_thumb_responses(&ctx);
+        while let Ok(response) = self.cache_cleanup_rx.try_recv() {
+            self.cache_cleanup_pending = false;
+            if response.notify_user {
+                let report = response.report;
+                let message = format!(
+                    "Cache cleanup removed {} file(s) ({:.1} MiB); {:.1} MiB remain{}.",
+                    report.removed_files,
+                    report.removed_bytes as f64 / (1024.0 * 1024.0),
+                    report.remaining_bytes as f64 / (1024.0 * 1024.0),
+                    if report.errors.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {} item(s) could not be cleaned", report.errors.len())
+                    }
+                );
+                self.show_toast(message, !report.errors.is_empty());
+            }
+        }
 
         if (!self.show_splash || self.splash_painted_once) && self.pending_startup.is_some() {
             if let Some(ctx) = &self.gpu_ctx {
@@ -5433,6 +5524,7 @@ impl eframe::App for RawSuiteDevelopApp {
                     ui.set_min_size(Vec2::new(720.0, 460.0));
                     let mut changed = false;
                     let mut reload_active = false;
+                    let mut cache_cleanup_settings_changed = false;
                     let card_frame = || {
                         egui::Frame::new()
                             .fill(Color32::from_rgb(30, 32, 38))
@@ -5457,6 +5549,7 @@ impl eframe::App for RawSuiteDevelopApp {
                                 (SettingsTab::Develop, "Develop"),
                                 (SettingsTab::Ai, "AI Denoise / Sharpen"),
                                 (SettingsTab::Performance, "Performance"),
+                                (SettingsTab::Cache, "Cache"),
                                 (SettingsTab::Shortcuts, "Shortcuts"),
                                 (SettingsTab::FileAssociations, "File Associations"),
                                 (SettingsTab::Updates, "Updates"),
@@ -6078,12 +6171,91 @@ impl eframe::App for RawSuiteDevelopApp {
                                                     });
                                                 });
                                             }
+                                            SettingsTab::Cache => {
+                                                ui.label(RichText::new("Cache").strong().size(18.0));
+                                                ui.label(RichText::new("Control retention and storage limits for generated previews, thumbnails, and depth maps.").size(12.0).weak());
+                                                ui.add_space(12.0);
+
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.label(RichText::new("Automatic Cleanup").strong().size(13.0));
+                                                    ui.label(RichText::new("Cleanup runs at startup, daily, and after changing these limits.").size(11.5).weak());
+                                                    ui.add_space(8.0);
+                                                    ui.horizontal(|ui| {
+                                                        ui.label("Remove cache files older than");
+                                                        if ui.add(egui::Slider::new(&mut self.settings.cache_max_age_days, 1..=365).suffix(" days")).changed() {
+                                                            changed = true;
+                                                            cache_cleanup_settings_changed = true;
+                                                        }
+                                                    });
+                                                    ui.horizontal(|ui| {
+                                                        ui.label("Maximum combined cache size");
+                                                        if ui.add(egui::Slider::new(&mut self.settings.cache_max_size_mb, 256..=16384).suffix(" MiB")).changed() {
+                                                            changed = true;
+                                                            cache_cleanup_settings_changed = true;
+                                                        }
+                                                    });
+                                                    ui.label(RichText::new(format!(
+                                                        "Current limit: {:.1} GiB",
+                                                        self.settings.cache_max_size_mb as f32 / 1024.0
+                                                    )).size(11.5).weak());
+                                                });
+
+                                                ui.add_space(8.0);
+                                                card_frame().show(ui, |ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    ui.label(RichText::new("Managed Caches").strong().size(13.0));
+                                                    ui.label(RichText::new(format!(
+                                                        "AI previews: {}",
+                                                        self.app_paths.data_dir.join("cache").join("ai-preview").display()
+                                                    )).size(11.5).weak());
+                                                    ui.label(RichText::new(format!(
+                                                        "Thumbnails: {}",
+                                                        self.app_paths.data_dir.join("thumbs").display()
+                                                    )).size(11.5).weak());
+                                                    ui.label(RichText::new(format!(
+                                                        "Depth maps: {}",
+                                                        self.app_paths.data_dir.join("cache").join("depth").display()
+                                                    )).size(11.5).weak());
+                                                    ui.add_space(8.0);
+                                                    ui.label(RichText::new("Only generated cache files are removed; photos, edits, and settings are not affected.").size(11.5).weak());
+                                                    ui.add_space(6.0);
+                                                    if ui.add_enabled(
+                                                        !self.cache_cleanup_pending,
+                                                        egui::Button::new("Clean Now"),
+                                                    ).clicked() {
+                                                        match self.cache_cleanup_tx.send(cache_maintenance::Request::CleanNow) {
+                                                            Ok(()) => self.cache_cleanup_pending = true,
+                                                            Err(error) => self.show_toast(
+                                                                format!("Cache cleanup worker is unavailable: {error}"),
+                                                                true,
+                                                            ),
+                                                        }
+                                                    }
+                                                    if self.cache_cleanup_pending {
+                                                        ui.label(RichText::new("Cleaning caches…").size(11.5).weak());
+                                                    }
+                                                });
+                                            }
                                         }
                                     });
                             },
                         );
                     });
 
+                    if cache_cleanup_settings_changed {
+                        let cleanup_settings =
+                            cache_maintenance::CleanupSettings::from(&self.settings);
+                        if let Err(error) = self
+                            .cache_cleanup_tx
+                            .send(cache_maintenance::Request::UpdateSettings(cleanup_settings))
+                        {
+                            self.show_toast(
+                                format!("Could not update cache cleanup settings: {error}"),
+                                true,
+                            );
+                        }
+                    }
                     if changed {
                         let _ = save_settings(&self.app_paths, &self.settings);
                     }
@@ -6958,9 +7130,41 @@ impl RawSuiteDevelopApp {
         }
     }
 
+    fn sync_tab_viewports(&mut self) -> bool {
+        let active_viewport = UiTabViewportState {
+            fit_to_screen: self.ui_state.fit_to_screen,
+            zoom: self.ui_state.zoom,
+            pan: [self.pan.x, self.pan.y],
+        };
+        if let Some(tab) = self.tabs.get_mut(self.active_tab_idx) {
+            tab.viewport = active_viewport;
+        }
+
+        let tab_viewports: HashMap<PathBuf, UiTabViewportState> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| {
+                let folder = if index == self.active_tab_idx {
+                    self.current_folder.as_ref()
+                } else {
+                    tab.folder.as_ref()
+                }?;
+                Some((folder.clone(), tab.viewport))
+            })
+            .collect();
+        if self.ui_state.tab_viewports == tab_viewports {
+            false
+        } else {
+            self.ui_state.tab_viewports = tab_viewports;
+            true
+        }
+    }
+
     fn sync_ui_state(&mut self, ctx: &egui::Context, force_save: bool) {
         let mut changed = self.ui_state.active_tab_index != self.active_tab_idx
             || self.ui_state.export_params != self.export_dialog;
+        changed |= self.sync_tab_viewports();
 
         let mut open_folders_match = self.ui_state.open_folders.len() == self.tabs.len();
         if open_folders_match {
@@ -7087,6 +7291,7 @@ impl Drop for RawSuiteDevelopApp {
         if let Some(cancel) = self.active_ai_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.sync_tab_viewports();
         self.ui_state.pan = [self.pan.x, self.pan.y];
         let _ = save_ui_state(&self.app_paths, &self.ui_state);
         let _ = self.ai_tx.send(ai_worker::Request::Shutdown);
@@ -7318,6 +7523,53 @@ mod tests {
     fn fit_zoom_scales_proportionally() {
         let z = compute_fit_zoom(Vec2::new(1024.0, 524.0), 2000, 1000);
         assert!((z - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn tab_viewport_state_keeps_zoom_independent_per_folder() {
+        let tab_viewports = HashMap::from([
+            (
+                PathBuf::from("/photos/one"),
+                UiTabViewportState {
+                    fit_to_screen: false,
+                    zoom: 2.0,
+                    pan: [120.0, -40.0],
+                },
+            ),
+            (
+                PathBuf::from("/photos/two"),
+                UiTabViewportState {
+                    fit_to_screen: false,
+                    zoom: 3.0,
+                    pan: [-85.0, 60.0],
+                },
+            ),
+        ]);
+
+        assert_eq!(
+            find_tab_viewport(&tab_viewports, Path::new("/photos/one"))
+                .expect("first tab viewport")
+                .zoom,
+            2.0
+        );
+        assert_eq!(
+            find_tab_viewport(&tab_viewports, Path::new("/photos/two"))
+                .expect("second tab viewport")
+                .zoom,
+            3.0
+        );
+        assert_eq!(
+            find_tab_viewport(&tab_viewports, Path::new("/photos/one"))
+                .expect("first tab viewport")
+                .pan,
+            [120.0, -40.0]
+        );
+        assert_eq!(
+            find_tab_viewport(&tab_viewports, Path::new("/photos/two"))
+                .expect("second tab viewport")
+                .pan,
+            [-85.0, 60.0]
+        );
     }
 
     #[test]

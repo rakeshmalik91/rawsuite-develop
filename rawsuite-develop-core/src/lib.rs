@@ -40,7 +40,8 @@ pub use params::{
     FullscreenControlButton, FullscreenControlsConfig, FullscreenControlsShape,
     FullscreenPanelGeometry, FullscreenPanelsState, LinearGradientMask, MaskKind, MaskLayer,
     MaskRaster, PickFlag, RadialGradientMask, ToneMapperChoice,
-    UiFilmstripFilter, UiState, UiViewMode, WhiteBalance, WorkingColorSpace, bake_tone_curve_lut,
+    UiFilmstripFilter, UiState, UiTabViewportState, UiViewMode, WhiteBalance, WorkingColorSpace,
+    bake_tone_curve_lut,
     combine_develop_params, default_tone_curve, eval_tone_curve,
 };
 pub use tile::{TileLayout, TileRect, compute_apron_px};

@@ -13,7 +13,7 @@ This document describes the technical implementation of **AI Lens Blur** (depth-
 |---|---|
 | `rawsuite-develop-ai/src/depth.rs` | `DepthMap` schema, SHA-256 verification, ONNX Runtime session cache (DirectML GPU / CPU fallback), `518 × 518` ImageNet preprocessing, disparity normalization, `f32` bilinear upsampling, and He et al. 3×3 RGB color-covariance Guided Filter edge refinement. |
 | `rawsuite-develop-gpu/src/lens_blur.rs` | `LensBlurPipeline` & `LensBlurUniforms` executing a depth-aware bokeh scatter/gather WGSL compute pass on `Rgba8Unorm` textures. |
-| `rawsuite-develop-app/src/app/depth_worker.rs` | Background worker thread (`rawsuite-develop-depth-worker`) with generation-based cancellation, `rayon`-parallelized sRGB proxy conversion, and persistent disk cache (`~/.rawsuite-develop/cache/depth/*.rsd`). |
+| `rawsuite-develop-app/src/app/depth_worker.rs` | Background worker thread (`rawsuite-develop-depth-worker`) with generation-based cancellation, `rayon`-parallelized sRGB proxy conversion, and persistent disk cache (`~/.rawsuite-develop/cache/depth/*.rsd`); legacy entries are migrated from the platform cache directory. |
 | `rawsuite-develop-app/src/app/mod.rs` | Per-image `depth_map` / `depth_tex` (`R8Unorm`) cache, layer execution loop with `MaskCompositePipeline` support, image-switch cancellation, and bottom elapsed-time progress bar with `Cancel` button. |
 | `rawsuite-develop-app/src/app/export_ops.rs` | Reuses active session `cached_depth` when exporting the loaded image (falls back to running depth estimation on cold batch exports) and executes `LensBlurPipeline` at **64 samples** with optional mask compositing. |
 | `rawsuite-develop-app/src/app/inspector.rs` | **AI Lens Blur** layer controls (enable, model dropdown, `Amount`, `Focal Depth %`, `Focal Range %`, `Bokeh Boost`, focus-point picker, `Visualize: Off / Depth / Focus Band`, `Recompute Depth`). |
@@ -38,7 +38,7 @@ All depth models live under `rawsuite-develop-app/resources/ai/`, are tracked by
 
 ## 3. Depth Estimation Pipeline
 
-1. **Disk Cache Check:** `depth_worker.rs` checks `~/.rawsuite-develop/cache/depth/<hash>.rsd` (header magic `RSD1` + `width: u32` + `height: u32` + raw `u8` depth payload), keyed by source filename, file size, modified timestamp, `model_id`, and `proxy_max_edge`. Cache hits load in **`~5 ms`**.
+1. **Disk Cache Check:** `depth_worker.rs` checks `~/.rawsuite-develop/cache/depth/<hash>.rsd` (header magic `RSD2` + `width: u32` + `height: u32` + raw `u8` depth payload), keyed by source filename, file size, modified timestamp, `model_id`, and `proxy_max_edge`. Legacy entries are migrated from the platform cache directory on access. Cache hits load in **`~5 ms`**.
 2. **Proxy & Exposure Normalization:** On a cache miss, a `1536 px` linear proxy is built (`raw.build_linear_proxy_rgb(1536)`) and normalized using the `99.5th` percentile white-point (`compute_exposure_white_point`) before `rayon`-parallelized linear-to-sRGB `u8` conversion. This prevents specular highlights from crushing dark feather/foliage edges.
 3. **ONNX Inference:** Input is scaled to a dynamic **`728 px` long edge** preserving aspect ratio with both dimensions rounded to multiples of `14` (e.g., `728 × 490` for 3:2 RAWs), normalized with ImageNet mean/std, and run through `depth-anything-v2-small.onnx` (DirectML GPU preferred, CPU fallback).
 4. **Disparity Normalization & Two-Pass Edge Refinement:**

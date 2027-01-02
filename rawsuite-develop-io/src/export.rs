@@ -546,9 +546,11 @@ fn raw_metadata_from_source(
             })
     };
 
-    let mut metadata = rawler::decoders::RawMetadata::default();
-    metadata.make = ascii(Tag::Make).unwrap_or_default();
-    metadata.model = ascii(Tag::Model).unwrap_or_default();
+    let mut metadata = rawler::decoders::RawMetadata {
+        make: ascii(Tag::Make).unwrap_or_default(),
+        model: ascii(Tag::Model).unwrap_or_default(),
+        ..Default::default()
+    };
     metadata.exif.date_time_original = ascii(Tag::DateTimeOriginal);
     metadata.exif.create_date = ascii(Tag::DateTimeDigitized);
     metadata.exif.modify_date = ascii(Tag::DateTime);

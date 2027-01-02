@@ -1,16 +1,421 @@
+use std::fs::{self, OpenOptions};
+use std::hash::{Hash, Hasher};
+use std::io::Write;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use lru::LruCache;
 use rawsuite_develop_core::{
-    DevelopParams, MaskLayer, WorkingColorSpace, apply_develop_to_linear_rgb, apply_masked_rgb,
-    rasterize_mask_layer,
+    DemosaicQuality, DevelopParams, MaskLayer, WorkingColorSpace, apply_develop_to_linear_rgb,
+    apply_masked_rgb, rasterize_mask_layer,
 };
 use rawsuite_develop_io::RawImage;
+
+const AI_PREVIEW_CACHE_MAGIC: &[u8; 8] = b"RSDAPV01";
+const AI_PREVIEW_CACHE_PREFIX: &str = "ai-preview-v1-";
+const AI_PREVIEW_CACHE_EXTENSION: &str = "rsdp";
+const AI_PREVIEW_CACHE_MAX_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
+const AI_PREVIEW_CACHE_HEADER_BYTES: u64 = 20;
+const AI_PREVIEW_CACHE_MAX_IDENTITY_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SourceStamp {
+    file_size: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
+    partial_hash: [u8; 16],
+}
+
+struct CachedLinearProxy {
+    path: PathBuf,
+    source_stamp: Option<SourceStamp>,
+    demosaic_quality: u8,
+    proxy_max_edge: u32,
+    width: u32,
+    height: u32,
+    rgb: Vec<f32>,
+}
+
+fn source_stamp(path: &Path) -> Option<SourceStamp> {
+    let source_id = rawsuite_develop_io::compute_source_id(path).ok()?;
+    let modified = fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?;
+    Some(SourceStamp {
+        file_size: source_id.file_size,
+        modified_secs: modified.as_secs(),
+        modified_nanos: modified.subsec_nanos(),
+        partial_hash: source_id.partial_hash,
+    })
+}
+
+fn demosaic_quality_key(quality: DemosaicQuality) -> u8 {
+    match quality {
+        DemosaicQuality::FastBilinear => 0,
+        DemosaicQuality::Rcd => 1,
+        DemosaicQuality::Amaze => 2,
+        DemosaicQuality::Markesteijn => 3,
+    }
+}
+
+fn ai_preview_cache_dir() -> PathBuf {
+    let paths = rawsuite_develop_io::AppPaths::resolve();
+    let cache_dir = paths.data_dir.join("cache").join("ai-preview");
+    let legacy_cache_dir = paths.cache_dir.join("ai-preview");
+    if cache_dir != legacy_cache_dir {
+        migrate_ai_preview_cache(&legacy_cache_dir, &cache_dir);
+    }
+    cache_dir
+}
+
+fn ai_preview_cache_path(cache_dir: &Path, identity: &[u8]) -> PathBuf {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    identity.hash(&mut hasher);
+    cache_dir.join(format!(
+        "{AI_PREVIEW_CACHE_PREFIX}{:016x}.{AI_PREVIEW_CACHE_EXTENSION}",
+        hasher.finish()
+    ))
+}
+
+fn migrate_ai_preview_cache(legacy_dir: &Path, cache_dir: &Path) {
+    let entries = match fs::read_dir(legacy_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            log::warn!(
+                "Could not inspect legacy AI preview cache {}: {error}",
+                legacy_dir.display()
+            );
+            return;
+        }
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                log::warn!(
+                    "Could not inspect an entry in legacy AI preview cache {}: {error}",
+                    legacy_dir.display()
+                );
+                continue;
+            }
+        };
+        let source = entry.path();
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                log::warn!(
+                    "Could not inspect legacy AI preview cache entry {}: {error}",
+                    source.display()
+                );
+                continue;
+            }
+        };
+        if !file_type.is_file()
+            || !source.extension().is_some_and(|ext| ext == AI_PREVIEW_CACHE_EXTENSION)
+            || !source
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(AI_PREVIEW_CACHE_PREFIX))
+        {
+            continue;
+        }
+
+        if let Err(error) = fs::create_dir_all(cache_dir) {
+            log::warn!(
+                "Could not create AI preview cache directory {}: {error}",
+                cache_dir.display()
+            );
+            return;
+        }
+        let destination = cache_dir.join(entry.file_name());
+        match destination.try_exists() {
+            Ok(true) => {
+                if let Err(error) = fs::remove_file(&source) {
+                    log::warn!(
+                        "Could not remove duplicate legacy AI preview cache {}: {error}",
+                        source.display()
+                    );
+                }
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!(
+                    "Could not check AI preview cache destination {}: {error}",
+                    destination.display()
+                );
+                continue;
+            }
+        }
+        if let Err(error) = fs::rename(&source, &destination) {
+            log::warn!(
+                "Could not migrate AI preview cache {} to {}: {error}",
+                source.display(),
+                destination.display()
+            );
+        }
+    }
+}
+
+fn proxy_dimensions(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
+    let effective_max = if max_edge == 0 {
+        16_384
+    } else {
+        max_edge.min(16_384)
+    };
+    let long_edge = width.max(height).max(1);
+    if long_edge <= effective_max {
+        (width, height)
+    } else {
+        let scale = effective_max as f64 / long_edge as f64;
+        (
+            ((width as f64 * scale).round() as u32).max(1),
+            ((height as f64 * scale).round() as u32).max(1),
+        )
+    }
+}
+
+fn read_ai_preview_cache(
+    cache_dir: &Path,
+    identity: &[u8],
+    expected_dimensions: (u32, u32),
+) -> Result<Option<(u32, u32, Vec<u8>)>, String> {
+    let cache_path = ai_preview_cache_path(cache_dir, identity);
+    let file_size = match fs::metadata(&cache_path) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "could not inspect {}: {error}",
+                cache_path.display()
+            ));
+        }
+    };
+    if file_size
+        > AI_PREVIEW_CACHE_MAX_ENTRY_BYTES
+            + AI_PREVIEW_CACHE_HEADER_BYTES
+            + AI_PREVIEW_CACHE_MAX_IDENTITY_BYTES as u64
+    {
+        invalidate_ai_preview_cache(&cache_path);
+        return Ok(None);
+    }
+
+    let bytes = match fs::read(&cache_path) {
+        Ok(bytes) => bytes,
+        Err(error) => return Err(format!("could not read {}: {error}", cache_path.display())),
+    };
+    let parsed = (|| {
+        if bytes.len() < AI_PREVIEW_CACHE_HEADER_BYTES as usize
+            || &bytes[..8] != AI_PREVIEW_CACHE_MAGIC
+        {
+            return Err("invalid cache header".to_string());
+        }
+        let width = u32::from_le_bytes(bytes[8..12].try_into().expect("fixed-width slice"));
+        let height = u32::from_le_bytes(bytes[12..16].try_into().expect("fixed-width slice"));
+        let identity_len =
+            u32::from_le_bytes(bytes[16..20].try_into().expect("fixed-width slice")) as usize;
+        if identity_len > AI_PREVIEW_CACHE_MAX_IDENTITY_BYTES {
+            return Err("cache identity exceeds the size limit".to_string());
+        }
+        if (width, height) != expected_dimensions {
+            return Err("cache dimensions do not match the decoded source proxy".to_string());
+        }
+        let payload_len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(8))
+            .ok_or_else(|| "cache dimensions overflow".to_string())?;
+        if payload_len as u64 > AI_PREVIEW_CACHE_MAX_ENTRY_BYTES {
+            return Err("cache payload exceeds the size limit".to_string());
+        }
+        let payload_start = (AI_PREVIEW_CACHE_HEADER_BYTES as usize)
+            .checked_add(identity_len)
+            .ok_or_else(|| "cache identity length overflow".to_string())?;
+        let expected_len = payload_start
+            .checked_add(payload_len)
+            .ok_or_else(|| "cache file length overflow".to_string())?;
+        if expected_len != bytes.len() {
+            return Err("cache payload length does not match its dimensions".to_string());
+        }
+        if &bytes[20..payload_start] != identity {
+            return Ok(None);
+        }
+        Ok(Some((width, height, bytes[payload_start..].to_vec())))
+    })();
+
+    match parsed {
+        Ok(result) => Ok(result),
+        Err(error) => {
+            log::warn!(
+                "Ignoring invalid AI preview cache {}: {error}",
+                cache_path.display()
+            );
+            invalidate_ai_preview_cache(&cache_path);
+            Ok(None)
+        }
+    }
+}
+
+fn read_ai_preview_cache_for_identities(
+    cache_dir: &Path,
+    identities: &[&[u8]],
+    expected_dimensions: (u32, u32),
+) -> Result<Option<(u32, u32, Vec<u8>)>, String> {
+    for identity in identities {
+        if let Some(cached) = read_ai_preview_cache(cache_dir, identity, expected_dimensions)? {
+            return Ok(Some(cached));
+        }
+    }
+    Ok(None)
+}
+
+fn write_ai_preview_cache(
+    cache_dir: &Path,
+    identity: &[u8],
+    width: u32,
+    height: u32,
+    payload: &[u8],
+) -> Result<(), String> {
+    let expected_len = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(8))
+        .ok_or_else(|| "AI preview cache dimensions overflow".to_string())?;
+    if width == 0 || height == 0 || expected_len != payload.len() {
+        return Err("AI preview cache payload dimensions do not match".to_string());
+    }
+    if payload.len() as u64 > AI_PREVIEW_CACHE_MAX_ENTRY_BYTES {
+        log::debug!(
+            "Skipping AI preview cache entry larger than {} MiB",
+            AI_PREVIEW_CACHE_MAX_ENTRY_BYTES / (1024 * 1024)
+        );
+        return Ok(());
+    }
+    if identity.len() > AI_PREVIEW_CACHE_MAX_IDENTITY_BYTES {
+        return Err("AI preview cache identity is too large".to_string());
+    }
+    let identity_len = u32::try_from(identity.len())
+        .map_err(|_| "AI preview cache identity is too large".to_string())?;
+    fs::create_dir_all(cache_dir)
+        .map_err(|error| format!("could not create {}: {error}", cache_dir.display()))?;
+    let cache_path = ai_preview_cache_path(cache_dir, identity);
+    let nonce = TEMP_CACHE_FILE_ID.fetch_add(1, Ordering::Relaxed);
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp_path = cache_dir.join(format!(
+        ".{AI_PREVIEW_CACHE_PREFIX}{}-{nonce}-{timestamp}.tmp",
+        std::process::id(),
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+        .map_err(|error| format!("could not create {}: {error}", temp_path.display()))?;
+    let write_result = (|| {
+        file.write_all(AI_PREVIEW_CACHE_MAGIC)?;
+        file.write_all(&width.to_le_bytes())?;
+        file.write_all(&height.to_le_bytes())?;
+        file.write_all(&identity_len.to_le_bytes())?;
+        file.write_all(identity)?;
+        file.write_all(payload)?;
+        file.flush()?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!("could not save {}: {error}", cache_path.display()));
+    }
+    if let Err(error) = fs::rename(&temp_path, &cache_path) {
+        let _ = fs::remove_file(&temp_path);
+        if cache_path.exists() {
+            return Ok(());
+        }
+        return Err(format!("could not save {}: {error}", cache_path.display()));
+    }
+    Ok(())
+}
+
+fn invalidate_ai_preview_cache(path: &Path) {
+    if let Err(error) = fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!(
+            "Could not remove invalid AI preview cache {}: {error}",
+            path.display()
+        );
+    }
+}
+
+static TEMP_CACHE_FILE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+struct AiPreviewCacheWrite {
+    identity: Vec<u8>,
+    width: u32,
+    height: u32,
+    payload: Arc<Vec<u8>>,
+}
+
+fn ai_preview_cache_identity(
+    path: &Path,
+    source_stamp: SourceStamp,
+    demosaic_quality: u8,
+    proxy_max_edge: u32,
+    region: PreviewRegion,
+    step_keys: &[PipelineStepCacheKey],
+) -> Vec<u8> {
+    format!(
+        "rawsuite-ai-preview-v1\n{path:?}\n{source_stamp:?}\n{demosaic_quality}\n{proxy_max_edge}\n{region:?}\n{step_keys:?}"
+    )
+    .into_bytes()
+}
+
+fn ai_preview_full_cache_identity(
+    path: &Path,
+    source_stamp: SourceStamp,
+    demosaic_quality: u8,
+    proxy_max_edge: u32,
+    step_keys: &[PipelineStepCacheKey],
+) -> Vec<u8> {
+    format!(
+        "rawsuite-ai-preview-full-v1\n{path:?}\n{source_stamp:?}\n{demosaic_quality}\n{proxy_max_edge}\n{step_keys:?}"
+    )
+    .into_bytes()
+}
+
+fn spawn_ai_preview_cache_writer(cache_dir: PathBuf) -> Option<Sender<AiPreviewCacheWrite>> {
+    let (sender, receiver) = bounded::<AiPreviewCacheWrite>(1);
+    let spawn_result = std::thread::Builder::new()
+        .name("rawsuite-develop-ai-preview-cache".into())
+        .spawn(move || {
+            while let Ok(write) = receiver.recv() {
+                if let Err(error) = write_ai_preview_cache(
+                    &cache_dir,
+                    &write.identity,
+                    write.width,
+                    write.height,
+                    &write.payload,
+                ) {
+                    log::warn!("Could not persist AI preview cache: {error}");
+                }
+            }
+        });
+    match spawn_result {
+        Ok(_) => Some(sender),
+        Err(error) => {
+            log::warn!("Could not start AI preview cache writer: {error}");
+            None
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct AiStageCacheKey {
@@ -39,15 +444,29 @@ pub(super) enum PipelineStepCacheKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct AiResultCacheKey {
     path: PathBuf,
+    source_stamp: Option<SourceStamp>,
+    demosaic_quality: u8,
     proxy_max_edge: u32,
     region: PreviewRegion,
     step_keys: Vec<PipelineStepCacheKey>,
 }
 
+impl AiResultCacheKey {
+    fn matches_except_region(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.source_stamp == other.source_stamp
+            && self.demosaic_quality == other.demosaic_quality
+            && self.proxy_max_edge == other.proxy_max_edge
+            && self.step_keys == other.step_keys
+    }
+}
+
+// AI stages operate in source-image coordinates, independently of display proxy size.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct StageFullCacheKey {
     path: PathBuf,
-    proxy_max_edge: u32,
+    source_stamp: Option<SourceStamp>,
+    demosaic_quality: u8,
     region: PreviewRegion,
     is_sharpen: bool,
     use_gpu: bool,
@@ -61,7 +480,8 @@ struct StageFullCacheKey {
 impl StageFullCacheKey {
     fn matches_except_region(&self, other: &Self) -> bool {
         self.path == other.path
-            && self.proxy_max_edge == other.proxy_max_edge
+            && self.source_stamp == other.source_stamp
+            && self.demosaic_quality == other.demosaic_quality
             && self.is_sharpen == other.is_sharpen
             && self.use_gpu == other.use_gpu
             && self.model_id == other.model_id
@@ -74,7 +494,8 @@ impl StageFullCacheKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct TileCacheKey {
     path: PathBuf,
-    proxy_max_edge: u32,
+    source_stamp: Option<SourceStamp>,
+    demosaic_quality: u8,
     is_sharpen: bool,
     use_gpu: bool,
     model_id: String,
@@ -177,6 +598,7 @@ pub(super) enum Request {
         generation: u64,
         path: PathBuf,
         raw: Arc<RawImage>,
+        demosaic_quality: DemosaicQuality,
         proxy_max_edge: u32,
         region: PreviewRegion,
         steps: Vec<AiPipelineStep>,
@@ -197,7 +619,7 @@ pub(super) enum Response {
         path: PathBuf,
         width: u32,
         height: u32,
-        xyz_f16_bytes: Vec<u8>,
+        xyz_f16_bytes: Arc<Vec<u8>>,
         elapsed_ms: f32,
     },
     Failed {
@@ -212,11 +634,13 @@ pub(super) fn spawn_worker(
 ) -> (Sender<Request>, Receiver<Response>) {
     let (request_tx, request_rx) = unbounded::<Request>();
     let (response_tx, response_rx) = unbounded::<Response>();
+    let cache_dir = ai_preview_cache_dir();
+    let cache_write_tx = spawn_ai_preview_cache_writer(cache_dir.clone());
     std::thread::Builder::new()
         .name("rawsuite-develop-ai-denoise".into())
         .spawn(move || {
-            let mut proxy_cache: Option<(PathBuf, u32, u32, u32, Vec<f32>)> = None;
-            let mut result_cache: LruCache<AiResultCacheKey, (u32, u32, Vec<u8>)> =
+            let mut proxy_cache: Option<CachedLinearProxy> = None;
+            let mut result_cache: LruCache<AiResultCacheKey, (u32, u32, Arc<Vec<u8>>)> =
                 LruCache::new(NonZeroUsize::new(6).expect("non-zero"));
             let mut stage_full_cache: LruCache<StageFullCacheKey, Vec<f32>> =
                 LruCache::new(NonZeroUsize::new(8).expect("non-zero"));
@@ -227,6 +651,7 @@ pub(super) fn spawn_worker(
                     generation,
                     path,
                     raw,
+                    demosaic_quality,
                     proxy_max_edge,
                     region,
                     steps,
@@ -240,68 +665,153 @@ pub(super) fn spawn_worker(
                 }
 
                 let started = Instant::now();
+                let source_stamp = source_stamp(&path);
+                let demosaic_quality = demosaic_quality_key(demosaic_quality);
                 let step_keys: Vec<PipelineStepCacheKey> =
                     steps.iter().map(AiPipelineStep::cache_key).collect();
+                let contains_ai = steps
+                    .iter()
+                    .any(|step| matches!(step, AiPipelineStep::Ai(_)));
                 let cache_key = AiResultCacheKey {
                     path: path.clone(),
+                    source_stamp,
+                    demosaic_quality,
                     proxy_max_edge,
                     region,
                     step_keys: step_keys.clone(),
                 };
-                if let Some((width, height, xyz_f16_bytes)) = result_cache.get(&cache_key) {
+                let cached_result = result_cache
+                    .get(&cache_key)
+                    .map(|(width, height, bytes)| (*width, *height, Arc::clone(bytes)))
+                    .or_else(|| {
+                        result_cache.iter().find_map(|(cached_key, (width, height, bytes))| {
+                            (cached_key.matches_except_region(&cache_key)
+                                && cached_key.region.contains(region))
+                            .then(|| (*width, *height, Arc::clone(bytes)))
+                        })
+                    });
+                if let Some((width, height, xyz_f16_bytes)) = cached_result {
+                    result_cache.put(
+                        cache_key.clone(),
+                        (width, height, Arc::clone(&xyz_f16_bytes)),
+                    );
                     let _ = response_tx.send(Response::Complete {
                         generation,
                         path,
-                        width: *width,
-                        height: *height,
-                        xyz_f16_bytes: xyz_f16_bytes.clone(),
+                        width,
+                        height,
+                        xyz_f16_bytes,
                         elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
                     });
                     egui_ctx.request_repaint();
                     continue;
                 }
+                let expected_dimensions = proxy_dimensions(raw.width, raw.height, proxy_max_edge);
+                let region_covers_proxy = region
+                    .clamp_to(expected_dimensions.0, expected_dimensions.1)
+                    .is_some_and(|clamped| {
+                        clamped
+                            == (PreviewRegion {
+                                x: 0,
+                                y: 0,
+                                width: expected_dimensions.0,
+                                height: expected_dimensions.1,
+                            })
+                    });
+                let cache_identities = if contains_ai {
+                    source_stamp.map(|source_stamp| {
+                        (
+                            ai_preview_cache_identity(
+                                &path,
+                                source_stamp,
+                                demosaic_quality,
+                                proxy_max_edge,
+                                region,
+                                &step_keys,
+                            ),
+                            ai_preview_full_cache_identity(
+                                &path,
+                                source_stamp,
+                                demosaic_quality,
+                                proxy_max_edge,
+                                &step_keys,
+                            ),
+                        )
+                    })
+                } else {
+                    None
+                };
+                let disk_cache_identity = cache_identities.as_ref().map(|(exact, full)| {
+                    if region_covers_proxy {
+                        full.clone()
+                    } else {
+                        exact.clone()
+                    }
+                });
+                if let Some((exact_identity, full_identity)) = cache_identities.as_ref() {
+                    let identities = [exact_identity.as_slice(), full_identity.as_slice()];
+                    match read_ai_preview_cache_for_identities(
+                        &cache_dir,
+                        &identities,
+                        expected_dimensions,
+                    ) {
+                        Ok(Some((width, height, xyz_f16_bytes))) => {
+                            let xyz_f16_bytes = Arc::new(xyz_f16_bytes);
+                            result_cache.put(
+                                cache_key,
+                                (width, height, Arc::clone(&xyz_f16_bytes)),
+                            );
+                            let _ = response_tx.send(Response::Complete {
+                                generation,
+                                path,
+                                width,
+                                height,
+                                xyz_f16_bytes,
+                                elapsed_ms: started.elapsed().as_secs_f32() * 1000.0,
+                            });
+                            egui_ctx.request_repaint();
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            log::warn!("Could not read persistent AI preview cache: {error}")
+                        }
+                    }
+                }
                 let result = (|| {
                     let cached_hit = proxy_cache
                         .as_ref()
-                        .is_some_and(|(p, edge, _, _, _)| p == &path && *edge == proxy_max_edge);
+                        .is_some_and(|cached| {
+                            cached.path == path
+                                && cached.source_stamp == source_stamp
+                                && cached.demosaic_quality == demosaic_quality
+                                && cached.proxy_max_edge == proxy_max_edge
+                        });
                     if !cached_hit {
                         let (w, h, rgb) = raw.build_linear_proxy_rgb(proxy_max_edge);
-                        proxy_cache = Some((path.clone(), proxy_max_edge, w, h, rgb));
+                        proxy_cache = Some(CachedLinearProxy {
+                            path: path.clone(),
+                            source_stamp,
+                            demosaic_quality,
+                            proxy_max_edge,
+                            width: w,
+                            height: h,
+                            rgb,
+                        });
                     }
-                    let (_, _, width, height, ref cached_rgb) =
-                        *proxy_cache.as_ref().expect("proxy cache populated");
-                    let mut linear_rgb = cached_rgb.clone();
+                    let cached = proxy_cache.as_ref().expect("proxy cache populated");
+                    let width = cached.width;
+                    let height = cached.height;
+                    let mut linear_rgb = cached.rgb.clone();
                     let region = region.clamp_to(width, height).ok_or_else(|| {
                         "AI preview region is outside the source image".to_string()
                     })?;
                     let is_full_res_proxy = width == raw.width && height == raw.height;
-                    let ai_region = if is_full_res_proxy {
-                        region
-                    } else {
-                        let fx = ((region.x as f64 / width.max(1) as f64) * raw.width as f64)
-                            .floor() as u32;
-                        let fy = ((region.y as f64 / height.max(1) as f64) * raw.height as f64)
-                            .floor() as u32;
-                        let fx_end = (((region.x + region.width) as f64 / width.max(1) as f64)
-                            * raw.width as f64)
-                            .ceil() as u32;
-                        let fy_end = (((region.y + region.height) as f64 / height.max(1) as f64)
-                            * raw.height as f64)
-                            .ceil() as u32;
-                        PreviewRegion {
-                            x: fx,
-                            y: fy,
-                            width: fx_end.saturating_sub(fx).max(1),
-                            height: fy_end.saturating_sub(fy).max(1),
-                        }
-                        .clamp_to(raw.width, raw.height)
-                        .unwrap_or(PreviewRegion {
-                            x: 0,
-                            y: 0,
-                            width: raw.width,
-                            height: raw.height,
-                        })
-                    };
+                    let ai_region =
+                        proxy_region_to_source(region, width, height, raw.width, raw.height)
+                            .ok_or_else(|| {
+                                "AI preview region is outside the source image".to_string()
+                            })?;
                     let ai_src_w = if is_full_res_proxy { width } else { raw.width };
                     let ai_src_h = if is_full_res_proxy { height } else { raw.height };
                     let mut working_crop = if is_full_res_proxy {
@@ -373,11 +883,8 @@ pub(super) fn spawn_worker(
                                     .collect();
                                 let full_key = StageFullCacheKey {
                                     path: path.clone(),
-                                    proxy_max_edge: if is_full_res_proxy {
-                                        proxy_max_edge
-                                    } else {
-                                        0
-                                    },
+                                    source_stamp,
+                                    demosaic_quality,
                                     region: ai_region,
                                     is_sharpen: stage.is_sharpen,
                                     use_gpu: stage.use_gpu,
@@ -464,18 +971,14 @@ pub(super) fn spawn_worker(
                                         } else {
                                             &raw.data
                                         };
-                                        let base_proxy_edge = if is_full_res_proxy {
-                                            proxy_max_edge
-                                        } else {
-                                            0
-                                        };
                                         let model_id_str = stage.model_id.clone();
                                         let prior_clone = prior_steps.clone();
                                         let sigma_bits = run_strength.to_bits();
                                         let mut lookup = |coord: rawsuite_develop_ai::TileCoord| {
                                             let key = TileCacheKey {
                                                 path: path.clone(),
-                                                proxy_max_edge: base_proxy_edge,
+                                                source_stamp,
+                                                demosaic_quality,
                                                 is_sharpen: stage.is_sharpen,
                                                 use_gpu: stage.use_gpu,
                                                 model_id: model_id_str.clone(),
@@ -491,7 +994,8 @@ pub(super) fn spawn_worker(
                                                          data: Vec<f32>| {
                                             let key = TileCacheKey {
                                                 path: path.clone(),
-                                                proxy_max_edge: base_proxy_edge,
+                                                source_stamp,
+                                                demosaic_quality,
                                                 is_sharpen: stage.is_sharpen,
                                                 use_gpu: stage.use_gpu,
                                                 model_id: model_id_str.clone(),
@@ -601,10 +1105,30 @@ pub(super) fn spawn_worker(
                 }
                 let response = match result {
                     Ok((width, height, xyz_f16_bytes)) => {
+                        let xyz_f16_bytes = Arc::new(xyz_f16_bytes);
                         result_cache.put(
                             cache_key,
-                            (width, height, xyz_f16_bytes.clone()),
+                            (width, height, Arc::clone(&xyz_f16_bytes)),
                         );
+                        if let (Some(cache_write_tx), Some(identity)) =
+                            (cache_write_tx.as_ref(), disk_cache_identity)
+                        {
+                            let write = AiPreviewCacheWrite {
+                                identity,
+                                width,
+                                height,
+                                payload: Arc::clone(&xyz_f16_bytes),
+                            };
+                            match cache_write_tx.try_send(write) {
+                                Ok(()) => {}
+                                Err(crossbeam_channel::TrySendError::Full(_)) => {
+                                    log::debug!("Skipping AI preview cache write because its queue is full");
+                                }
+                                Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                                    log::warn!("AI preview cache writer is unavailable");
+                                }
+                            }
+                        }
                         Response::Complete {
                             generation,
                             path,
@@ -675,6 +1199,37 @@ impl PreviewRegion {
             height: bottom - y,
         })
     }
+}
+
+fn proxy_region_to_source(
+    region: PreviewRegion,
+    proxy_width: u32,
+    proxy_height: u32,
+    source_width: u32,
+    source_height: u32,
+) -> Option<PreviewRegion> {
+    let region = region.clamp_to(proxy_width, proxy_height)?;
+    if proxy_width == source_width && proxy_height == source_height {
+        return Some(region);
+    }
+
+    let fx = ((region.x as f64 / proxy_width.max(1) as f64) * source_width as f64).floor() as u32;
+    let fy = ((region.y as f64 / proxy_height.max(1) as f64) * source_height as f64).floor() as u32;
+    let fx_end = (((region.x.saturating_add(region.width)) as f64
+        / proxy_width.max(1) as f64)
+        * source_width as f64)
+        .ceil() as u32;
+    let fy_end = (((region.y.saturating_add(region.height)) as f64
+        / proxy_height.max(1) as f64)
+        * source_height as f64)
+        .ceil() as u32;
+    PreviewRegion {
+        x: fx,
+        y: fy,
+        width: fx_end.saturating_sub(fx).max(1),
+        height: fy_end.saturating_sub(fy).max(1),
+    }
+    .clamp_to(source_width, source_height)
 }
 
 fn crop_rgb(rgb: &[f32], image_width: u32, region: PreviewRegion) -> Vec<f32> {
@@ -1265,6 +1820,238 @@ pub(super) fn model_availability() -> &'static AiModelAvailability {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_full_cache_reuses_a_larger_region_for_stacked_zoomed_previews() {
+        let denoise = PipelineStepCacheKey::Ai(AiStageCacheKey {
+            is_sharpen: false,
+            use_gpu: false,
+            model_id: "denoise".into(),
+            strength_bits: 1.0_f32.to_bits(),
+            mask_revs: Vec::new(),
+            mask_opacities: Vec::new(),
+        });
+        let make_key = |region, prior_steps| StageFullCacheKey {
+            path: PathBuf::from("source.raw"),
+            source_stamp: None,
+            demosaic_quality: 0,
+            region,
+            is_sharpen: false,
+            use_gpu: false,
+            model_id: "test-model".into(),
+            sigma_strength_bits: 1.0_f32.to_bits(),
+            prior_steps,
+            masks_key: Vec::new(),
+        };
+        let cached_region = PreviewRegion {
+            x: 0,
+            y: 0,
+            width: 4000,
+            height: 3000,
+        };
+        let zoomed_region = PreviewRegion {
+            x: 1200,
+            y: 700,
+            width: 1000,
+            height: 900,
+        };
+
+        for prior_steps in [Vec::new(), vec![denoise.clone()]] {
+            let cached = make_key(cached_region, prior_steps.clone());
+            let zoomed = make_key(zoomed_region, prior_steps);
+
+            assert!(cached.matches_except_region(&zoomed));
+            assert!(cached.region.contains(zoomed.region));
+        }
+
+        let changed_pipeline = make_key(zoomed_region, Vec::new());
+        let cached_stacked = make_key(cached_region, vec![denoise]);
+        assert!(!cached_stacked.matches_except_region(&changed_pipeline));
+    }
+
+    #[test]
+    fn result_cache_reuses_contained_regions_but_not_other_proxy_sizes() {
+        let key = AiResultCacheKey {
+            path: PathBuf::from("source.raw"),
+            source_stamp: None,
+            demosaic_quality: 1,
+            proxy_max_edge: 2048,
+            region: PreviewRegion {
+                x: 0,
+                y: 0,
+                width: 2048,
+                height: 1536,
+            },
+            step_keys: Vec::new(),
+        };
+        let zoomed = AiResultCacheKey {
+            region: PreviewRegion {
+                x: 500,
+                y: 300,
+                width: 800,
+                height: 700,
+            },
+            ..key.clone()
+        };
+        let upgraded = AiResultCacheKey {
+            proxy_max_edge: 4096,
+            ..zoomed.clone()
+        };
+
+        assert!(key.matches_except_region(&zoomed));
+        assert!(key.region.contains(zoomed.region));
+        assert!(!key.matches_except_region(&upgraded));
+    }
+
+    #[test]
+    fn proxy_region_conversion_preserves_containment_across_proxy_upgrades() {
+        let fitted = proxy_region_to_source(
+            PreviewRegion {
+                x: 0,
+                y: 0,
+                width: 2048,
+                height: 1365,
+            },
+            2048,
+            1365,
+            6000,
+            4000,
+        )
+        .expect("map fitted proxy region");
+        let zoomed = proxy_region_to_source(
+            PreviewRegion {
+                x: 1100,
+                y: 700,
+                width: 1400,
+                height: 1100,
+            },
+            6000,
+            4000,
+            6000,
+            4000,
+        )
+        .expect("map zoomed proxy region");
+
+        assert_eq!(
+            fitted,
+            PreviewRegion {
+                x: 0,
+                y: 0,
+                width: 6000,
+                height: 4000,
+            }
+        );
+        assert!(fitted.contains(zoomed));
+    }
+
+    #[test]
+    fn loaded_proxy_long_edge_reproduces_the_same_worker_dimensions() {
+        for (source_width, source_height, requested_edge) in [
+            (12_000, 8_000, 8_192),
+            (6_000, 4_000, 2_048),
+            (4_032, 3_024, 16_384),
+        ] {
+            let loaded = proxy_dimensions(source_width, source_height, requested_edge);
+            let worker = proxy_dimensions(source_width, source_height, loaded.0.max(loaded.1));
+            assert_eq!(worker, loaded);
+        }
+    }
+
+    fn unique_ai_preview_cache_dir() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "rawsuite_ai_preview_cache_{}_{}",
+            std::process::id(),
+            nonce
+        ))
+    }
+
+    #[test]
+    fn persistent_ai_preview_cache_migrates_legacy_entries() {
+        let root = unique_ai_preview_cache_dir();
+        let legacy_dir = root.join("legacy");
+        let cache_dir = root.join("current");
+        let cache_name = format!("{AI_PREVIEW_CACHE_PREFIX}test.{AI_PREVIEW_CACHE_EXTENSION}");
+        let legacy_entry = legacy_dir.join(&cache_name);
+        fs::create_dir_all(&legacy_dir).expect("create legacy cache directory");
+        fs::write(&legacy_entry, b"cached preview").expect("write legacy cache entry");
+        fs::write(legacy_dir.join("unrelated.tmp"), b"keep").expect("write unrelated file");
+
+        migrate_ai_preview_cache(&legacy_dir, &cache_dir);
+
+        assert_eq!(
+            fs::read(cache_dir.join(cache_name)).expect("read migrated cache entry"),
+            b"cached preview"
+        );
+        assert!(!legacy_entry.exists());
+        assert!(legacy_dir.join("unrelated.tmp").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn persistent_ai_preview_cache_round_trips_and_checks_dimensions() {
+        let cache_dir = unique_ai_preview_cache_dir();
+        let identity = b"source-and-pipeline-key";
+        let pixels = (0..16).collect::<Vec<u8>>();
+
+        write_ai_preview_cache(&cache_dir, identity, 2, 1, &pixels)
+            .expect("write preview cache");
+        assert_eq!(
+            read_ai_preview_cache(&cache_dir, identity, (2, 1)).expect("read preview cache"),
+            Some((2, 1, pixels))
+        );
+        assert!(
+            read_ai_preview_cache(&cache_dir, identity, (1, 2))
+                .expect("reject mismatched dimensions")
+                .is_none()
+        );
+        assert!(
+            !ai_preview_cache_path(&cache_dir, identity).exists(),
+            "a dimension-mismatched cache entry should be invalidated"
+        );
+        let _ = fs::remove_dir_all(cache_dir);
+    }
+
+    #[test]
+    fn persistent_full_preview_cache_is_reused_for_contained_view_regions() {
+        let cache_dir = unique_ai_preview_cache_dir();
+        let exact_identity = b"source-and-pipeline-key-for-zoom";
+        let full_identity = b"source-and-pipeline-key-for-full-frame";
+        let pixels = (0..16).collect::<Vec<u8>>();
+
+        write_ai_preview_cache(&cache_dir, full_identity, 2, 1, &pixels)
+            .expect("write full preview cache");
+        assert_eq!(
+            read_ai_preview_cache_for_identities(
+                &cache_dir,
+                &[exact_identity, full_identity],
+                (2, 1),
+            )
+            .expect("read full preview fallback"),
+            Some((2, 1, pixels))
+        );
+        let _ = fs::remove_dir_all(cache_dir);
+    }
+
+    #[test]
+    fn persistent_ai_preview_cache_discards_corrupt_files() {
+        let cache_dir = unique_ai_preview_cache_dir();
+        let identity = b"corrupt-entry-key";
+        fs::create_dir_all(&cache_dir).expect("create cache directory");
+        let cache_path = ai_preview_cache_path(&cache_dir, identity);
+        fs::write(&cache_path, b"truncated").expect("write corrupt cache");
+
+        assert!(
+            read_ai_preview_cache(&cache_dir, identity, (1, 1))
+                .expect("ignore corrupt cache")
+                .is_none()
+        );
+        assert!(!cache_path.exists(), "corrupt cache file should be removed");
+        let _ = fs::remove_dir_all(cache_dir);
+    }
 
     #[test]
     fn model_availability_fallbacks_handle_missing_models() {

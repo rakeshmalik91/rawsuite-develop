@@ -109,7 +109,7 @@ pub fn save_recent_folders(paths: &AppPaths, folders: &[PathBuf]) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rawsuite_develop_core::{UiFilmstripFilter, UiViewMode};
+    use rawsuite_develop_core::{UiFilmstripFilter, UiTabViewportState, UiViewMode};
     use tempfile::tempdir;
 
     #[test]
@@ -145,6 +145,14 @@ mod tests {
         ui.open_folder = Some(PathBuf::from("/photos/shoot"));
         ui.open_files = vec![PathBuf::from("/photos/shoot/a.arw")];
         ui.active_file = Some(PathBuf::from("/photos/shoot/a.arw"));
+        ui.tab_viewports.insert(
+            PathBuf::from("/photos/shoot"),
+            UiTabViewportState {
+                fit_to_screen: false,
+                zoom: 2.0,
+                pan: [120.0, -80.0],
+            },
+        );
 
         save_ui_state(&paths, &ui).unwrap();
         assert_eq!(load_ui_state(&paths), ui);

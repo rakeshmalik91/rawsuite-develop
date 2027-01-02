@@ -7,7 +7,7 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use rawsuite_develop_ai::{DepthMap, DepthModelKind, estimate_depth_for_kind_srgb_rgb8};
-use rawsuite_develop_io::RawImage;
+use rawsuite_develop_io::{AppPaths, RawImage};
 
 pub(super) enum Request {
     EstimateDepth {
@@ -59,7 +59,106 @@ fn linear_proxy_to_srgb_u8(rgb: &[f32]) -> Vec<u8> {
 
 const DEPTH_CACHE_MAGIC: &[u8; 4] = b"RSD2";
 
-fn depth_cache_path(path: &Path, model_id: &str, proxy_max_edge: u32) -> Option<PathBuf> {
+fn depth_cache_dir(paths: &AppPaths) -> PathBuf {
+    paths.data_dir.join("cache").join("depth")
+}
+
+fn migrate_depth_cache(legacy_dir: &Path, cache_dir: &Path) {
+    if legacy_dir == cache_dir {
+        return;
+    }
+
+    let entries = match std::fs::read_dir(legacy_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            log::warn!(
+                "Could not inspect legacy depth cache {}: {error}",
+                legacy_dir.display()
+            );
+            return;
+        }
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                log::warn!(
+                    "Could not inspect an entry in legacy depth cache {}: {error}",
+                    legacy_dir.display()
+                );
+                continue;
+            }
+        };
+        let source = entry.path();
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                log::warn!(
+                    "Could not inspect legacy depth cache entry {}: {error}",
+                    source.display()
+                );
+                continue;
+            }
+        };
+        if !file_type.is_file() || !source.extension().is_some_and(|ext| ext == "rsd") {
+            continue;
+        }
+
+        if let Err(error) = std::fs::create_dir_all(cache_dir) {
+            log::warn!(
+                "Could not create depth cache directory {}: {error}",
+                cache_dir.display()
+            );
+            return;
+        }
+        let destination = cache_dir.join(entry.file_name());
+        match destination.try_exists() {
+            Ok(true) => {
+                if let Err(error) = std::fs::remove_file(&source) {
+                    log::warn!(
+                        "Could not remove duplicate legacy depth cache {}: {error}",
+                        source.display()
+                    );
+                }
+                continue;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                log::warn!(
+                    "Could not check depth cache destination {}: {error}",
+                    destination.display()
+                );
+                continue;
+            }
+        }
+
+        if let Err(rename_error) = std::fs::rename(&source, &destination) {
+            if let Err(copy_error) = std::fs::copy(&source, &destination) {
+                log::warn!(
+                    "Could not migrate depth cache {} to {}: {rename_error}; copy failed: {copy_error}",
+                    source.display(),
+                    destination.display()
+                );
+                continue;
+            }
+            if let Err(error) = std::fs::remove_file(&source) {
+                log::warn!(
+                    "Migrated depth cache {} but could not remove its legacy copy: {error}",
+                    source.display()
+                );
+            }
+        }
+    }
+}
+
+fn depth_cache_path_for(
+    paths: &AppPaths,
+    path: &Path,
+    model_id: &str,
+    proxy_max_edge: u32,
+) -> Option<PathBuf> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta
         .modified()
@@ -73,16 +172,27 @@ fn depth_cache_path(path: &Path, model_id: &str, proxy_max_edge: u32) -> Option<
     model_id.hash(&mut hasher);
     proxy_max_edge.hash(&mut hasher);
     let key = format!("{:016x}.rsd", hasher.finish());
-    Some(
-        rawsuite_develop_io::AppPaths::resolve()
-            .cache_dir
-            .join("depth")
-            .join(key),
-    )
+    let cache_dir = depth_cache_dir(paths);
+    migrate_depth_cache(&paths.cache_dir.join("depth"), &cache_dir);
+    Some(cache_dir.join(key))
 }
 
 pub(super) fn load_cached_depth(path: &Path, model_id: &str, proxy_max_edge: u32) -> Option<DepthMap> {
-    let cache_path = depth_cache_path(path, model_id, proxy_max_edge)?;
+    load_cached_depth_for(
+        &AppPaths::resolve(),
+        path,
+        model_id,
+        proxy_max_edge,
+    )
+}
+
+fn load_cached_depth_for(
+    paths: &AppPaths,
+    path: &Path,
+    model_id: &str,
+    proxy_max_edge: u32,
+) -> Option<DepthMap> {
+    let cache_path = depth_cache_path_for(paths, path, model_id, proxy_max_edge)?;
     let bytes = std::fs::read(cache_path).ok()?;
     if bytes.len() < 12 || &bytes[0..4] != DEPTH_CACHE_MAGIC {
         return None;
@@ -101,7 +211,23 @@ pub(super) fn load_cached_depth(path: &Path, model_id: &str, proxy_max_edge: u32
 }
 
 pub(super) fn save_cached_depth(path: &Path, model_id: &str, proxy_max_edge: u32, depth: &DepthMap) {
-    let Some(cache_path) = depth_cache_path(path, model_id, proxy_max_edge) else {
+    save_cached_depth_for(
+        &AppPaths::resolve(),
+        path,
+        model_id,
+        proxy_max_edge,
+        depth,
+    );
+}
+
+fn save_cached_depth_for(
+    paths: &AppPaths,
+    path: &Path,
+    model_id: &str,
+    proxy_max_edge: u32,
+    depth: &DepthMap,
+) {
+    let Some(cache_path) = depth_cache_path_for(paths, path, model_id, proxy_max_edge) else {
         return;
     };
     if let Some(parent) = cache_path.parent() {
@@ -201,27 +327,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn depth_cache_migrates_to_the_user_data_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "rawsuite_depth_cache_migration_{}",
+            std::process::id()
+        ));
+        let legacy_dir = root.join("legacy").join("depth");
+        let data_dir = root.join(".rawsuite-develop");
+        let cache_dir = data_dir.join("cache").join("depth");
+        let cached_file = legacy_dir.join("sample.rsd");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+        std::fs::write(&cached_file, b"cached depth").unwrap();
+        let fake_raw = root.join("sample.arw");
+        std::fs::write(&fake_raw, b"raw file").unwrap();
+
+        let paths = AppPaths {
+            data_dir: data_dir.clone(),
+            cache_dir: root.join("legacy"),
+            presets_dir: data_dir.join("presets"),
+            lens_profiles_dir: data_dir.join("lens-profiles"),
+            settings_file: data_dir.join("settings.json"),
+            ui_state_file: data_dir.join("ui-state.json"),
+            recent_file: data_dir.join("recent.json"),
+        };
+        let target_path =
+            depth_cache_path_for(&paths, &fake_raw, "test/depth-model-v2", 1024).unwrap();
+
+        assert_eq!(target_path.parent(), Some(cache_dir.as_path()));
+        assert_eq!(std::fs::read(cache_dir.join("sample.rsd")).unwrap(), b"cached depth");
+        assert!(!cached_file.exists());
+        std::fs::write(legacy_dir.join("unrelated.tmp"), b"keep").unwrap();
+        migrate_depth_cache(&paths.cache_dir.join("depth"), &depth_cache_dir(&paths));
+        assert!(legacy_dir.join("unrelated.tmp").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn depth_disk_cache_roundtrips_and_validates_payload() {
-        let dir = std::env::temp_dir().join(format!("rawsuite_depth_cache_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "rawsuite_depth_cache_{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let paths = AppPaths::with_root(&dir);
         let fake_raw = dir.join("sample.arw");
         std::fs::write(&fake_raw, b"dummy").unwrap();
         let model = "test/depth-model-v2";
-        assert!(load_cached_depth(&fake_raw, model, 1024).is_none());
+        assert!(load_cached_depth_for(&paths, &fake_raw, model, 1024).is_none());
 
         let depth = DepthMap {
             width: 4,
             height: 3,
             values: (0..12u8).collect(),
         };
-        save_cached_depth(&fake_raw, model, 1024, &depth);
-        let loaded = load_cached_depth(&fake_raw, model, 1024).expect("cached depth");
+        save_cached_depth_for(&paths, &fake_raw, model, 1024, &depth);
+        let loaded =
+            load_cached_depth_for(&paths, &fake_raw, model, 1024).expect("cached depth");
         assert_eq!(loaded.width, 4);
         assert_eq!(loaded.height, 3);
         assert_eq!(loaded.values, depth.values);
 
-        if let Some(p) = depth_cache_path(&fake_raw, model, 1024) {
+        if let Some(p) = depth_cache_path_for(&paths, &fake_raw, model, 1024) {
             let _ = std::fs::remove_file(p);
         }
         let _ = std::fs::remove_dir_all(&dir);
