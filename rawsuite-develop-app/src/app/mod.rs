@@ -33,10 +33,10 @@ use rawsuite_develop_gpu::{
 };
 use rawsuite_develop_io::{
     AppPaths, ExportFormat, RawDecoder, RawImage, RawlerDecoder, StubDecoder, XmpSidecar,
-    compute_source_id, export_image, find_xmp_for_image, is_raw_extension,
+    compute_source_id, export_image_with_metadata, find_xmp_for_image, is_raw_extension,
     is_supported_image, load_edit_document, load_rawsuite_pick_culling_map, load_settings,
-    read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_export_metadata,
-    write_xmp_sidecar, xmp_sidecar_path_for,
+    read_xmp_sidecar, save_edit_document, save_settings, save_ui_state, write_xmp_sidecar,
+    xmp_sidecar_path_for,
 };
 
 mod ai_auto;
@@ -537,6 +537,8 @@ struct LoadedImageState {
     raw: Arc<RawImage>,
     proxy_w: u32,
     proxy_h: u32,
+    proxy_upgrade_pending: bool,
+    proxy_upgrade_failed: bool,
     input_tex: wgpu::Texture,
     ai_input_tex: Option<wgpu::Texture>,
     output_tex: wgpu::Texture,
@@ -625,6 +627,13 @@ enum DecodeRequest {
         proxy_max_edge: u32,
         cancel: Arc<AtomicBool>,
     },
+    BuildProxy {
+        generation: u64,
+        path: PathBuf,
+        raw: Arc<RawImage>,
+        proxy_max_edge: u32,
+        build_active: Arc<AtomicBool>,
+    },
     Shutdown,
 }
 
@@ -639,6 +648,18 @@ enum DecodeResponse {
         decode_ms: f32,
     },
     Failed {
+        generation: u64,
+        path: PathBuf,
+        error: String,
+    },
+    ProxyBuilt {
+        generation: u64,
+        path: PathBuf,
+        proxy_w: u32,
+        proxy_h: u32,
+        proxy_xyz: Vec<f32>,
+    },
+    ProxyFailed {
         generation: u64,
         path: PathBuf,
         error: String,
@@ -865,6 +886,7 @@ pub struct RawSuiteDevelopApp {
     decode_rx: Receiver<DecodeResponse>,
     generation: Arc<AtomicU64>,
     active_cancel: Option<Arc<AtomicBool>>,
+    proxy_upgrade_active: Arc<AtomicBool>,
     proxy_cache: LruCache<PathBuf, CachedProxy>,
     is_loading: bool,
     ai_tx: Sender<ai_worker::Request>,
@@ -1105,6 +1127,42 @@ impl RawSuiteDevelopApp {
                             }
                             egui_ctx.request_repaint();
                         }
+                        DecodeRequest::BuildProxy {
+                            generation,
+                            path,
+                            raw,
+                            proxy_max_edge,
+                            build_active,
+                        } => {
+                            let response_tx = worker_tx.clone();
+                            let repaint_ctx = egui_ctx.clone();
+                            let failed_path = path.clone();
+                            let failed_build_active = Arc::clone(&build_active);
+                            let spawn_result = std::thread::Builder::new()
+                                .name("rawsuite-develop-proxy-upgrade".into())
+                                .spawn(move || {
+                                    let (proxy_w, proxy_h, proxy_xyz) =
+                                        raw.build_linear_proxy_xyz(proxy_max_edge);
+                                    build_active.store(false, Ordering::Release);
+                                    let _ = response_tx.send(DecodeResponse::ProxyBuilt {
+                                        generation,
+                                        path,
+                                        proxy_w,
+                                        proxy_h,
+                                        proxy_xyz,
+                                    });
+                                    repaint_ctx.request_repaint();
+                                });
+                            if let Err(error) = spawn_result {
+                                failed_build_active.store(false, Ordering::Release);
+                                let _ = worker_tx.send(DecodeResponse::ProxyFailed {
+                                    generation,
+                                    path: failed_path,
+                                    error: format!("Could not start full-resolution preview: {error}"),
+                                });
+                                egui_ctx.request_repaint();
+                            }
+                        }
                     }
                 }
             })
@@ -1247,6 +1305,7 @@ impl RawSuiteDevelopApp {
             decode_rx,
             generation: Arc::new(AtomicU64::new(1)),
             active_cancel: None,
+            proxy_upgrade_active: Arc::new(AtomicBool::new(false)),
             proxy_cache: LruCache::new(NonZeroUsize::new(6).expect("non-zero")),
             is_loading: false,
             ai_tx,
@@ -2406,14 +2465,71 @@ impl RawSuiteDevelopApp {
         self.active_cancel = Some(Arc::clone(&cancel));
         self.is_loading = true;
         self.decode_started_at = Instant::now();
+        let gpu_max_edge = self
+            .gpu_ctx
+            .as_ref()
+            .map(|ctx| ctx.device.limits().max_texture_dimension_2d)
+            .unwrap_or(16_384);
+        let proxy_max_edge = if self.settings.proxy_max_edge == 0 {
+            gpu_max_edge
+        } else {
+            self.settings.proxy_max_edge.min(gpu_max_edge)
+        };
 
         let _ = self.decode_tx.send(DecodeRequest::Load {
             generation: gen_id,
             path,
             synthetic,
-            proxy_max_edge: self.settings.proxy_max_edge,
+            proxy_max_edge,
             cancel,
         });
+    }
+
+    fn request_full_resolution_proxy(&mut self) {
+        let Some((path, raw, pending)) = self.loaded.as_ref().map(|loaded| {
+            (
+                loaded.path.clone(),
+                Arc::clone(&loaded.raw),
+                loaded.proxy_upgrade_pending
+                    || loaded.proxy_upgrade_failed
+                    || (loaded.proxy_w >= loaded.raw.width
+                        && loaded.proxy_h >= loaded.raw.height),
+            )
+        }) else {
+            return;
+        };
+        if pending {
+            return;
+        }
+        let Some(gpu_ctx) = &self.gpu_ctx else {
+            return;
+        };
+        if self
+            .proxy_upgrade_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        if let Some(loaded) = &mut self.loaded {
+            loaded.proxy_upgrade_pending = true;
+        }
+        let generation = self.generation.load(Ordering::Acquire);
+        let request = DecodeRequest::BuildProxy {
+            generation,
+            path,
+            raw,
+            proxy_max_edge: gpu_ctx.device.limits().max_texture_dimension_2d,
+            build_active: Arc::clone(&self.proxy_upgrade_active),
+        };
+        if let Err(error) = self.decode_tx.send(request) {
+            self.proxy_upgrade_active.store(false, Ordering::Release);
+            if let Some(loaded) = &mut self.loaded {
+                loaded.proxy_upgrade_pending = false;
+                loaded.proxy_upgrade_failed = true;
+            }
+            self.show_toast(format!("Full-resolution preview worker unavailable: {error}"), true);
+        }
     }
 
     fn poll_decode_responses(&mut self) {
@@ -2456,6 +2572,39 @@ impl RawSuiteDevelopApp {
                     self.is_loading = false;
                     self.show_toast(
                         format!("Failed to decode {}: {error}", path.display()),
+                        true,
+                    );
+                }
+                DecodeResponse::ProxyBuilt {
+                    generation,
+                    path,
+                    proxy_w,
+                    proxy_h,
+                    proxy_xyz,
+                } => {
+                    if generation != current_gen
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    self.install_upgraded_proxy(path, proxy_w, proxy_h, &proxy_xyz);
+                }
+                DecodeResponse::ProxyFailed {
+                    generation,
+                    path,
+                    error,
+                } => {
+                    if generation != current_gen
+                        || self.loaded.as_ref().map(|loaded| &loaded.path) != Some(&path)
+                    {
+                        continue;
+                    }
+                    if let Some(loaded) = &mut self.loaded {
+                        loaded.proxy_upgrade_pending = false;
+                        loaded.proxy_upgrade_failed = true;
+                    }
+                    self.show_toast(
+                        format!("Full-resolution preview failed for {}: {error}", path.display()),
                         true,
                     );
                 }
@@ -2550,6 +2699,8 @@ impl RawSuiteDevelopApp {
             raw,
             proxy_w,
             proxy_h,
+            proxy_upgrade_pending: false,
+            proxy_upgrade_failed: false,
             input_tex,
             ai_input_tex: None,
             output_tex,
@@ -2572,6 +2723,107 @@ impl RawSuiteDevelopApp {
         });
         if let Some(model_id) = auto_lb_model {
             self.request_depth_estimation(model_id, false);
+        }
+    }
+
+    fn install_upgraded_proxy(
+        &mut self,
+        path: PathBuf,
+        proxy_w: u32,
+        proxy_h: u32,
+        proxy_xyz: &[f32],
+    ) {
+        let Some((old_w, old_h)) = self.loaded.as_ref().and_then(|loaded| {
+            (loaded.path == path).then_some((loaded.proxy_w, loaded.proxy_h))
+        }) else {
+            return;
+        };
+        if proxy_w <= old_w && proxy_h <= old_h {
+            if let Some(loaded) = &mut self.loaded {
+                loaded.proxy_upgrade_pending = false;
+                loaded.proxy_upgrade_failed = true;
+            }
+            return;
+        }
+
+        let Some(ctx) = self.gpu_ctx.clone() else {
+            if let Some(loaded) = &mut self.loaded {
+                loaded.proxy_upgrade_pending = false;
+                loaded.proxy_upgrade_failed = true;
+            }
+            return;
+        };
+        let input_tex = match upload_xyz_rgba16f(&ctx, proxy_xyz, proxy_w, proxy_h) {
+            Ok(texture) => texture,
+            Err(error) => {
+                if let Some(loaded) = &mut self.loaded {
+                    loaded.proxy_upgrade_pending = false;
+                    loaded.proxy_upgrade_failed = true;
+                }
+                self.show_toast(
+                    format!("Could not upload full-resolution preview: {error}"),
+                    true,
+                );
+                return;
+            }
+        };
+        let output_tex = create_output_texture(&ctx, proxy_w, proxy_h);
+        let before_tex = create_output_texture(&ctx, proxy_w, proxy_h);
+        if let Some(pipe) = &self.proxy_pipeline {
+            let neutral_uniforms = DevelopUniforms::from_params(
+                &DevelopParams::default(),
+                &CropParams::default(),
+                self.doc.tone_mapper,
+                self.settings.working_space,
+                proxy_w,
+                proxy_h,
+            );
+            pipe.execute(&ctx, &input_tex, &before_tex, &neutral_uniforms);
+        }
+
+        self.invalidate_ai_preview();
+        self.last_ai_key = None;
+        self.pending_ai_key = None;
+        self.ai_preview_error = None;
+        self.ai_preview_progress = None;
+        self.last_ai_ms = None;
+        self.free_loaded_egui_textures();
+        let (egui_tex_id, egui_before_tex_id) = if let Some(renderer) = &self.wgpu_renderer {
+            let mut renderer = renderer.write();
+            let output_view = output_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let output_id =
+                renderer.register_native_texture(&ctx.device, &output_view, wgpu::FilterMode::Linear);
+            let before_view = before_tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let before_id =
+                renderer.register_native_texture(&ctx.device, &before_view, wgpu::FilterMode::Linear);
+            (Some(output_id), Some(before_id))
+        } else {
+            (None, None)
+        };
+
+        if !self.ui_state.fit_to_screen {
+            self.ui_state.zoom =
+                viewport::zoom_after_proxy_upgrade(self.ui_state.zoom, old_w, old_h, proxy_w, proxy_h);
+            self.ui_state_dirty = true;
+        }
+        if let Some(loaded) = &mut self.loaded {
+            loaded.proxy_w = proxy_w;
+            loaded.proxy_h = proxy_h;
+            loaded.proxy_upgrade_pending = false;
+            loaded.input_tex = input_tex;
+            loaded.output_tex = output_tex;
+            loaded._before_tex = Some(before_tex);
+            loaded.egui_tex_id = egui_tex_id;
+            loaded.egui_before_tex_id = egui_before_tex_id;
+            loaded.ai_input_tex = None;
+            loaded.histogram = HistogramBins::default();
+            loaded.dirty_gpu = true;
+            loaded.mask_tex_cache.clear();
+            loaded.scratch_local_tex = None;
+            loaded.scratch_comp_a = None;
+            loaded.scratch_comp_b = None;
+            loaded.depth_tex = None;
+            loaded.scratch_lens_blur_tex = None;
         }
     }
 

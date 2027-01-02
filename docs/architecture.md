@@ -68,7 +68,7 @@ flowchart TB
 | [rawsuite-develop-io/src/raw.rs](../rawsuite-develop-io/src/raw.rs) | `RawDecoder` trait, `RawlerDecoder` (`rawler` + raster fallback), `StubDecoder`, `RawImage` (`to_xyz_rgba_f32`, `build_linear_proxy_xyz`), `compute_source_id` (BLAKE3), and `read_exif_metadata`. |
 | [rawsuite-develop-io/src/sidecar.rs](../rawsuite-develop-io/src/sidecar.rs) | `.xmp` sidecar discovery/read/write (`xmp:Rating`, `xmp:Label`, `lr:pick`) and `<image>.rawsuite-develop.json` persistence. |
 | [rawsuite-develop-io/src/settings.rs](../rawsuite-develop-io/src/settings.rs) | `AppPaths` (OS local data/cache directories) and `settings.json` / `recent.json` load/save helpers. |
-| [rawsuite-develop-io/src/export.rs](../rawsuite-develop-io/src/export.rs) | `ExportFormat` (`Jpeg`, `Png`, `Tiff16`, `Dng`) and `export_image` / `export_image_u16` encoders. |
+| [rawsuite-develop-io/src/export.rs](../rawsuite-develop-io/src/export.rs) | `ExportFormat` (`Jpeg`, `Png`, `Tiff16`, `Dng`) and `export_image` / `export_image_u16` encoders, including metadata-aware export helpers. |
 | `rawsuite-develop-gpu` | Portable `wgpu` compute shaders and tile orchestration. |
 | [rawsuite-develop-gpu/src/context.rs](../rawsuite-develop-gpu/src/context.rs) | `GpuContext` with headless adapter selection (hardware + software fallback) or `from_parts` sharing `eframe`'s `wgpu::Device`/`Queue`. |
 | [rawsuite-develop-gpu/src/f16.rs](../rawsuite-develop-gpu/src/f16.rs) | IEEE-754 `f32_to_f16` conversion with finite range clamping for `Rgba16Float` upload. |
@@ -84,6 +84,6 @@ flowchart TB
 ## Concurrency & Caching Model
 
 - **UI / Render Thread:** Runs `egui` event loop, handles shortcuts, submits `ProxyPipeline` and `HistogramCompute` directly on the shared `wgpu` device, and displays the `Rgba8Unorm` output texture zero-copy via `egui_wgpu::Renderer::register_native_texture`.
-- **Background Decode Thread (`rawsuite-develop-decode`):** Decodes RAW/raster images via `RawDecoder` and builds linear CIE XYZ proxies (`build_linear_proxy_xyz`) in parallel with `rayon` without blocking UI interaction.
+- **Background Decode Thread (`rawsuite-develop-decode`):** Decodes RAW/raster images via `RawDecoder` and builds linear CIE XYZ proxies (`build_linear_proxy_xyz`) in parallel with `rayon` without blocking UI interaction. When zoom exceeds 1:1, the app asynchronously promotes a lower-resolution proxy to the highest resolution supported by the GPU texture limit, preserving the on-screen framing.
 - **Cooperative Cancellation:** Every selection switch increments a monotonic `generation: AtomicU64` and signals the previous `Arc<AtomicBool>` cancel flag so stale decodes are discarded before GPU upload.
 - **Proxy LRU Cache:** `RawSuiteDevelopApp` caches the 6 most recently decoded linear CIE XYZ proxies (`LruCache<PathBuf, CachedProxy>`) in RAM so switching back between recent photos avoids re-decoding.

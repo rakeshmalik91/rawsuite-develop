@@ -775,19 +775,16 @@ impl RawSuiteDevelopApp {
                                                 if overwrite_existing && out_path_buf.exists() {
                                                     let _ = file_ops::move_to_os_trash(&out_path_buf);
                                                 }
-                                                match export_image(
+                                                match export_image_with_metadata(
                                                     &rendered.rgba8,
                                                     rendered.width,
                                                     rendered.height,
                                                     format,
                                                     &out_path_buf,
+                                                    &source_path,
+                                                    Some(&global_develop),
                                                 ) {
                                                     Ok(()) => {
-                                                        let _ = write_export_metadata(
-                                                            &source_path,
-                                                            &out_path_buf,
-                                                            Some(&global_develop),
-                                                        );
                                                         (rendered.width, rendered.height, None)
                                                     }
                                                     Err(e) => (

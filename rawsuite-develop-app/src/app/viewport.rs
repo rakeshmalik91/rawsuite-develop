@@ -299,6 +299,9 @@ impl RawSuiteDevelopApp {
         } else {
             self.ui_state.zoom
         };
+        if !self.ui_state.fit_to_screen && effective_zoom > 1.0 {
+            self.request_full_resolution_proxy();
+        }
 
         let img_size = Vec2::new(
             disp_w as f32 * effective_zoom,
@@ -2060,6 +2063,18 @@ fn apply_zoom_at_anchor(
     true
 }
 
+pub(super) fn zoom_after_proxy_upgrade(
+    zoom: f32,
+    old_width: u32,
+    old_height: u32,
+    new_width: u32,
+    new_height: u32,
+) -> f32 {
+    let old_edge = old_width.max(old_height).max(1) as f32;
+    let new_edge = new_width.max(new_height).max(1) as f32;
+    zoom * old_edge / new_edge
+}
+
 const COMPARE_SPLIT_LINE_HIT_HALF_WIDTH: f32 = 40.0;
 const COMPARE_SPLIT_HANDLE_HIT_RADIUS: f32 = 48.0;
 
@@ -2489,6 +2504,12 @@ mod tests {
             8.0
         ));
         assert_eq!(zoom, 8.0);
+    }
+
+    #[test]
+    fn proxy_upgrade_preserves_on_screen_image_size() {
+        let zoom = zoom_after_proxy_upgrade(3.79, 2560, 1707, 9504, 6336);
+        assert!((zoom * 9504.0 - 3.79 * 2560.0).abs() < 0.01);
     }
 
     #[test]
