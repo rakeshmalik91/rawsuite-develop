@@ -501,11 +501,10 @@ impl RawSuiteDevelopApp {
                         Color32::from_rgb(225, 234, 248),
                     ),
                 );
-                painter.text(
-                    handle_center,
-                    egui::Align2::CENTER_CENTER,
-                    "⇔",
-                    egui::FontId::proportional(13.0),
+                self.icons.paint(
+                    &painter,
+                    "compare_slider",
+                    Rect::from_center_size(handle_center, Vec2::splat(14.0)),
                     Color32::WHITE,
                 );
                 painter.text(

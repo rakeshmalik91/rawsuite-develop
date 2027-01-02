@@ -7,12 +7,17 @@
 
 ---
 
-### 31-12-2026
+### 02-01-2027
 
 - [x] Save baked preview (only when ai is involved) in common cache in user home for quick preview on next launch/navigation. and clean up old ones periodically.
-- [ ] to benchmark denoise again, seems slower than before
-- [ ] docs\plans\2026-12-30-ai-mask-models-evaluation-plan.md
+- [x] create an elaborate plan for moving all common modules, icon assets & test data to rawsuite-base repo: [migration plan](plans/2027-01-02-rawsuite-base-migration-plan.md)
+  - [ ] review the doc, make necessary changes and implement
+  - [ ] clean up source history and remote LFS objects for migrated LFS files after cutover
+  - [ ] move shared build/test/package/source-archive scripts to rawsuite-base and keep thin repo wrappers
+  - [ ] unify GitHub CI/release workflows through pinned reusable workflows with per-product release profiles
+- [ ] implement --> docs\plans\2026-12-30-ai-mask-models-evaluation-plan.md
 - [ ] to check Mariegold, DepthFM for depth calculation too. (mention as diffusion model in dropdowns)
+- [ ] add denoise/sharpen/upscale/depth/subject-detection/ai-select benchmark for all models on a full 61MP image
 
 ### 22-12-2026
 
